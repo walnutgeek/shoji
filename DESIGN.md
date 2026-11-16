@@ -1,6 +1,6 @@
 # Shoji — Design
 
-Status: agreed design, nothing built yet (2026-11-15). Terms are defined in [GLOSSARY.md](./GLOSSARY.md).
+Status: agreed design, nothing built yet (2026-11-15). Terms are defined in [GLOSSARY.md](./GLOSSARY.md); key decisions are recorded in [docs/adr/](./docs/adr/).
 
 ## Why
 
