@@ -1,0 +1,168 @@
+# Shoji — Design
+
+Status: agreed design, nothing built yet (2026-11-15). Terms are defined in [GLOSSARY.md](./GLOSSARY.md).
+
+## Why
+
+The current setup is three side-by-side terminals: an agent TUI (claude or pi), fresh for looking things up, and bash for trying things out. All of it runs on remote boxes, reached over SSH and herdr.
+
+Communication is lopsided. Dictation makes **human → agent** fast and dense. **Agent → human** is still walls of terminal text, even though people take in a picture, a diff, or a table much faster than they read prose. Some things agents build, like dashboards, prototypes, and diagrams, can't be used in a terminal at all.
+
+The thesis: **humans talk, agents show.** The client solves three problems, in priority order:
+
+1. **Attention routing.** Which agent needs me, and why?
+2. **Decision compression.** Agents hand me a decision with options, not prose.
+3. **Visual encoding.** Diagrams, tables, diffs, charts, and live apps instead of text.
+
+## Shape
+
+```
+┌──────────┬────────────────────────────────────────────────────┐
+│ Spaces   │  ┌────────────┬────────────┬─────────────────────┐ │
+│ ● api  ⚑ │  │ agent TUI  │ bash       │ viewer              │ │
+│ ○ infra  │  │ (pinned)   │ box-b      │ decision card r12   │ │
+│ ◐ web    │  │            ├────────────┤ [A] [B ★] [C]       │ │
+│          │  │            │ fresh      │                     │ │
+│          │  └────────────┴────────────┴─────────────────────┘ │
+│          │  strip: [agent] [bash] [fresh] [viewer] ·logs· ·app⚑· │
+└──────────┴────────────────────────────────────────────────────┘
+               ·x· = folded tile   ⚑ = badge
+```
+
+- **Sidebar**: spaces, each showing its agent status and badges.
+- **Main area**: the visible tiles of the selected space. There are no tabs.
+- **Strip**: every tile in the space. Visible tiles are highlighted, folded tiles dimmed. Clicking a folded tile unfolds it.
+
+## Layout rules
+
+The rules must be predictable: you should be able to say what will happen before you click.
+
+1. Tiles form a **row of columns**. A column holds at most 2–3 tiles stacked vertically. There is no arbitrary split tree.
+2. A new tile is inserted next to the focused tile.
+3. Each tile type has a **minimum width**. When the visible tiles' minimums exceed the screen (a new tile, an unfold, a smaller window), the client **auto-folds** the least recently used unpinned tile, repeating until everything fits.
+4. **Only the user's own actions count as use**: focus, typing, clicks, scrolling. Agent output never counts, so a chatty agent can't keep its tiles alive.
+5. Never auto-folded: pinned tiles and the focused tile. The space's agent TUI is pinned by default.
+6. **Agents never fold anything.** A tile an agent asks for opens visible if it fits. Otherwise it opens folded, with a badge.
+7. **Agents never take keyboard focus.**
+
+## Spaces and machines
+
+- A space has a **home machine**, where its agent runs. Any tile may target any machine, e.g. bash on the box where a service runs. Tiles are addressed like `box/t7`.
+- Layout state is split:
+  - **Shared across clients** (stored on the home machine): which tiles exist, their order, and pin flags.
+  - **Per client**: which tiles are folded, focus, and widths, because screen size drives folding.
+- fresh and bash are ordinary terminal tiles. Over time, a `code` artifact (file plus line range, highlighted) lets agents point at code without you navigating to it.
+
+## Viewer behaviour
+
+- **A new version of the same artifact** reloads in place and keeps the scroll position.
+- **A different artifact** gets a history entry (back/forward). The viewer switches to it only if the viewer is visible and you are not focused on it; otherwise it badges.
+- **Pending reviews** are listed in the viewer's chrome until answered.
+- **One viewer per space** by default. An agent may ask for more, under the same layout rules.
+- What an agent can do with a viewer: **navigate** it (show, scroll to an anchor, highlight) and **receive feedback** from it. It cannot observe your viewer. To check that its own artifact renders, it runs headless Playwright on its own box.
+- Viewers are **isolated**: separate storage and cookies, no access to your everyday browser profile.
+
+## Feedback path
+
+- `show --review` blocks until you answer, or the agent calls `show --await <id>` later. Either way the answer arrives as command output, which is the clean path for decision cards.
+- Feedback nobody is waiting for (comments, selections) is queued at the gateway, and the agent gets a **nudge** typed into its terminal, e.g. `review r12 answered`. Long text is never pasted into the prompt.
+
+## Artifacts and the kit
+
+Agents are taught the kit through a skill. Templates, in priority order:
+
+1. **Decision card**: options, a recommendation, pick buttons. This is where decision compression happens.
+2. **Diff walkthrough**: annotated, stepwise changes.
+3. **Comparison table** / decision matrix.
+4. **Diagram**: mermaid or SVG (architecture, dependencies, plans and design trees).
+5. **Mini-deck**: a few slides for presenting a change or a finding.
+6. **Code at location.**
+7. **Freeform HTML**: the escape hatch.
+
+Consistent templates are what make visuals faster than reading: you learn where to look.
+
+Lifecycle:
+- **Static artifacts** persist per task (dated directory, versioned on re-show).
+- **Live artifacts** (e.g. streamlit) have an idle TTL. When one is stopped, it leaves a static snapshot.
+
+## Architecture
+
+```
+ daily driver (macOS / Linux)                      remote box (Linux, later Darwin)
+┌──────────────────────────────┐   one SSH conn   ┌─────────────────────────────────┐
+│ Electron client              │◀───────────────▶│ hc (herdr-core)                 │
+│  • layout engine (strip/fold)│  hc protocol     │  • terminals: claude, pi, bash  │
+│  • xterm.js terminal tiles   │  over stdio      │  • status via OSC 7501          │
+│  • viewer = WebContentsView  │                  │  • doc: shared layout           │
+│    per tile, own partition   │  port-forward    │ gateway (runs as hc terminal)   │
+│  • runtime adapter ─ hc impl │◀───────────────▶│  • static + live artifacts      │
+└──────────────────────────────┘  HTTP            │  • reviews, feedback queue      │
+                                                  │ `show` CLI ◀── agents           │
+                                                  └─────────────────────────────────┘
+```
+
+### Terminal runtime: hc, behind an adapter
+
+hc already provides the hard parts:
+- terminals that survive disconnects and runtime restarts
+- `ssh box hc connect` (JSON-RPC over stdio)
+- multi-machine merging with `box/t7` addresses
+- attach with first paint and flow control
+- one event stream
+- versioned `doc` storage
+- builds for Linux, macOS, and Windows
+
+Risks: it is a 0.x preview, it changes every few days, and it has one maintainer. So the client talks to a **runtime adapter**, and hc is its first implementation.
+
+- The client stores its layout in **its own `doc` key**, not herdr-app's unpublished `herdr-app` document.
+- The TypeScript hc client is generated from hc's OpenRPC schema, plus hand-written binary frame handling (about 7 frame kinds).
+
+Rejected:
+- **Extending herdr-app.** Its mods cannot use HTML or a web view, its layout model is tabs and splits, and its core changes are tightly gated.
+- **The original herdr server.** Its socket is local only, and its split-tree model fights this layout model.
+- **Our own runtime.** It would rebuild exactly what hc already does.
+
+### Agent status
+
+Status comes from small emitters that report it in the OSC 7501 protocol: a claude hook and a pi extension. Screen-scraping detection like original herdr's is added only if we adopt an agent we can't hook.
+
+### Client: Electron
+
+Isolated, controllable, embedded browsers are first-class on every OS only in Electron (`WebContentsView` with a session partition per viewer). The viewer is the reason the app exists.
+
+Rejected:
+- **Tauri.** It uses the system webview, which is weak on Linux (WebKitGTK).
+- **Native GPUI/egui.** No web view.
+- **A plain web app in a browser window.** Weaker sandboxing and navigation control for embedding live servers.
+
+### Gateway
+
+- One gateway per box, **run as an hc terminal** so hc supervises it.
+- It is reached through a port-forward on the **same SSH connection** as hc.
+- Only the client talks to it.
+- Agents use a single CLI: `show <path|url> [--review] [--await <id>]`, taught via the kit skill.
+
+### Security
+
+- hc's socket is effectively a shell for the account it runs as. The gateway adds no new trust boundary beyond SSH.
+- Viewers never share storage with your everyday browser.
+- Agent-authored artifacts are untrusted content rendered in a sandboxed partition.
+
+## Out of scope for v1
+
+- **Mobile.** Keep using `herdr --remote` or `hc attach` over SSH. The gateway is plain HTTP, so a phone browser could open artifacts and answer reviews later.
+- **Windows client.** It comes after macOS and Linux.
+- **Screen-scraped agent status.**
+
+## Build order
+
+1. **Prove the thesis.** Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
+2. **Client shell.** Electron with spaces, the strip, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter.
+3. Status emitters for claude and pi, badges, multi-viewer, and the code-at-location artifact.
+
+## Sources
+
+- Research note: `../ppxty_data/skills-and-prompts/2026-11-11_herdr-vs-hc-herdrapp-it-seems-like-direction-is-steer-away-f.md`
+- herdr-core: protocol in `schema/README.md`, `docs/machines.md`, `docs/security.md`, `crates/herdr-core/src/SKILL.md` (github.com/herdrdev/herdr-core)
+- herdr-app mod limits: `defaults/AGENTS.md`; backend split: issue #63 (github.com/herdrdev/herdr-app)
+- Reusable Rust protocol code: followcat/hc-tui `crates/hc-proto`
