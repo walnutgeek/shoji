@@ -8,6 +8,10 @@ A workspace client for working alongside a farm of coding agents on remote machi
 A named working context in the sidebar, usually one agent on one project, with its own set of tiles.
 _Avoid_: Workspace, project, session
 
+**Project**:
+The repository or directory an agent works in; artifacts are grouped by it. A space usually works on one project, but the two are different things.
+_Avoid_: Repo, workdir
+
 **Home machine**:
 The machine a space's agent runs on, and the default target for new tiles in that space.
 _Avoid_: Host, server

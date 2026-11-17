@@ -174,7 +174,7 @@ Rejected:
 
 ## Build order
 
-1. **Prove the thesis.** Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
+1. **Prove the thesis** ([spec](./docs/slice-1-spec.md)). Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
 2. **Client shell.** Electron with spaces, the strip, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter.
 3. Status emitters for claude and pi, badges, multi-viewer, and the code-at-location artifact.
 
