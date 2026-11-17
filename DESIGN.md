@@ -148,6 +148,24 @@ Rejected:
 - Viewers never share storage with your everyday browser.
 - Agent-authored artifacts are untrusted content rendered in a sandboxed partition.
 
+## Environment (as of 2026-11-15)
+
+- **Remote boxes**:
+  - today: Linux (omarchy, ubuntu, debian)
+  - possibly soon: a Darwin box
+- **Daily driver**: omarchy (Hyprland).
+  - Installed: chromium, brave, tailscale, herdr 0.8.2 (latest release is 0.9.5), pi, claude, uv.
+  - Not installed: hc, mosh, streamlit.
+- **Don't assume the viewer is a Hyprland tile.** The client must run on macOS and Linux.
+
+## Open questions
+
+- Minimum width for each tile type, and whether a column stacks at most 2 or 3 tiles.
+- How long a live artifact may sit idle before it is stopped, and where artifact directories live on the box.
+- The exact `show` CLI: flags, review ids, the format of feedback.
+- How a nudge avoids colliding with something the user is dictating into the agent's terminal at that moment.
+- Whether agents may ever fold tiles the user hasn't touched for N minutes (deferred; layout rule 6 forbids it for now).
+
 ## Out of scope for v1
 
 - **Mobile.** Keep using `herdr --remote` or `hc attach` over SSH. The gateway is plain HTTP, so a phone browser could open artifacts and answer reviews later.
