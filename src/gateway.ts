@@ -1,0 +1,176 @@
+// The per-box gateway: stores artifacts, renders kit templates, queues reviews, serves the viewer shell.
+import { writeFileSync } from "node:fs";
+import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } from "./store";
+import { renderCard, validateCard } from "./templates/card";
+import { renderDiff, validateDiff } from "./templates/diff";
+import { SHELL_HTML } from "./viewer/shell";
+
+export interface Gateway {
+  port: number;
+  stop(): void;
+}
+
+interface CreateBody {
+  kind: Kind;
+  project: string;
+  slug?: string;
+  title?: string;
+  agent?: string;
+  review?: boolean;
+  payload?: any; // card / diff input (diff with `patch` already resolved)
+  source?: string; // page: path on this machine to copy
+}
+
+type Event = { type: "artifact"; artifact: ArtifactMeta } | { type: "review"; review: Review };
+
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+
+export function startGateway(opts: { home: string; port: number; hostname?: string }): Gateway {
+  const store = new Store(opts.home);
+  const waiters = new Map<string, Set<(r: Review) => void>>();
+  const feeds = new Set<ReadableStreamDefaultController<string>>();
+
+  function emit(ev: Event) {
+    const line = `data: ${JSON.stringify(ev)}\n\n`;
+    for (const c of feeds) {
+      try { c.enqueue(line); } catch { feeds.delete(c); }
+    }
+  }
+
+  function create(b: CreateBody): Response {
+    if (!b || !["card", "diff", "page"].includes(b.kind)) return json({ error: "kind must be card, diff or page" }, 400);
+    if (b.review && b.kind === "page") return json({ error: "pages cannot be reviews; use card or diff" }, 400);
+    let render: (vdir: string, rid?: string) => void;
+    let title: string;
+    let options: Review["options"];
+    try {
+      if (b.kind === "card") {
+        const card = validateCard(b.payload);
+        title = card.title;
+        options = card.options.map((o) => ({ key: o.key, label: o.label }));
+        render = (vdir, rid) => writeFileSync(`${vdir}/index.html`, renderCard(card, rid));
+      } else if (b.kind === "diff") {
+        const diff = validateDiff(b.payload);
+        title = diff.title;
+        render = (vdir, rid) => writeFileSync(`${vdir}/index.html`, renderDiff(diff, rid));
+      } else {
+        if (!b.source) throw new Error("page: source path is required");
+        title = b.title ?? b.source.split("/").filter(Boolean).pop()!;
+        const src = b.source;
+        render = (vdir) => copyInto(src, vdir);
+      }
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+    const rid = b.review ? store.nextRid() : undefined;
+    let meta: ArtifactMeta;
+    try {
+      meta = store.addVersion(
+        { project: b.project, slug: b.slug ?? slugify(b.title ?? title), kind: b.kind, title: b.title ?? title, agent: b.agent ?? "" },
+        (vdir) => render(vdir, rid),
+      );
+    } catch (e) {
+      return json({ error: (e as Error).message }, 400);
+    }
+    if (rid) {
+      const review: Review = {
+        rid, artifact: meta.id, version: meta.versions, kind: b.kind, title: meta.title,
+        project: meta.project, agent: meta.agent, created: new Date().toISOString(), state: "pending", options,
+      };
+      store.saveReview(review);
+      meta.rid = rid;
+      store.saveMeta(meta);
+      emit({ type: "review", review });
+    }
+    emit({ type: "artifact", artifact: meta });
+    return json({ id: meta.id, version: meta.versions, url: urlOf(meta), rid }, 201);
+  }
+
+  function answer(rid: string, body: any): Response {
+    const r = store.review(rid);
+    if (!r) return json({ error: `no review ${rid}` }, 404);
+    if (r.state === "answered") return json({ error: `${rid} is already answered` }, 409);
+    let a: Record<string, unknown>;
+    if (r.kind === "card") {
+      const pick = body?.pick ?? null;
+      const opt = r.options?.find((o) => o.key === pick);
+      if (pick !== null && !opt) return json({ error: `unknown option ${pick}` }, 400);
+      if (pick === null && !body?.comment) return json({ error: "answer needs a pick or a comment" }, 400);
+      a = { pick, label: opt?.label ?? null, ...(body?.comment ? { comment: String(body.comment) } : {}) };
+    } else {
+      if (!["approve", "changes"].includes(body?.verdict)) return json({ error: "verdict must be approve or changes" }, 400);
+      a = { verdict: body.verdict, comments: Array.isArray(body.comments) ? body.comments : [] };
+    }
+    const done: Review = { ...r, state: "answered", answer: a, answered: new Date().toISOString() };
+    store.saveReview(done);
+    for (const w of waiters.get(rid) ?? []) w(done);
+    waiters.delete(rid);
+    emit({ type: "review", review: done });
+    return json(publicReview(done));
+  }
+
+  async function wait(rid: string, timeoutSec: number): Promise<Response> {
+    const r = store.review(rid);
+    if (!r) return json({ error: `no review ${rid}` }, 404);
+    if (r.state === "answered") return json(publicReview(r));
+    const result = await new Promise<Review | null>((resolve) => {
+      const set = waiters.get(rid) ?? new Set();
+      waiters.set(rid, set);
+      const fn = (rv: Review) => { clearTimeout(t); resolve(rv); };
+      const t = setTimeout(() => { set.delete(fn); resolve(null); }, Math.max(0, timeoutSec) * 1000);
+      set.add(fn);
+    });
+    return json(result ? publicReview(result) : { rid, state: "pending" });
+  }
+
+  const server = Bun.serve({
+    port: opts.port,
+    hostname: opts.hostname ?? "127.0.0.1",
+    idleTimeout: 0, // long polls and the SSE feed stay open
+    async fetch(req) {
+      const url = new URL(req.url);
+      const p = url.pathname;
+      if (p === "/") return new Response(SHELL_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (p === "/api/health") return json({ ok: true });
+      if (p === "/api/artifacts" && req.method === "POST") return create(await req.json().catch(() => null) as CreateBody);
+      if (p === "/api/artifacts") return json(store.list().map((m) => ({ ...m, url: urlOf(m) })));
+      if (p === "/api/reviews") {
+        const state = url.searchParams.get("state") as Review["state"] | null;
+        return json(store.reviews(state ?? undefined).map(({ options, ...r }) => r));
+      }
+      let m = /^\/api\/reviews\/(r\d+)\/answer$/.exec(p);
+      if (m && req.method === "POST") return answer(m[1]!, await req.json().catch(() => null));
+      m = /^\/api\/reviews\/(r\d+)\/wait$/.exec(p);
+      if (m) return wait(m[1]!, Number(url.searchParams.get("timeout") ?? 100));
+      m = /^\/api\/reviews\/(r\d+)$/.exec(p);
+      if (m) { const r = store.review(m[1]!); return r ? json(publicReview(r)) : json({ error: "not found" }, 404); }
+      if (p === "/api/feed") {
+        let ctl!: ReadableStreamDefaultController<string>;
+        const ping = setInterval(() => { try { ctl.enqueue(": ping\n\n"); } catch { clearInterval(ping); } }, 15000);
+        const stream = new ReadableStream<string>({
+          start(c) { ctl = c; feeds.add(c); c.enqueue(": hello\n\n"); },
+          cancel() { feeds.delete(ctl); clearInterval(ping); },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+      }
+      m = /^\/a\/([^/]+)\/([^/]+)\/v(\d+)(?:\/(.*))?$/.exec(p);
+      if (m) {
+        const f = store.resolve(decodeURIComponent(m[1]!), decodeURIComponent(m[2]!), Number(m[3]), decodeURIComponent(m[4] ?? ""));
+        if (!f) return new Response("not found", { status: 404 });
+        return new Response(Bun.file(f));
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  return { port: server.port!, stop: () => server.stop(true) };
+}
+
+function urlOf(m: ArtifactMeta) {
+  return `/a/${encodeURIComponent(m.project)}/${encodeURIComponent(m.slug)}/v${m.versions}/`;
+}
+
+function publicReview(r: Review) {
+  return r.state === "answered" ? { rid: r.rid, state: r.state, answer: r.answer } : { rid: r.rid, state: r.state };
+}
+

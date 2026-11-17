@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), kit skill for claude and pi.
+# Usage: scripts/install.sh <ssh-host|local>
+set -euo pipefail
+host="${1:?usage: scripts/install.sh <ssh-host|local>}"
+cd "$(dirname "$0")/.."
+
+run() { if [[ "$host" == local ]]; then bash -c "$1"; else ssh "$host" "$1"; fi; }
+put() { if [[ "$host" == local ]]; then cp "$1" "${2/#\~/$HOME}"; else scp -q "$1" "$host:$2"; fi; }
+
+read -r os arch < <(run 'uname -sm')
+case "$os/$arch" in
+  Linux/x86_64) target=linux-x64 ;;
+  Linux/aarch64 | Linux/arm64) target=linux-arm64 ;;
+  Darwin/arm64) target=darwin-arm64 ;;
+  Darwin/x86_64) target=darwin-x64 ;;
+  *) echo "unsupported platform: $os/$arch" >&2; exit 1 ;;
+esac
+
+bin="dist/shoji-$target"
+[[ -f "$bin" ]] || bun run scripts/build.ts "$target"
+
+run 'mkdir -p ~/.local/bin ~/.claude/skills/shoji-kit ~/.agents/skills/shoji-kit'
+# Copy then rename, so a running gateway keeps its old binary until restarted.
+put "$bin" '~/.local/bin/shoji.new'
+run 'chmod +x ~/.local/bin/shoji.new && mv -f ~/.local/bin/shoji.new ~/.local/bin/shoji && ln -sf shoji ~/.local/bin/show'
+if [[ "$os" == Darwin ]]; then
+  # Apple Silicon kills unsigned binaries; an ad-hoc signature is enough for local use.
+  run 'codesign --force --sign - ~/.local/bin/shoji'
+fi
+put skills/shoji-kit/SKILL.md '~/.claude/skills/shoji-kit/SKILL.md'
+put skills/shoji-kit/SKILL.md '~/.agents/skills/shoji-kit/SKILL.md'
+
+echo "installed shoji ($target) on $host"
+run 'command -v show >/dev/null' || echo "warning: ~/.local/bin is not on PATH for non-interactive shells on $host" >&2
+if run 'test -f ~/.local/share/shoji/gateway.pid'; then
+  echo "note: a gateway is running with the previous version; restart it when no review is pending:"
+  echo "  $( [[ $host == local ]] && echo '' || echo "ssh $host ")kill \$(cat ~/.local/share/shoji/gateway.pid)"
+fi

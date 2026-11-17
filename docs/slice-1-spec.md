@@ -88,7 +88,7 @@ show list [--project P]                          # recent artifacts and pending 
 }
 ```
 
-- The gateway computes the diff itself with `git -C <repo> diff <base>`, or uses `patch`. Agents never paste diffs.
+- `show` computes the diff with `git diff <base>` in the agent's repo (untracked files included as additions, diff prefixes pinned so user git config can't change them), or uses `patch`. Agents never paste diffs.
 - Rendering: diff2html, unified or side-by-side (toggle). Steps are shown in order with the note next to its hunk, and `←`/`→` move between steps. Changed files that no step mentions are listed at the end under "also changed".
 - Each step has an optional comment box. With `--review`, the footer has **Approve** and **Request changes** buttons.
 - **Answer**: `{"rid": "r13", "verdict": "approve" | "changes", "comments": [{"step": 2, "file": "...", "lines": [..], "text": "..."}]}`.
@@ -127,7 +127,7 @@ show list [--project P]                          # recent artifacts and pending 
 
 ## Kit skill
 
-A short `SKILL.md` covering:
+The full manual (commands, JSON formats, exit codes) is printed by `show help`, so it always matches the installed binary. The skill stays short and points at it. It covers:
 - **When to show**: decisions with more than one real option become a card. A finished change worth reviewing becomes a diff walkthrough. Anything better seen than read becomes a page.
 - **The CLI** and the input formats above.
 - **Exit codes**:
@@ -136,7 +136,7 @@ A short `SKILL.md` covering:
 - **Treat comments as the user's feedback** on that artifact.
 - **Keep text in the terminal short**: "Showed card r12: storage for job queue."
 
-It is installed into `~/.claude/skills/shoji-kit/`, plus the equivalent for pi.
+It is installed into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/` (read by pi).
 
 ## Distribution and platforms
 
@@ -160,10 +160,10 @@ It is installed into `~/.claude/skills/shoji-kit/`, plus the equivalent for pi.
 - **Nudge**: when a review is answered while no `show --await` is waiting, type `shoji: r12 answered — run show --await r12` into the agent's herdr pane. This needs a check that herdr's API can send text to a pane.
 - `show table` (comparison table) and `show diagram` (mermaid) templates.
 
-## Open questions
+## Resolved questions
 
-- pi's bash/tool timeout. The `--review` default must fit under it.
-- Which herdr pane id environment variable, if any, is available for the agent label.
+- pi's bash tool has no default timeout (pi 0.85.1), so the 100 s default fits both agents.
+- herdr sets `HERDR_PANE_ID` in pane environments, so it serves as the agent label fallback.
 
 ## Trial: what counts as success (after one week)
 

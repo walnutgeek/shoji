@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startGateway, type Gateway } from "../src/gateway";
+
+let home: string;
+let gw: Gateway;
+let base: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "shoji-test-"));
+  gw = startGateway({ home, port: 0 });
+  base = `http://127.0.0.1:${gw.port}`;
+});
+
+afterEach(() => {
+  gw.stop();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const card = {
+  title: "Storage for job queue",
+  context: "We need a durable queue.",
+  options: [
+    { key: "A", label: "SQLite", summary: "embedded" },
+    { key: "B", label: "Postgres", summary: "server" },
+  ],
+  recommend: "B",
+  why: "Already running Postgres.",
+};
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(base + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
+test("health endpoint reports ok", async () => {
+  const res = await fetch(base + "/api/health");
+  expect(await res.json()).toEqual({ ok: true });
+});
+
+test("a card review is pending until answered, then the waiter gets the answer", async () => {
+  const created = await post("/api/artifacts", {
+    kind: "card", project: "api", slug: "storage", review: true, payload: card,
+  });
+  expect(created.status).toBe(201);
+  const rid = created.json.rid as string;
+  expect(rid).toMatch(/^r\d+$/);
+
+  const pending = await (await fetch(base + "/api/reviews?state=pending")).json() as any[];
+  expect(pending.map((r) => r.rid)).toEqual([rid]);
+
+  const waiter = fetch(`${base}/api/reviews/${rid}/wait?timeout=5`).then((r) => r.json());
+  const answered = await post(`/api/reviews/${rid}/answer`, { pick: "B", comment: "go" });
+  expect(answered.status).toBe(200);
+
+  expect(await waiter).toEqual({
+    rid, state: "answered", answer: { pick: "B", label: "Postgres", comment: "go" },
+  });
+  const after = await (await fetch(base + "/api/reviews?state=pending")).json() as any[];
+  expect(after).toEqual([]);
+});
+
+test("waiting on an unanswered review times out as pending", async () => {
+  const { json } = await post("/api/artifacts", {
+    kind: "card", project: "api", slug: "storage", review: true, payload: card,
+  });
+  const res = await (await fetch(`${base}/api/reviews/${json.rid}/wait?timeout=0.2`)).json();
+  expect(res).toEqual({ rid: json.rid, state: "pending" });
+});
+
+test("re-showing the same slug adds a version and serves the rendered card", async () => {
+  const v1 = await post("/api/artifacts", { kind: "card", project: "api", slug: "storage", payload: card });
+  const v2 = await post("/api/artifacts", {
+    kind: "card", project: "api", slug: "storage", payload: { ...card, title: "Storage, revised" },
+  });
+  expect(v1.json.version).toBe(1);
+  expect(v2.json.version).toBe(2);
+  expect(v2.json.id).toBe(v1.json.id);
+
+  const html = await (await fetch(base + v2.json.url)).text();
+  expect(html).toContain("Storage, revised");
+  expect(html).toContain("Postgres");
+});
+
+test("reviews survive a gateway restart", async () => {
+  const { json } = await post("/api/artifacts", {
+    kind: "card", project: "api", slug: "storage", review: true, payload: card,
+  });
+  gw.stop();
+  gw = startGateway({ home, port: 0 });
+  base = `http://127.0.0.1:${gw.port}`;
+  const pending = await (await fetch(base + "/api/reviews?state=pending")).json() as any[];
+  expect(pending.map((r) => r.rid)).toEqual([json.rid]);
+});

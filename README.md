@@ -1,0 +1,26 @@
+# Shoji
+
+A workspace client for a farm of coding agents: humans talk, agents show. See [DESIGN.md](DESIGN.md) and [GLOSSARY.md](GLOSSARY.md).
+
+**Current state: build step 1** ([spec](docs/slice-1-spec.md)). Agents push decision cards, diff walkthroughs and pages to a per-box gateway with `show`; you view and answer them in an isolated browser window.
+
+## Use
+
+```sh
+scripts/install.sh <ssh-host|local>   # binary + `show` symlink in ~/.local/bin, kit skill for claude and pi
+shoji view <ssh-host|local>           # on your laptop: SSH tunnel + isolated Chromium app window
+```
+
+Agents learn the rest from the `shoji-kit` skill and `show help`.
+
+## Develop
+
+Tooling is pinned in `mise.toml` (Bun).
+
+```sh
+bun install
+bun test                       # gateway API, CLI end-to-end, viewer in headless Chromium (skipped without one)
+bunx tsc --noEmit
+bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,arm64}
+scripts/smoke.sh dist/shoji-linux-x64
+```

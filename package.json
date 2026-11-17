@@ -1,0 +1,19 @@
+{
+  "name": "shoji",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "build": "bun run scripts/build.ts"
+  },
+  "dependencies": {
+    "diff2html": "^3.4.56",
+    "marked": "^18.2.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "puppeteer-core": "^25.18.1",
+    "typescript": "^7.0.2"
+  }
+}

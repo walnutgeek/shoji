@@ -1,0 +1,144 @@
+// The viewer shell: sidebar of pending reviews and recent artifacts, sandboxed main frame.
+// Only this page talks to the answer API; artifacts run in an opaque-origin iframe and
+// can only postMessage. Answers are accepted solely from the frame showing the matching review.
+export const SHELL_HTML = /* html */ `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shoji</title>
+<style>
+:root { --bg:#f4f2ec; --side:#ebe8df; --fg:#1d1d1b; --muted:#6b6a65; --line:#dcd9cf; --accent:#b4532a; --sel:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141416; --side:#1b1b1e; --fg:#e8e6e1; --muted:#8f8d85; --line:#2c2c31; --accent:#e08a5e; --sel:#26262b; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+body { display: grid; grid-template-columns: 290px 1fr; }
+aside { background: var(--side); border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }
+.top { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--side); }
+.top b { flex: 1; letter-spacing: .04em; }
+.top button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; }
+.top button.on { border-color: var(--accent); color: var(--accent); }
+h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 14px 12px 4px; }
+.item { padding: 7px 12px; cursor: pointer; border-left: 3px solid transparent; }
+.item:hover { background: var(--sel); }
+.item.sel { background: var(--sel); border-left-color: var(--accent); }
+.item.new .t::after { content: " •"; color: var(--accent); }
+.item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .m { font-size: 12px; color: var(--muted); }
+.pending .t::before { content: "◆ "; color: var(--accent); }
+.empty { padding: 8px 12px; color: var(--muted); }
+main { position: relative; }
+iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
+#hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+#status { font-size: 11px; color: var(--muted); padding: 8px 12px; margin-top: auto; }
+@media (max-width: 700px) { body { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; } }
+</style></head>
+<body>
+<aside>
+  <div class="top"><b>SHOJI</b>
+    <button id="back" title="Back (Alt+←)">←</button><button id="fwd" title="Forward (Alt+→)">→</button>
+    <button id="follow" class="on" title="Switch to new artifacts automatically">follow</button></div>
+  <h3>Pending reviews</h3><div id="pending"></div>
+  <h3>Recent</h3><div id="recent"></div>
+  <div id="status">connecting…</div>
+</aside>
+<main><div id="hint"><div>Nothing shown yet. Agents push here with <code>show</code>.</div></div>
+  <iframe id="frame" sandbox="allow-scripts allow-popups allow-forms allow-modals" hidden></iframe></main>
+<script>
+const $ = (id) => document.getElementById(id);
+const frame = $("frame");
+let artifacts = [], pending = [];
+let current = null;            // { id, version, rid, url }
+let hist = [], hpos = -1;
+let follow = true, lastActivity = 0;
+const scrolls = {};            // artifact id -> y
+const unseen = new Set();
+
+const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000;
+  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d"; };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+function show(a, { push = true, keepScroll = false } = {}) {
+  current = { id: a.id, version: a.versions, rid: a.rid, url: a.url };
+  unseen.delete(a.id);
+  const y = keepScroll ? scrolls[a.id] : 0;
+  frame.hidden = false; $("hint").hidden = true;
+  frame.src = a.url + (y ? "#scroll=" + y : "");
+  if (push) { hist = hist.slice(0, hpos + 1); hist.push(a.id); hpos = hist.length - 1; }
+  render();
+}
+const byId = (id) => artifacts.find((a) => a.id === id);
+
+function render() {
+  $("pending").innerHTML = pending.length ? pending.map((r) =>
+    '<div class="item pending' + (current && current.rid === r.rid ? " sel" : "") + '" data-id="' + esc(r.artifact) + '">' +
+    '<div class="t">' + esc(r.title) + '</div><div class="m">' + esc(r.rid) + " · " + esc(r.kind) + " · " + esc(r.project) +
+    (r.agent ? " · " + esc(r.agent) : "") + " · " + ago(r.created) + "</div></div>").join("")
+    : '<div class="empty">none</div>';
+  const groups = {};
+  for (const a of artifacts.slice(0, 60)) (groups[a.project] ||= []).push(a);
+  $("recent").innerHTML = Object.keys(groups).length ? Object.entries(groups).map(([p, as]) =>
+    '<h3>' + esc(p) + "</h3>" + as.map((a) => '<div class="item' + (current && current.id === a.id ? " sel" : "") +
+    (unseen.has(a.id) ? " new" : "") + '" data-id="' + esc(a.id) + '"><div class="t">' + esc(a.title) + '</div><div class="m">' +
+    esc(a.kind) + (a.versions > 1 ? " · v" + a.versions : "") + (a.agent ? " · " + esc(a.agent) : "") + " · " + ago(a.updated) +
+    "</div></div>").join("")).join("") : '<div class="empty">none</div>';
+  $("follow").classList.toggle("on", follow);
+}
+
+document.addEventListener("click", (e) => {
+  const it = e.target.closest(".item"); if (!it) return;
+  const a = byId(it.dataset.id); if (a) show(a);
+});
+$("follow").onclick = () => { follow = !follow; render(); };
+$("back").onclick = () => { if (hpos > 0) { hpos--; const a = byId(hist[hpos]); if (a) show(a, { push: false }); } };
+$("fwd").onclick = () => { if (hpos < hist.length - 1) { hpos++; const a = byId(hist[hpos]); if (a) show(a, { push: false }); } };
+addEventListener("keydown", (e) => { lastActivity = Date.now();
+  if (e.altKey && e.key === "ArrowLeft") $("back").click(); if (e.altKey && e.key === "ArrowRight") $("fwd").click(); });
+addEventListener("pointerdown", () => lastActivity = Date.now());
+addEventListener("wheel", () => lastActivity = Date.now());
+
+addEventListener("message", async (e) => {
+  if (e.source !== frame.contentWindow || !e.data) return;
+  const d = e.data;
+  if (d.type === "shoji-scroll" && current) { scrolls[current.id] = d.y; lastActivity = Date.now(); }
+  if (d.type === "shoji-activity") lastActivity = Date.now();
+  if (d.type === "shoji-answer") {
+    // Only the frame showing this exact review may answer it.
+    if (!current || !current.rid || d.rid !== current.rid) return;
+    const res = await fetch("/api/reviews/" + current.rid + "/answer", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(d.answer) });
+    const body = await res.json();
+    if (res.ok) frame.contentWindow.postMessage({ type: "shoji-answered", answer: body.answer }, "*");
+    else alert("Answer failed: " + body.error);
+  }
+});
+
+function onArtifact(a) {
+  const prev = byId(a.id);
+  artifacts = [a, ...artifacts.filter((x) => x.id !== a.id)];
+  if (current && current.id === a.id && prev && a.versions > prev.versions) { show(a, { push: false, keepScroll: true }); return; }
+  const busy = Date.now() - lastActivity < 10000;
+  if (follow && !busy) show(a); else { unseen.add(a.id); render(); }
+}
+function onReview(r) {
+  pending = pending.filter((x) => x.rid !== r.rid);
+  if (r.state === "pending") pending.push(r);
+  if (r.state === "answered" && current && current.rid === r.rid)
+    frame.contentWindow.postMessage({ type: "shoji-answered", answer: r.answer }, "*");
+  render();
+}
+
+async function load() {
+  artifacts = await (await fetch("/api/artifacts")).json();
+  pending = await (await fetch("/api/reviews?state=pending")).json();
+  render();
+}
+function connect() {
+  const es = new EventSource("/api/feed");
+  es.onopen = () => { $("status").textContent = "live"; load(); };
+  es.onerror = () => { $("status").textContent = "reconnecting…"; };
+  es.onmessage = (m) => { const ev = JSON.parse(m.data);
+    if (ev.type === "artifact") onArtifact({ ...ev.artifact, url: "/a/" + encodeURIComponent(ev.artifact.project) + "/" +
+      encodeURIComponent(ev.artifact.slug) + "/v" + ev.artifact.versions + "/" });
+    if (ev.type === "review") onReview(ev.review); };
+}
+setInterval(render, 60000);
+connect();
+</script></body></html>`;
