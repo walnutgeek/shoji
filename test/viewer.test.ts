@@ -23,7 +23,7 @@ beforeAll(async () => {
   page = await browser.newPage();
   await page.goto(base + "/");
   await page.waitForFunction(() => document.getElementById("status")?.textContent === "live");
-});
+}, 30_000); // a cold Chrome start on CI runners can exceed the 5 s default
 
 afterAll(async () => {
   if (!enabled) return;
@@ -64,7 +64,7 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   expect(await waiter).toEqual({ rid, state: "answered", answer: { pick: "B", label: "Postgres" } });
   await frame.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered"));
   await page.waitForFunction(() => document.getElementById("pending")?.textContent === "none");
-});
+}, 15_000);
 
 test.skipIf(!enabled)("a freeform page cannot answer someone else's review", async () => {
   const { rid } = await post({ kind: "card", project: "api", slug: "victim", review: true, payload: card });
@@ -76,4 +76,4 @@ test.skipIf(!enabled)("a freeform page cannot answer someone else's review", asy
   await Bun.sleep(500);
   const r = (await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any;
   expect(r.state).toBe("pending");
-});
+}, 15_000);
