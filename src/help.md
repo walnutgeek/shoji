@@ -19,7 +19,8 @@ reuse the slug when you revise something, pick a new one for a new topic.
 - 0  answered. Card: `r12 answered: B (Postgres)`, then the comment if any.
      Diff: `r13 answered: approve|changes`, then one `file:start-end: comment` line per comment.
 - 2  still pending after --timeout (default 100 s): `r12 pending — run: show --await r12`
-- 1  error, reason on stderr.
+- 1  error, reason on stderr. This includes a review superseded because the same slug was shown
+     again before the human answered: await the new version's rid instead.
 
 Without --review, prints `showed <kind> <project>/<slug> v<N>: <url>` and exits 0.
 

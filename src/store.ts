@@ -27,10 +27,12 @@ export interface Review {
   project: string;
   agent: string;
   created: string;
-  state: "pending" | "answered";
+  state: "pending" | "answered" | "superseded";
   options?: { key: string; label: string }[];
   answer?: Record<string, unknown>;
   answered?: string;
+  /** Set when the artifact was shown again before this review was answered. */
+  superseded_by?: { version: number; rid: string | null };
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;

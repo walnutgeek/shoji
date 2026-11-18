@@ -38,9 +38,9 @@ async function post(body: unknown) {
   })).json()) as any;
 }
 
-async function artifactFrame(): Promise<Frame> {
+async function artifactFrame(part = "/a/"): Promise<Frame> {
   for (let i = 0; i < 100; i++) {
-    const f = page.frames().find((f) => f.url().includes("/a/"));
+    const f = page.frames().find((f) => f.url().includes(part));
     if (f) { await f.waitForSelector("body"); return f; }
     await Bun.sleep(50);
   }
@@ -71,6 +71,15 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   await page.waitForFunction(() => document.getElementById("pending")?.textContent === "none");
   // The recent entry shows the answer, so answered cards are recognisable without opening them.
   await page.waitForFunction(() => document.querySelector('#recent .item[data-id="api/queue"] .badge')?.textContent === "✓ B Postgres");
+
+  // Reopening the answered card from the sidebar shows it locked with the answer, not live buttons.
+  await post({ kind: "card", project: "api", slug: "other", payload: card });
+  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/other/"));
+  await page.$eval('#recent .item[data-id="api/queue"]', (e) => (e as HTMLElement).click());
+  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/queue/"));
+  const reopened = await artifactFrame("/queue/");
+  await reopened.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered: B"));
+  expect(await reopened.$eval('button.pick[data-key="A"]', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
 }, 15_000);
 
 test.skipIf(!enabled)("a freeform page cannot answer someone else's review", async () => {
@@ -84,3 +93,21 @@ test.skipIf(!enabled)("a freeform page cannot answer someone else's review", asy
   const r = (await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any;
   expect(r.state).toBe("pending");
 }, 15_000);
+
+test.skipIf(!enabled)("an answer clicked while the gateway is down is sent once it is back", async () => {
+  const { rid } = await post({ kind: "card", project: "api", slug: "offline", review: true, payload: card });
+  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/offline/"));
+  const frame = await artifactFrame("/offline/");
+  const port = gw.port;
+  gw.stop();
+  await page.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+
+  await frame.$eval('button.pick[data-key="A"]', (b) => (b as HTMLButtonElement).click());
+  await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("1 answer not sent yet"));
+
+  gw = startGateway({ home, port });
+  await page.waitForFunction(() => document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+  const r = (await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any;
+  expect(r).toEqual({ rid, state: "answered", answer: { pick: "A", label: "SQLite" } });
+  await frame.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered: A"));
+}, 30_000);

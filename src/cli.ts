@@ -154,6 +154,12 @@ async function awaitReview(port: number, rid: string, timeout: number, asJson: b
     console.log(asJson ? JSON.stringify(r) : formatAnswer(r));
     throw new Exit(0);
   }
+  if (r.state === "superseded") {
+    if (asJson) console.log(JSON.stringify(r));
+    const next = r.superseded_by?.rid;
+    throw new Exit(1, `${rid} superseded: ${r.artifact} was shown again as v${r.superseded_by?.version}` +
+      (next ? `; await ${next} instead` : "; that version has no review"));
+  }
   console.log(asJson ? JSON.stringify(r) : `${rid} pending — run: show --await ${rid}`);
   throw new Exit(2);
 }

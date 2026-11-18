@@ -37,6 +37,26 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     }
   }
 
+  function finish(done: Review) {
+    store.saveReview(done);
+    for (const w of waiters.get(done.rid) ?? []) w(done);
+    waiters.delete(done.rid);
+    emit({ type: "review", review: done });
+  }
+
+  // A pending review belongs to one version; once the artifact is shown again it can no longer be
+  // answered (the viewer shows the new version), so close it and release anyone awaiting it.
+  function supersedeStale(artifact?: string) {
+    for (const r of store.reviews("pending")) {
+      if (artifact && r.artifact !== artifact) continue;
+      const [project, slug] = r.artifact.split("/") as [string, string];
+      const meta = store.get(project, slug);
+      if (!meta || meta.versions <= r.version) continue;
+      finish({ ...r, state: "superseded", superseded_by: { version: meta.versions, rid: meta.rid ?? null } });
+    }
+  }
+  supersedeStale(); // reviews left stale by gateways from before this rule
+
   function create(b: CreateBody): Response {
     if (!b || !["card", "diff", "page"].includes(b.kind)) return json({ error: "kind must be card, diff or page" }, 400);
     if (b.review && b.kind === "page") return json({ error: "pages cannot be reviews; use card or diff" }, 400);
@@ -82,6 +102,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       store.saveMeta(meta);
       emit({ type: "review", review });
     }
+    supersedeStale(meta.id);
     emit({ type: "artifact", artifact: meta });
     return json({ id: meta.id, version: meta.versions, url: urlOf(meta), rid }, 201);
   }
@@ -90,6 +111,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     const r = store.review(rid);
     if (!r) return json({ error: `no review ${rid}` }, 404);
     if (r.state === "answered") return json({ error: `${rid} is already answered` }, 409);
+    if (r.state === "superseded") return json({ error: `${rid} was replaced by v${r.superseded_by?.version}` }, 409);
     let a: Record<string, unknown>;
     if (r.kind === "card") {
       const pick = body?.pick ?? null;
@@ -102,17 +124,14 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       a = { verdict: body.verdict, comments: Array.isArray(body.comments) ? body.comments : [] };
     }
     const done: Review = { ...r, state: "answered", answer: a, answered: new Date().toISOString() };
-    store.saveReview(done);
-    for (const w of waiters.get(rid) ?? []) w(done);
-    waiters.delete(rid);
-    emit({ type: "review", review: done });
+    finish(done);
     return json(publicReview(done));
   }
 
   async function wait(rid: string, timeoutSec: number): Promise<Response> {
     const r = store.review(rid);
     if (!r) return json({ error: `no review ${rid}` }, 404);
-    if (r.state === "answered") return json(publicReview(r));
+    if (r.state !== "pending") return json(publicReview(r));
     const result = await new Promise<Review | null>((resolve) => {
       const set = waiters.get(rid) ?? new Set();
       waiters.set(rid, set);
@@ -146,7 +165,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       if (m) { const r = store.review(m[1]!); return r ? json(publicReview(r)) : json({ error: "not found" }, 404); }
       if (p === "/api/feed") {
         let ctl!: ReadableStreamDefaultController<string>;
-        const ping = setInterval(() => { try { ctl.enqueue(": ping\n\n"); } catch { clearInterval(ping); } }, 15000);
+        const ping = setInterval(() => { try { ctl.enqueue("event: ping\ndata: {}\n\n"); } catch { clearInterval(ping); } }, 15000);
         const stream = new ReadableStream<string>({
           start(c) { ctl = c; feeds.add(c); c.enqueue(": hello\n\n"); },
           cancel() { feeds.delete(ctl); clearInterval(ping); },
@@ -171,6 +190,8 @@ function urlOf(m: ArtifactMeta) {
 }
 
 function publicReview(r: Review) {
-  return r.state === "answered" ? { rid: r.rid, state: r.state, answer: r.answer } : { rid: r.rid, state: r.state };
+  if (r.state === "answered") return { rid: r.rid, state: r.state, answer: r.answer };
+  if (r.state === "superseded") return { rid: r.rid, state: r.state, artifact: r.artifact, superseded_by: r.superseded_by };
+  return { rid: r.rid, state: r.state };
 }
 

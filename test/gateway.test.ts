@@ -98,3 +98,29 @@ test("reviews survive a gateway restart", async () => {
   const pending = await (await fetch(base + "/api/reviews?state=pending")).json() as any[];
   expect(pending.map((r) => r.rid)).toEqual([json.rid]);
 });
+
+test("showing a slug again supersedes its unanswered review and releases the waiter", async () => {
+  const first = await post("/api/artifacts", { kind: "card", project: "api", slug: "q", review: true, payload: card });
+  const waiter = fetch(`${base}/api/reviews/${first.json.rid}/wait?timeout=10`).then((r) => r.json());
+  const second = await post("/api/artifacts", { kind: "card", project: "api", slug: "q", review: true, payload: card });
+
+  expect(await waiter).toEqual({
+    rid: first.json.rid, state: "superseded", artifact: "api/q", superseded_by: { version: 2, rid: second.json.rid },
+  });
+  const old = await post(`/api/reviews/${first.json.rid}/answer`, { pick: "A" });
+  expect(old.status).toBe(409);
+  const pending = (await (await fetch(`${base}/api/reviews?state=pending`)).json()) as any[];
+  expect(pending.map((r) => r.rid)).toEqual([second.json.rid]);
+});
+
+test("a gateway closes stale reviews left by an older version on start", async () => {
+  const first = await post("/api/artifacts", { kind: "card", project: "api", slug: "q", review: true, payload: card });
+  gw.stop();
+  // An older gateway added v2 without superseding v1's review.
+  const { Store } = await import("../src/store");
+  new Store(home).addVersion({ project: "api", slug: "q", kind: "card", title: "t", agent: "" }, () => {});
+  gw = startGateway({ home, port: 0 });
+  base = `http://127.0.0.1:${gw.port}`;
+  const r = (await (await fetch(`${base}/api/reviews/${first.json.rid}`)).json()) as any;
+  expect(r.state).toBe("superseded");
+});

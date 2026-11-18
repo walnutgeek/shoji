@@ -33,6 +33,7 @@ main { position: relative; }
 iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
 #hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 #status { font-size: 11px; color: var(--muted); padding: 8px 12px; margin-top: auto; }
+#status.off { color: #fff; background: #b3261e; font-weight: 600; }
 @media (max-width: 700px) { body { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; } }
 </style></head>
 <body>
@@ -100,6 +101,11 @@ document.addEventListener("click", (e) => {
   const it = e.target.closest(".item"); if (!it) return;
   const a = byId(it.dataset.id); if (a) show(a);
 });
+// Reopening an answered review: tell the template so it locks and shows the answer.
+frame.addEventListener("load", () => {
+  const r = current && current.rid && reviews[current.rid];
+  if (r && r.state === "answered") frame.contentWindow.postMessage({ type: "shoji-answered", answer: r.answer }, "*");
+});
 $("follow").onclick = () => { follow = !follow; render(); };
 $("back").onclick = () => { if (hpos > 0) { hpos--; const a = byId(hist[hpos]); if (a) show(a, { push: false }); } };
 $("fwd").onclick = () => { if (hpos < hist.length - 1) { hpos++; const a = byId(hist[hpos]); if (a) show(a, { push: false }); } };
@@ -116,13 +122,35 @@ addEventListener("message", async (e) => {
   if (d.type === "shoji-answer") {
     // Only the frame showing this exact review may answer it.
     if (!current || !current.rid || d.rid !== current.rid) return;
-    const res = await fetch("/api/reviews/" + current.rid + "/answer", { method: "POST",
-      headers: { "content-type": "application/json" }, body: JSON.stringify(d.answer) });
-    const body = await res.json();
-    if (res.ok) frame.contentWindow.postMessage({ type: "shoji-answered", answer: body.answer }, "*");
-    else alert("Answer failed: " + body.error);
+    outbox.set(current.rid, d.answer);
+    flush();
   }
 });
+
+// Answers wait here until the gateway has them, so a click while offline is never lost.
+const outbox = new Map();      // rid -> answer
+let flushing = false;
+async function flush() {
+  if (flushing) return; flushing = true;
+  try {
+    for (const [rid, answer] of [...outbox]) {
+      let res;
+      try { res = await fetch("/api/reviews/" + rid + "/answer", { method: "POST",
+        headers: { "content-type": "application/json" }, body: JSON.stringify(answer) }); }
+      catch { setStatus(); return; } // offline: retried on reconnect
+      const body = await res.json().catch(() => ({}));
+      outbox.delete(rid);
+      if (res.ok) { if (current && current.rid === rid) frame.contentWindow.postMessage({ type: "shoji-answered", answer: body.answer }, "*"); }
+      else alert("Answer to " + rid + " failed: " + (body.error || res.status));
+    }
+  } finally { flushing = false; setStatus(); }
+}
+let online = false;
+function setStatus() {
+  const n = outbox.size, s = $("status");
+  s.textContent = (online ? "live" : "offline — reconnecting…") + (n ? " · " + n + " answer" + (n > 1 ? "s" : "") + " not sent yet" : "");
+  s.classList.toggle("off", !online || n > 0);
+}
 
 function onArtifact(a) {
   const prev = byId(a.id);
@@ -147,15 +175,24 @@ async function load() {
   pending = all.filter((r) => r.state === "pending");
   render();
 }
+// The browser's own EventSource retry gives up on some failures and never notices a silently dead
+// connection, so the shell watches the gateway's 15 s pings and reconnects itself.
+let es = null, lastBeat = 0;
 function connect() {
-  const es = new EventSource("/api/feed");
-  es.onopen = () => { $("status").textContent = "live"; load(); };
-  es.onerror = () => { $("status").textContent = "reconnecting…"; };
-  es.onmessage = (m) => { const ev = JSON.parse(m.data);
+  if (es) es.close();
+  es = new EventSource("/api/feed");
+  lastBeat = Date.now();
+  es.onopen = () => { online = true; lastBeat = Date.now(); setStatus(); load(); flush(); };
+  es.onerror = () => { online = false; setStatus(); };
+  es.addEventListener("ping", () => { lastBeat = Date.now(); });
+  es.onmessage = (m) => { lastBeat = Date.now(); const ev = JSON.parse(m.data);
     if (ev.type === "artifact") onArtifact({ ...ev.artifact, url: "/a/" + encodeURIComponent(ev.artifact.project) + "/" +
       encodeURIComponent(ev.artifact.slug) + "/v" + ev.artifact.versions + "/" });
     if (ev.type === "review") onReview(ev.review); };
 }
 setInterval(render, 60000);
+setInterval(() => {
+  if (es.readyState === EventSource.CLOSED || Date.now() - lastBeat > 40000) { online = false; setStatus(); connect(); }
+}, 5000);
 connect();
 </script></body></html>`;
