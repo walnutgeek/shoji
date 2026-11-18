@@ -69,6 +69,8 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   expect(await waiter).toEqual({ rid, state: "answered", answer: { pick: "B", label: "Postgres" } });
   await frame.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered"));
   await page.waitForFunction(() => document.getElementById("pending")?.textContent === "none");
+  // The recent entry shows the answer, so answered cards are recognisable without opening them.
+  await page.waitForFunction(() => document.querySelector('#recent .item[data-id="api/queue"] .badge')?.textContent === "✓ B Postgres");
 }, 15_000);
 
 test.skipIf(!enabled)("a freeform page cannot answer someone else's review", async () => {

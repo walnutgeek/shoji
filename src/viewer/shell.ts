@@ -24,6 +24,10 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 .item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .m { font-size: 12px; color: var(--muted); }
 .pending .t::before { content: "◆ "; color: var(--accent); }
+.badge { font-size: 11px; padding: 0 5px; border-radius: 4px; border: 1px solid currentColor; margin-left: 4px; }
+.badge.ok { color: #3f8f4e; }
+.badge.wait { color: var(--accent); }
+.badge.chg { color: #b0812a; }
 .empty { padding: 8px 12px; color: var(--muted); }
 main { position: relative; }
 iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
@@ -46,6 +50,7 @@ iframe { border: 0; width: 100%; height: 100%; display: block; background: var(-
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
 let artifacts = [], pending = [];
+const reviews = {};            // rid -> review (state, answer)
 let current = null;            // { id, version, rid, url }
 let hist = [], hpos = -1;
 let follow = true, lastActivity = 0;
@@ -66,6 +71,14 @@ function show(a, { push = true, keepScroll = false } = {}) {
   render();
 }
 const byId = (id) => artifacts.find((a) => a.id === id);
+function badge(rid) {
+  const r = rid && reviews[rid]; if (!r) return "";
+  if (r.state !== "answered") return '<span class="badge wait">pending</span>';
+  const a = r.answer || {};
+  const txt = a.verdict ? (a.verdict === "approve" ? "✓ approved" : "✎ changes")
+    : a.pick ? "✓ " + a.pick + (a.label ? " " + a.label : "") : "✓ comment";
+  return '<span class="badge ' + (a.verdict === "changes" ? "chg" : "ok") + '" title="' + esc(r.rid) + ' answered">' + esc(txt) + "</span>";
+}
 
 function render() {
   $("pending").innerHTML = pending.length ? pending.map((r) =>
@@ -79,7 +92,7 @@ function render() {
     '<h3>' + esc(p) + "</h3>" + as.map((a) => '<div class="item' + (current && current.id === a.id ? " sel" : "") +
     (unseen.has(a.id) ? " new" : "") + '" data-id="' + esc(a.id) + '"><div class="t">' + esc(a.title) + '</div><div class="m">' +
     esc(a.kind) + (a.versions > 1 ? " · v" + a.versions : "") + (a.agent ? " · " + esc(a.agent) : "") + " · " + ago(a.updated) +
-    "</div></div>").join("")).join("") : '<div class="empty">none</div>';
+    badge(a.rid) + "</div></div>").join("")).join("") : '<div class="empty">none</div>';
   $("follow").classList.toggle("on", follow);
 }
 
@@ -119,6 +132,7 @@ function onArtifact(a) {
   if (follow && !busy) show(a); else { unseen.add(a.id); render(); }
 }
 function onReview(r) {
+  reviews[r.rid] = { ...reviews[r.rid], ...r };
   pending = pending.filter((x) => x.rid !== r.rid);
   if (r.state === "pending") pending.push(r);
   if (r.state === "answered" && current && current.rid === r.rid)
@@ -128,7 +142,9 @@ function onReview(r) {
 
 async function load() {
   artifacts = await (await fetch("/api/artifacts")).json();
-  pending = await (await fetch("/api/reviews?state=pending")).json();
+  const all = await (await fetch("/api/reviews")).json();
+  for (const r of all) reviews[r.rid] = r;
+  pending = all.filter((r) => r.state === "pending");
   render();
 }
 function connect() {
