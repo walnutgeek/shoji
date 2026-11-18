@@ -8,6 +8,7 @@ export const SHELL_HTML = /* html */ `<!doctype html>
 :root { --bg:#f4f2ec; --side:#ebe8df; --fg:#1d1d1b; --muted:#6b6a65; --line:#dcd9cf; --accent:#b4532a; --sel:#fff; }
 @media (prefers-color-scheme: dark) { :root { --bg:#141416; --side:#1b1b1e; --fg:#e8e6e1; --muted:#8f8d85; --line:#2c2c31; --accent:#e08a5e; --sel:#26262b; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; }
 body { display: grid; grid-template-columns: 290px 1fr; }
 aside { background: var(--side); border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }

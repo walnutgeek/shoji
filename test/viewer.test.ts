@@ -58,6 +58,11 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   const waiter = fetch(`${base}/api/reviews/${rid}/wait?timeout=10`).then((r) => r.json());
 
   const frame = await artifactFrame(); // follow mode switched to it
+  // Nothing in the shell may cover the frame, or real clicks never reach it.
+  expect(await page.evaluate(() => {
+    const r = document.querySelector("main")!.getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id;
+  })).toBe("frame");
   // DOM click: CDP mouse events don't reach sandboxed (out-of-process) iframes in headless Chromium.
   await frame.$eval('button.pick[data-key="B"]', (b) => (b as HTMLButtonElement).click());
 

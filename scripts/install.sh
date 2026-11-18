@@ -18,7 +18,14 @@ case "$os/$arch" in
 esac
 
 bin="dist/shoji-$target"
-[[ -f "$bin" ]] || bun run scripts/build.ts "$target"
+want=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)
+have=$(bun --version)
+if [[ "$(printf '%s\n' "$want" "$have" | sort -V | head -1)" != "$want" ]]; then
+  echo "bun $have is older than $want (mise.toml); upgrade bun or use mise" >&2; exit 1
+fi
+# Always rebuild: a leftover dist binary would silently install stale code.
+bun install --frozen-lockfile
+bun run scripts/build.ts "$target"
 
 run 'mkdir -p ~/.local/bin ~/.claude/skills/shoji-kit ~/.agents/skills/shoji-kit'
 # Copy then rename, so a running gateway keeps its old binary until restarted.
