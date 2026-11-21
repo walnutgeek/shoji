@@ -4,6 +4,7 @@ import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } f
 import { renderCard, validateCard } from "./templates/card";
 import { renderDiff, validateDiff } from "./templates/diff";
 import { SHELL_HTML } from "./viewer/shell";
+import { herdrBin, herdrRunner, nudge, validTarget, type HerdrRun } from "./nudge";
 
 export interface Gateway {
   port: number;
@@ -19,14 +20,26 @@ interface CreateBody {
   review?: boolean;
   payload?: any; // card / diff input (diff with `patch` already resolved)
   source?: string; // page: path on this machine to copy
+  herdr?: unknown; // the calling agent's herdr pane, see nudge.ts
+}
+
+export interface NudgeOptions {
+  run?: HerdrRun;    // default: the herdr binary this gateway resolves (never one from a request)
+  everyMs?: number;  // how often to check the agent's state
+  graceMs?: number;  // wait before the first check, for an agent about to `--await` again
+  maxMs?: number;    // give up after this long
 }
 
 type Event = { type: "artifact"; artifact: ArtifactMeta } | { type: "review"; review: Review };
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
-export function startGateway(opts: { home: string; port: number; hostname?: string }): Gateway {
+export function startGateway(opts: { home: string; port: number; hostname?: string; nudge?: NudgeOptions | false }): Gateway {
   const store = new Store(opts.home);
+  const nudgeOpts = opts.nudge === false ? undefined : {
+    run: opts.nudge?.run ?? herdrRunner(herdrBin()),
+    everyMs: opts.nudge?.everyMs ?? 3000, graceMs: opts.nudge?.graceMs ?? 2000, maxMs: opts.nudge?.maxMs ?? 6 * 3600_000,
+  };
   const waiters = new Map<string, Set<(r: Review) => void>>();
   const feeds = new Set<ReadableStreamDefaultController<string>>();
 
@@ -56,6 +69,15 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     }
   }
   supersedeStale(); // reviews left stale by gateways from before this rule
+
+  function startNudge(r: Review) {
+    if (!nudgeOpts || !r.herdr) return;
+    nudge({ ...nudgeOpts, target: r.herdr, rid: r.rid, delivered: () => !!store.review(r.rid)?.delivered })
+      .then((outcome) => { const cur = store.review(r.rid); if (cur) store.saveReview({ ...cur, nudge: outcome }); })
+      .catch((e) => console.error(`nudge ${r.rid}:`, e));
+  }
+  // Answers that arrived while a previous gateway was running and were never picked up.
+  for (const r of store.reviews("answered")) if (!r.delivered && !r.nudge && r.herdr) startNudge(r);
 
   function create(b: CreateBody): Response {
     if (!b || !["card", "diff", "page"].includes(b.kind)) return json({ error: "kind must be card, diff or page" }, 400);
@@ -96,6 +118,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       const review: Review = {
         rid, artifact: meta.id, version: meta.versions, kind: b.kind, title: meta.title,
         project: meta.project, agent: meta.agent, created: new Date().toISOString(), state: "pending", options,
+        herdr: validTarget(b.herdr),
       };
       store.saveReview(review);
       meta.rid = rid;
@@ -123,14 +146,17 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       if (!["approve", "changes"].includes(body?.verdict)) return json({ error: "verdict must be approve or changes" }, 400);
       a = { verdict: body.verdict, comments: Array.isArray(body.comments) ? body.comments : [] };
     }
-    const done: Review = { ...r, state: "answered", answer: a, answered: new Date().toISOString() };
+    const listening = (waiters.get(rid)?.size ?? 0) > 0;
+    const done: Review = { ...r, state: "answered", answer: a, answered: new Date().toISOString(), delivered: listening };
     finish(done);
+    if (!listening) startNudge(done);
     return json(publicReview(done));
   }
 
-  async function wait(rid: string, timeoutSec: number): Promise<Response> {
+  async function wait(rid: string, timeoutSec: number, signal?: AbortSignal): Promise<Response> {
     const r = store.review(rid);
     if (!r) return json({ error: `no review ${rid}` }, 404);
+    if (r.state === "answered" && !r.delivered) store.saveReview({ ...r, delivered: true });
     if (r.state !== "pending") return json(publicReview(r));
     const result = await new Promise<Review | null>((resolve) => {
       const set = waiters.get(rid) ?? new Set();
@@ -138,6 +164,8 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       const fn = (rv: Review) => { clearTimeout(t); resolve(rv); };
       const t = setTimeout(() => { set.delete(fn); resolve(null); }, Math.max(0, timeoutSec) * 1000);
       set.add(fn);
+      // A killed `show --await` no longer counts as listening, so the answer gets nudged instead.
+      signal?.addEventListener("abort", () => { clearTimeout(t); set.delete(fn); resolve(null); });
     });
     return json(result ? publicReview(result) : { rid, state: "pending" });
   }
@@ -160,7 +188,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       let m = /^\/api\/reviews\/(r\d+)\/answer$/.exec(p);
       if (m && req.method === "POST") return answer(m[1]!, await req.json().catch(() => null));
       m = /^\/api\/reviews\/(r\d+)\/wait$/.exec(p);
-      if (m) return wait(m[1]!, Number(url.searchParams.get("timeout") ?? 100));
+      if (m) return wait(m[1]!, Number(url.searchParams.get("timeout") ?? 100), req.signal);
       m = /^\/api\/reviews\/(r\d+)$/.exec(p);
       if (m) { const r = store.review(m[1]!); return r ? json(publicReview(r)) : json({ error: "not found" }, 404); }
       if (p === "/api/feed") {

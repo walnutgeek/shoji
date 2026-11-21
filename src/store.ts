@@ -33,6 +33,12 @@ export interface Review {
   answered?: string;
   /** Set when the artifact was shown again before this review was answered. */
   superseded_by?: { version: number; rid: string | null };
+  /** The agent's herdr pane, for nudging it when the answer comes while nobody awaits. */
+  herdr?: { pane: string; terminal: string; socket: string };
+  /** The agent has received the answer (through `--await`). */
+  delivered?: boolean;
+  /** Outcome of the nudge, if one ran: sent, delivered, gone or expired. */
+  nudge?: string;
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;

@@ -177,13 +177,17 @@ async function load() {
 }
 // The browser's own EventSource retry gives up on some failures and never notices a silently dead
 // connection, so the shell watches the gateway's 15 s pings and reconnects itself.
-let es = null, lastBeat = 0;
+let es = null, lastBeat = 0, wasOffline = false;
 function connect() {
   if (es) es.close();
   es = new EventSource("/api/feed");
   lastBeat = Date.now();
-  es.onopen = () => { online = true; lastBeat = Date.now(); setStatus(); load(); flush(); };
-  es.onerror = () => { online = false; setStatus(); };
+  es.onopen = () => {
+    // Back after an outage: the frame may hold an error page ("refused to connect"), so reload it.
+    if (wasOffline && current) { const y = scrolls[current.id]; frame.src = current.url + "?r=" + Date.now() + (y ? "#scroll=" + y : ""); }
+    wasOffline = false; online = true; lastBeat = Date.now(); setStatus(); load(); flush();
+  };
+  es.onerror = () => { online = false; wasOffline = true; setStatus(); };
   es.addEventListener("ping", () => { lastBeat = Date.now(); });
   es.onmessage = (m) => { lastBeat = Date.now(); const ev = JSON.parse(m.data);
     if (ev.type === "artifact") onArtifact({ ...ev.artifact, url: "/a/" + encodeURIComponent(ev.artifact.project) + "/" +
@@ -192,7 +196,7 @@ function connect() {
 }
 setInterval(render, 60000);
 setInterval(() => {
-  if (es.readyState === EventSource.CLOSED || Date.now() - lastBeat > 40000) { online = false; setStatus(); connect(); }
+  if (es.readyState === EventSource.CLOSED || Date.now() - lastBeat > 40000) { online = false; wasOffline = true; setStatus(); connect(); }
 }, 5000);
 connect();
 </script></body></html>`;

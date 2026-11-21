@@ -24,6 +24,9 @@ reuse the slug when you revise something, pick a new one for a new topic.
 
 Without --review, prints `showed <kind> <project>/<slug> v<N>: <url>` and exits 0.
 
+If the human answers while no `show --await` is running and you run in a herdr pane, the gateway
+types `shoji: r12 answered — run: show --await r12` into your pane once you are idle. Run it.
+
 ## card.json — a decision with options
 
     {

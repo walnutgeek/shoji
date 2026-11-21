@@ -5,6 +5,7 @@ import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { startGateway } from "./gateway";
 import { slugify } from "./store";
+import { herdrTargetFromEnv } from "./nudge";
 // @ts-ignore -- text import, bundled into the binary
 import HELP from "./help.md" with { type: "text" };
 
@@ -189,6 +190,7 @@ async function showCmd(pos: string[], flags: Record<string, string | true>) {
     kind, project: project(cwd), agent: process.env.SHOJI_AGENT ?? process.env.HERDR_PANE_ID ?? "",
     review: flags.review === true,
   };
+  if (body.review) body.herdr = herdrTargetFromEnv();
   if (typeof flags.slug === "string") body.slug = flags.slug;
   if (typeof flags.title === "string") body.title = flags.title;
   if (kind === "page") {
@@ -239,27 +241,73 @@ async function viewCmd(pos: string[]) {
   if (!box) throw new Exit(1, "shoji view <box|local>");
   const local = box === "local" || box === "localhost";
   let url: string;
-  let tunnel: ReturnType<typeof Bun.spawn> | undefined;
+  let tunnel: Tunnel | undefined;
   if (local) {
     url = `http://127.0.0.1:${await ensureGateway()}/`;
   } else {
-    const r = Bun.spawnSync(["ssh", box, "~/.local/bin/shoji gateway --ensure"]);
-    const remote = Number(r.stdout.toString().trim().split("\n").pop());
-    if (r.exitCode !== 0 || !remote) throw new Exit(1, `could not start gateway on ${box}: ${r.stderr.toString().trim()}`);
     const lp = await freePort(DEFAULT_PORT);
-    tunnel = Bun.spawn(["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-L", `${lp}:127.0.0.1:${remote}`, box], { stdio: ["ignore", "inherit", "inherit"] });
+    tunnel = new Tunnel(box, lp);
+    if (!(await tunnel.open())) { tunnel.close(); throw new Exit(1, `tunnel to ${box} did not come up`); }
     url = `http://127.0.0.1:${lp}/`;
-    for (let i = 0; i < 100 && !(await healthy(lp)); i++) await Bun.sleep(100);
-    if (!(await healthy(lp))) { tunnel.kill(); throw new Exit(1, `tunnel to ${box} did not come up`); }
   }
-  const profile = `${HOME}/viewer-profile`;
-  mkdirSync(profile, { recursive: true });
-  console.log(`viewer: ${url}`);
-  const b = Bun.spawn([findBrowser(), `--app=${url}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check"], { stdio: ["ignore", "ignore", "ignore"] });
-  const cleanup = () => { tunnel?.kill(); };
-  process.on("SIGINT", () => { cleanup(); b.kill(); process.exit(0); });
-  await b.exited;
-  cleanup();
+  try {
+    const profile = `${HOME}/viewer-profile`;
+    mkdirSync(profile, { recursive: true });
+    console.log(`viewer: ${url}`);
+    const b = Bun.spawn([findBrowser(), `--app=${url}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check"], { stdio: ["ignore", "ignore", "ignore"] });
+    tunnel?.supervise();
+    process.on("SIGINT", () => { tunnel?.close(); b.kill(); process.exit(0); });
+    await b.exited;
+  } finally {
+    tunnel?.close(); // also when the browser could not be started
+  }
+}
+
+const SSH = () => process.env.SHOJI_SSH ?? "ssh";
+// Keepalives make a connection that died silently (laptop sleep, network change) fail within ~45 s.
+const SSH_OPTS = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"];
+
+/**
+ * The port-forward to a box's gateway. It keeps the same local port for the life of the viewer
+ * window, so the page's URL stays valid, and is reopened whenever ssh exits while the window is up.
+ */
+class Tunnel {
+  private proc?: ReturnType<typeof Bun.spawn>;
+  private closed = false;
+  constructor(readonly box: string, readonly localPort: number) {}
+
+  /** Ensures the gateway runs on the box and forwards to it; true once the gateway answers through it. */
+  async open(): Promise<boolean> {
+    const r = Bun.spawn([SSH(), ...SSH_OPTS, this.box, "~/.local/bin/shoji gateway --ensure"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const out = await new Response(r.stdout).text();
+    const err = await new Response(r.stderr).text();
+    const remote = Number(out.trim().split("\n").pop());
+    if ((await r.exited) !== 0 || !remote) { console.error(`could not reach gateway on ${this.box}: ${err.trim()}`); return false; }
+    if (this.closed) return false;
+    this.proc = Bun.spawn([SSH(), ...SSH_OPTS, "-N", "-o", "ExitOnForwardFailure=yes",
+      "-L", `${this.localPort}:127.0.0.1:${remote}`, this.box], { stdio: ["ignore", "inherit", "inherit"] });
+    for (let i = 0; i < 100; i++) {
+      if (await healthy(this.localPort)) return true;
+      if (this.proc.exitCode !== null) break;
+      await Bun.sleep(100);
+    }
+    this.proc.kill();
+    return false;
+  }
+
+  /** Reopens the tunnel each time ssh exits, backing off up to 10 s while the box is unreachable. */
+  async supervise() {
+    let delay = 1000;
+    while (!this.closed) {
+      await this.proc?.exited;
+      if (this.closed) return;
+      console.error(`tunnel to ${this.box} dropped; reconnecting…`);
+      while (!this.closed && !(await this.open())) { await Bun.sleep(delay); delay = Math.min(delay * 2, 10_000); }
+      if (!this.closed) { console.error(`tunnel to ${this.box} back`); delay = 1000; }
+    }
+  }
+
+  close() { this.closed = true; this.proc?.kill(); }
 }
 
 // ---------------- main ----------------

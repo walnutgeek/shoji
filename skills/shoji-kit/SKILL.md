@@ -21,5 +21,6 @@ Run `show help` and read it: it is the manual for the installed version (command
 - **Exit 0**: the output is the human's answer. Act on it. Comments are the human's feedback on that artifact.
 - **Exit 2**: still pending. Continue with work that does not depend on the answer, then `show --await <rid>`. When nothing else is left, keep awaiting. The answer always comes from the human; make the decision theirs.
 - **Exit 1**: fix the input from the stderr reason and show again.
+- **A message `shoji: r12 answered — run: show --await r12`** comes from the gateway, not the human typing: the answer arrived after you stopped waiting. Run the command and act on the answer.
 
 After showing, write one terminal line, e.g. `Showed card r12: storage for job queue.`

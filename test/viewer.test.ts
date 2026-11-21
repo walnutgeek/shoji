@@ -111,3 +111,20 @@ test.skipIf(!enabled)("an answer clicked while the gateway is down is sent once 
   expect(r).toEqual({ rid, state: "answered", answer: { pick: "A", label: "SQLite" } });
   await frame.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered: A"));
 }, 30_000);
+
+test.skipIf(!enabled)("after an outage the main area reloads instead of keeping the error page", async () => {
+  await post({ kind: "card", project: "api", slug: "outage", payload: card });
+  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/outage/"));
+  await artifactFrame("/outage/");
+  const port = gw.port;
+  gw.stop();
+  await page.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+  // What the window shows when the tunnel is gone: the frame navigates and gets "refused to connect".
+  await page.evaluate(() => { const f = document.getElementById("frame") as HTMLIFrameElement; f.src = f.src; });
+  await Bun.sleep(300);
+
+  gw = startGateway({ home, port });
+  await page.waitForFunction(() => document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+  const frame = await artifactFrame("/outage/");
+  await frame.waitForFunction(() => document.body.textContent?.includes("Pick a queue"), { timeout: 10_000 });
+}, 30_000);

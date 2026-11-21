@@ -157,7 +157,11 @@ It is installed into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-k
 
 ## Step 1b (after the trial starts)
 
-- **Nudge**: when a review is answered while no `show --await` is waiting, type `shoji: r12 answered — run show --await r12` into the agent's herdr pane. This needs a check that herdr's API can send text to a pane.
+- **Nudge** (built, chosen in card r10): when a review is answered while no `show --await` is waiting, the gateway types `shoji: r12 answered — run: show --await r12` into the agent's herdr pane.
+  - `show --review` records the pane, its `terminal_id` (from `herdr agent get`) and `HERDR_SOCKET_PATH` with the review.
+  - The gateway waits 2 s, then checks every 3 s, for up to 6 h. Once herdr reports the agent `idle` or `done`, it sends the line with `herdr agent prompt`, which refuses an agent at an approval dialog.
+  - It stops when the agent fetches the answer itself, or when the pane no longer runs that terminal. A killed `--await` doesn't count as listening.
+  - The gateway picks the herdr binary itself (`SHOJI_HERDR`, inherited `HERDR_BIN_PATH`, `~/.local/bin/herdr`, `PATH`), never from a request, because anyone on the box's localhost can reach the gateway.
 - `show table` (comparison table) and `show diagram` (mermaid) templates.
 
 ## Resolved questions

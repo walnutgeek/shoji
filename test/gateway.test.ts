@@ -124,3 +124,88 @@ test("a gateway closes stale reviews left by an older version on start", async (
   const r = (await (await fetch(`${base}/api/reviews/${first.json.rid}`)).json()) as any;
   expect(r.state).toBe("superseded");
 });
+
+// ---- nudge, with a scripted herdr ----
+
+function fakeHerdr(states: string[], terminal = "term_1") {
+  const prompts: string[] = [];
+  let i = 0;
+  const run = async (_socket: string, args: string[]) => {
+    if (args[1] === "get") {
+      const s = states[Math.min(i++, states.length - 1)]!;
+      return s === "gone" ? { ok: false, json: null }
+        : { ok: true, json: { result: { agent: { agent_status: s, terminal_id: terminal } } } };
+    }
+    prompts.push(`${args[2]} ${args[3]}`);
+    return { ok: true, json: { result: {} } };
+  };
+  return { run, prompts };
+}
+
+const target = { pane: "w1:p1", terminal: "term_1", socket: "/tmp/h.sock" };
+
+async function nudgeGateway(states: string[], terminal?: string) {
+  gw.stop();
+  const fake = fakeHerdr(states, terminal);
+  gw = startGateway({ home, port: 0, nudge: { run: fake.run, everyMs: 20, graceMs: 50, maxMs: 5000 } });
+  base = `http://127.0.0.1:${gw.port}`;
+  const { json } = await post("/api/artifacts", { kind: "card", project: "api", slug: "n", review: true, payload: card, herdr: target });
+  return { ...fake, rid: json.rid as string };
+}
+const review = async (rid: string) => (await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any;
+async function settled(rid: string) {
+  const { Store } = await import("../src/store");
+  for (let i = 0; i < 100; i++) { const r = new Store(home).review(rid); if (r?.nudge) return r.nudge; await Bun.sleep(20); }
+  throw new Error("nudge never finished");
+}
+
+test("an unawaited answer is typed into the pane after the agent finishes working", async () => {
+  const h = await nudgeGateway(["working", "working", "idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.prompts).toEqual([`w1:p1 shoji: ${h.rid} answered — run: show --await ${h.rid}`]);
+});
+
+test("no nudge when an agent was awaiting the answer", async () => {
+  const h = await nudgeGateway(["idle"]);
+  const waiter = fetch(`${base}/api/reviews/${h.rid}/wait?timeout=5`);
+  await Bun.sleep(50);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  await waiter;
+  await Bun.sleep(200);
+  expect(h.prompts).toEqual([]);
+});
+
+test("no nudge when the agent awaits during the grace period", async () => {
+  const h = await nudgeGateway(["idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  await fetch(`${base}/api/reviews/${h.rid}/wait?timeout=1`);
+  expect(await settled(h.rid)).toBe("delivered");
+  expect(h.prompts).toEqual([]);
+});
+
+test("no nudge into a pane that now runs a different terminal", async () => {
+  const h = await nudgeGateway(["idle"], "term_other");
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("gone");
+  expect(h.prompts).toEqual([]);
+});
+
+test("a killed --await does not count as listening", async () => {
+  const h = await nudgeGateway(["idle"]);
+  const ac = new AbortController();
+  fetch(`${base}/api/reviews/${h.rid}/wait?timeout=5`, { signal: ac.signal }).catch(() => {});
+  await Bun.sleep(50);
+  ac.abort();
+  await Bun.sleep(50);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+});
+
+test("a request cannot choose the program the gateway runs", async () => {
+  const { json } = await post("/api/artifacts", {
+    kind: "card", project: "api", slug: "x", review: true, payload: card, herdr: { ...target, bin: "/tmp/evil" },
+  });
+  const { Store } = await import("../src/store");
+  expect(new Store(home).review(json.rid)!.herdr).toEqual(target);
+});

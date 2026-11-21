@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,7 +18,9 @@ afterAll(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const env = () => ({ ...process.env, SHOJI_HOME: home, SHOJI_PORT: "0", SHOJI_AGENT: "test-agent" });
+// Tests run inside herdr panes too: drop HERDR_* so a test gateway can never nudge the real session.
+const baseEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_"))), SHOJI_HERDR: "/bin/false" };
+const env = () => ({ ...baseEnv, SHOJI_HOME: home, SHOJI_PORT: "0", SHOJI_AGENT: "test-agent" });
 
 function show(args: string[], opts: { stdin?: unknown; cwd?: string; env?: Record<string, string> } = {}) {
   const p = Bun.spawn(["bun", CLI, "show", ...args], {
@@ -144,3 +146,32 @@ test("invalid input exits 1 with the reason on stderr", async () => {
   expect(r.code).toBe(1);
   expect(r.err).toContain("at least 2 options");
 });
+
+test("an answer nobody awaits is typed into the agent's herdr pane once the agent is idle", async () => {
+  // Its own home, so its gateway starts with the fake herdr below.
+  const h = mkdtempSync(join(tmpdir(), "shoji-nudge-"));
+  const log = join(h, "herdr.log");
+  const fake = join(h, "herdr");
+  // A fake herdr: reports an idle claude in pane w1:p1 and records every prompt it is asked to send.
+  writeFileSync(fake, `#!/bin/sh
+case "$1 $2" in
+  "agent get") echo '{"result":{"agent":{"agent":"claude","agent_status":"idle","terminal_id":"term_1","pane_id":"w1:p1"}}}' ;;
+  "agent prompt") echo "$3|$4|$HERDR_SOCKET_PATH" >> "${log}"; echo '{"result":{}}' ;;
+esac
+`, { mode: 0o755 });
+  const e = { SHOJI_HOME: h, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/tmp/fake.sock", SHOJI_HERDR: fake };
+  try {
+    const first = await show(["card", "--review", "--timeout", "1"], { stdin: card, env: e }).done;
+    expect(first.code).toBe(2);
+    const rid = /^(r\d+) pending/.exec(first.out)![1]!;
+    const port = readFileSync(join(h, "gateway.port"), "utf8").trim();
+    await fetch(`http://127.0.0.1:${port}/api/reviews/${rid}/answer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pick: "B" }),
+    });
+    for (let i = 0; i < 100 && !existsSync(log); i++) await Bun.sleep(100);
+    expect(readFileSync(log, "utf8")).toBe(`w1:p1|shoji: ${rid} answered — run: show --await ${rid}|/tmp/fake.sock\n`);
+  } finally {
+    try { process.kill(Number(readFileSync(join(h, "gateway.pid"), "utf8")), "SIGTERM"); } catch {}
+    rmSync(h, { recursive: true, force: true });
+  }
+}, 20_000);
