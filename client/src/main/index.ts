@@ -112,6 +112,12 @@ ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind
 ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
   await (await boxSpaces()).addShell(spaceId, opts);
 });
+ipcMain.handle("spaces:add-agent", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
+  await (await boxSpaces()).addAgent(spaceId, opts);
+});
+ipcMain.handle("spaces:pin", async (_e, tileId: string, pinned: boolean) => {
+  await (await boxSpaces()).setPinned(tileId, pinned);
+});
 
 ipcMain.handle("layout:load", () => (clientState ??= loadClientState(configBase, box)));
 ipcMain.on("layout:save", (_e, spaceId: string, layout: ClientLayout) => {

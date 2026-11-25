@@ -3,11 +3,14 @@
 // tile is an xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows
 // its last screen and exit status. The engine's state is this client's own (saved per box through
 // `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
+// Shoji's own commands are Ctrl+Space keys (`src/keys/keymap.ts`), handled before xterm sees them.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { arrange, emptyLayout, fit, fold, focus, isVisible, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
+import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyState, type Outcome } from "../keys/keymap";
+import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
 import { GAP_PX } from "../layout/limits";
 import { AGENT_KINDS } from "../space/doc";
 import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView } from "../shared/api";
@@ -31,6 +34,7 @@ interface TileUi {
   overlay: HTMLElement;
   term: Terminal;
   fit: FitAddon;
+  search: SearchAddon;
   attached: boolean;
   /** The last screen and exit status have been written (once the program ended). */
   ended: boolean;
@@ -40,9 +44,14 @@ const { spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
 const bar = document.getElementById("bar")!;
 const main = document.getElementById("main")!;
 const strip = document.getElementById("strip")!;
+const keysHint = document.getElementById("keys")!;
+const help = document.getElementById("help")!;
+help.onclick = () => closeHelp();
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
 let shownSpace: string | null = null;
+/** The space you chose with a space key; until then (or once it is gone) the box's first. */
+let chosenSpace: string | null = null;
 
 /** The shown space, this client's layout of it, and every space's saved layout. */
 let space: SpaceView | null = null;
@@ -99,7 +108,7 @@ void Promise.all([layoutApi.load(), api.state()]).then(
 new ResizeObserver(() => relayout()).observe(main);
 
 function render(state: BoxState): void {
-  const space = state.spaces[0] ?? null;
+  const space = state.spaces.find((s) => s.id === chosenSpace) ?? state.spaces[0] ?? null;
   document.title = space ? `Shoji — ${state.box} · ${space.project}` : `Shoji — ${state.box}`;
   if ((space?.id ?? null) !== shownSpace || !bar.hasChildNodes()) renderBar(space);
   if ((space?.id ?? null) !== shownSpace) {
@@ -278,7 +287,7 @@ function userUnfold(id: string): void {
   commit(unfold(layout, layoutTiles(), s, id, Date.now()));
 }
 
-/** You fold a tile (its header's fold button; keys are ticket 06). */
+/** You fold a tile (its header's fold button, or Ctrl+Space f). */
 function userFold(id: string): void {
   commit(fold(layout, id));
 }
@@ -298,18 +307,22 @@ function userTouch(id: string): void {
   commit(touch(layout, id, now), false);
 }
 
+/** A new terminal tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the shared row too. */
+function newTile(type: "agent" | "shell"): void {
+  if (!space) return hint("No space yet: create one first");
+  const id = crypto.randomUUID().slice(0, 8);
+  origins[id] = "user";
+  const opts = { id, after: layout.focus ?? undefined };
+  void (type === "agent" ? api.addAgent(space.id, opts) : api.addShell(space.id, opts)).catch((e: Error) => {
+    delete origins[id];
+    report(e);
+  });
+}
+
 function renderBar(space: SpaceView | null): void {
   if (space) {
     const add = el("button", { "data-testid": "add-shell" }, "+ shell");
-    add.onclick = () => {
-      const id = crypto.randomUUID().slice(0, 8);
-      origins[id] = "user";
-      // Rule 2: next to the focused tile, in the shared row too.
-      void api.addShell(space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
-        delete origins[id];
-        report(e);
-      });
-    };
+    add.onclick = () => newTile("shell");
     bar.replaceChildren(el("strong", {}, space.project), el("span", {}, `${space.agent} · ${space.dir}`), add);
     return;
   }
@@ -340,6 +353,8 @@ function mount(tile: TileView): TileUi {
   const term = new Terminal({ scrollback: 10_000, fontFamily: "monospace", fontSize: 14, allowProposedApi: true });
   const fit = new FitAddon();
   term.loadAddon(fit);
+  const search = new SearchAddon();
+  term.loadAddon(search);
   term.open(termEl);
   try {
     const webgl = new WebglAddon();
@@ -363,7 +378,7 @@ function mount(tile: TileView): TileUi {
   root.addEventListener("paste", () => userTouch(tile.id), true);
   root.addEventListener("wheel", () => userTouch(tile.id), { capture: true, passive: true });
 
-  const t: TileUi = { el: root, label, status, overlay, term, fit, attached: false, ended: false };
+  const t: TileUi = { el: root, label, status, overlay, term, fit, search, attached: false, ended: false };
   tiles.set(tile.id, t);
   window.shojiTerms[tile.id] = term;
   return t;
@@ -401,6 +416,162 @@ function activate(tile: TileView, t: TileUi): void {
       () => {},
     );
   }
+}
+
+// --- Keys: Ctrl+Space, then one key (src/keys/keymap.ts) ------------------------------------------
+
+let keys: KeyState = idle();
+// Capture on the window runs before xterm's own listener on its textarea: a consumed key is
+// stopped here, so the terminal never sees the prefix or the key after it.
+window.addEventListener(
+  "keydown",
+  (e) => {
+    const r = press(keys, { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing });
+    keys = r.state;
+    if (!r.outcome.consume) {
+      if (e.key === "Escape" && !help.hidden) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeHelp();
+      }
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    showOutcome(r.outcome);
+    if (r.outcome.type === "command") runCommand(r.outcome.command);
+  },
+  true,
+);
+// Leaving the window cancels an armed prefix, so coming back never runs a stray command.
+window.addEventListener("blur", () => {
+  if (!keys.armed) return;
+  keys = cancel(keys);
+  showOutcome({ type: "cancelled", consume: true });
+});
+
+let hintTimer: ReturnType<typeof setTimeout> | null = null;
+/** A short message by the strip: the prefix waiting, or what a key did not do. */
+function hint(text: string, ms = 2500): void {
+  if (hintTimer) clearTimeout(hintTimer);
+  hintTimer = null;
+  keysHint.textContent = text;
+  keysHint.hidden = text === "";
+  if (text && ms > 0) hintTimer = setTimeout(() => hint(""), ms);
+}
+
+function showOutcome(o: Outcome): void {
+  if (o.type === "armed" || o.type === "waiting") hint("Ctrl+Space … (? for keys, Esc to cancel)", 0);
+  else if (o.type === "unknown") hint(`Ctrl+Space ${o.key}: no such key (Ctrl+Space ? lists them)`);
+  else hint("");
+}
+
+/** Runs a key command. Each counts as your use of the tile it acts on (rule 4). */
+function runCommand(c: Command): void {
+  const id = layout.focus;
+  const t = id ? tiles.get(id) : undefined;
+  switch (c.type) {
+    case "focus": {
+      const to = id ? neighbour(layout, id, c.dir) : null;
+      if (to) commit(focus(layout, to, Date.now()));
+      return;
+    }
+    case "new":
+      if (c.tile === "viewer") return hint("Viewer tiles aren't built yet (ticket 12)");
+      return newTile(c.tile);
+    case "fold":
+      if (id) userFold(id);
+      return;
+    case "unfold": {
+      const last = layout.folded[layout.folded.length - 1];
+      if (!last) return hint("Nothing is folded");
+      return userUnfold(last);
+    }
+    case "pin": {
+      const tile = space?.tiles.find((x) => x.id === id);
+      if (!tile) return;
+      userTouch(tile.id);
+      void api.setPinned(tile.id, !tile.pinned).catch(report);
+      return;
+    }
+    case "close":
+      if (id) void closeTile(id);
+      return;
+    case "space": {
+      const to = latest ? spaceTarget(latest.spaces.map((s) => s.id), shownSpace, c.to) : null;
+      if (!to || !latest) return;
+      chosenSpace = to;
+      render(latest);
+      return;
+    }
+    case "search":
+      if (t) openFind(id!, t);
+      return;
+    case "help":
+      return help.hidden ? openHelp() : closeHelp();
+    case "literal":
+      if (!id || !t?.attached) return;
+      userTouch(id);
+      tileApi.input(id, c.data);
+      return;
+  }
+}
+
+/** The find bar in a terminal tile: Enter finds the next match, Shift+Enter the previous, Escape closes. */
+function openFind(id: string, t: TileUi): void {
+  let bar = t.el.querySelector<HTMLElement>(".find");
+  if (!bar) {
+    const input = el("input", { "data-testid": "find", placeholder: "Find", spellcheck: "false" }) as HTMLInputElement;
+    const count = el("span", { class: "count", "data-testid": "find-count" });
+    const close = el("button", { title: "Close (Esc)" }, "×");
+    bar = el("div", { class: "find" }, input, count, close);
+    const opts = { decorations: { matchBackground: "#5a4a1e", activeMatchBackground: "#b58900", matchOverviewRuler: "#b58900", activeMatchColorOverviewRuler: "#ffcf66" } };
+    const shut = () => {
+      t.search.clearDecorations();
+      t.term.clearSelection();
+      bar!.remove();
+      t.term.focus();
+    };
+    const results = t.search.onDidChangeResults(({ resultIndex, resultCount }) => {
+      count.textContent = input.value ? (resultCount === 0 ? "no match" : `${resultIndex + 1}/${resultCount}`) : "";
+    });
+    input.oninput = () => {
+      if (input.value) t.search.findNext(input.value, { ...opts, incremental: true });
+      else t.search.clearDecorations();
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (input.value) (e.shiftKey ? t.search.findPrevious : t.search.findNext).call(t.search, input.value, opts);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        results.dispose();
+        shut();
+      }
+    };
+    close.onclick = () => {
+      results.dispose();
+      shut();
+    };
+    t.el.querySelector("header")!.after(bar);
+    // The bar takes rows from the terminal: refit it now, not on the next frame.
+    t.fit.fit();
+  }
+  userTouch(id);
+  bar.querySelector("input")!.select();
+  bar.querySelector("input")!.focus();
+}
+
+function openHelp(): void {
+  const rows = BINDINGS.map((b) => el("tr", {}, el("td", { class: "keys" }, b.keys.length > 2 ? `${b.keys[0]}–${b.keys[b.keys.length - 1]}` : b.keys.join("  ")), el("td", {}, b.help)));
+  help.replaceChildren(el("h2", {}, "Ctrl+Space, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
+  help.hidden = false;
+}
+
+function closeHelp(): void {
+  help.hidden = true;
+  const t = layout.focus ? tiles.get(layout.focus) : undefined;
+  t?.term.focus();
 }
 
 /** Closes at once, or first asks in the tile while a program other than the shell runs in it. */

@@ -2,7 +2,7 @@
 // DOM. Window sizes are built from the tiles' minimum widths, so each case says exactly how many
 // tiles fit side by side.
 import { describe, expect, test } from "vitest";
-import { arrange, emptyLayout, fit, fold, focus, insert, minHeight, minWidth, setWidth, sync, touch, unfold, type ClientLayout, type LayoutTile, type Screen } from "../src/layout/engine";
+import { arrange, emptyLayout, fit, fold, focus, insert, minHeight, minWidth, neighbour, setWidth, sync, touch, unfold, type ClientLayout, type LayoutTile, type Screen } from "../src/layout/engine";
 import { GAP_PX, MAX_STACK, MIN_ROWS } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
@@ -388,5 +388,44 @@ describe("column widths", () => {
   test("a column keeps its width when its top tile folds", () => {
     const l = fold(setWidth(laid([["a", "b"], ["c"]], "c", { a: 1, b: 2, c: 3 }), "a", 900), "a");
     expect(l.widths).toEqual({ b: 900 });
+  });
+});
+
+describe("moving focus by key: the neighbour in a direction", () => {
+  // [a] [b c] [d e f]: a alone, b over c, d over e over f.
+  const l = laid([["a"], ["b", "c"], ["d", "e", "f"]], "a", { a: 5, b: 1, c: 2, d: 3, e: 1, f: 4 });
+
+  test("up and down stay in the column; at its top or bottom there is nothing", () => {
+    expect(neighbour(l, "b", "down")).toBe("c");
+    expect(neighbour(l, "c", "up")).toBe("b");
+    expect(neighbour(l, "e", "down")).toBe("f");
+    expect(neighbour(l, "b", "up")).toBeNull();
+    expect(neighbour(l, "f", "down")).toBeNull();
+    expect(neighbour(l, "a", "down")).toBeNull();
+  });
+
+  test("left and right go to the next column, to the tile beside you you used last; at the row's ends there is nothing", () => {
+    // a spans the whole height: every tile in the next column is beside it; c was used after b.
+    expect(neighbour(l, "a", "right")).toBe("c");
+    expect(neighbour(l, "b", "left")).toBe("a");
+    // b (top half) is beside d and the top half of e: d was used after e.
+    expect(neighbour(l, "b", "right")).toBe("d");
+    // c (bottom half) is beside the bottom half of e, and f: f was used last.
+    expect(neighbour(l, "c", "right")).toBe("f");
+    // e (middle third) is beside both b and c: c was used after b.
+    expect(neighbour(l, "e", "left")).toBe("c");
+    expect(neighbour(l, "a", "left")).toBeNull();
+    expect(neighbour(l, "f", "right")).toBeNull();
+  });
+
+  test("on a tie in use, the topmost tile beside you", () => {
+    expect(neighbour(laid([["a"], ["b", "c"]], "a"), "a", "right")).toBe("b");
+  });
+
+  test("folded tiles are never a neighbour (only visible ones are in columns); with no focus, nothing", () => {
+    const f = fold(l, "c");
+    expect(neighbour(f, "a", "right")).toBe("b");
+    expect(neighbour(f, "b", "down")).toBeNull();
+    expect(neighbour(l, "zz", "right")).toBeNull();
   });
 });

@@ -111,6 +111,34 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agentId, "mine-1", last.id]);
   });
 
+  test("a new agent tile runs the space's agent in its directory, unpinned, right after the tile it is given", async () => {
+    const rt = await client();
+    const box = await spaces(rt, { agents: { pi: ["sh", "-c", "echo second-agent-in-$(pwd); exec sleep 600"] } });
+    const dir = project("agents");
+    const space = await box.createSpace({ dir, agent: "pi" });
+    const shell = await box.addShell(space.id);
+    const agentId = space.tiles[0]!.id;
+    const added = await box.addAgent(space.id, { id: "agent-2", after: agentId });
+    expect(added).toMatchObject({ id: "agent-2", type: "agent", pinned: false, status: { state: "live" } });
+    expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agentId, "agent-2", shell.id]);
+    await expect.poll(() => rt.read(added.address)).toContain(`second-agent-in-${dir}`);
+    // It closes like the space's own agent: it asks first.
+    expect(await box.closeCheck("agent-2")).toMatchObject({ ask: true });
+  });
+
+  test("pinning and unpinning a tile is shared: another client sees the flag change", async () => {
+    const a = await spaces();
+    const b = await spaces();
+    const space = await a.createSpace({ dir: project("pins"), agent: "claude" });
+    const shell = await a.addShell(space.id);
+    await a.setPinned(shell.id, true);
+    expect(a.spaces()[0]!.tiles.find((t) => t.id === shell.id)!.pinned).toBe(true);
+    await expect.poll(() => b.spaces()[0]?.tiles.find((t) => t.id === shell.id)?.pinned).toBe(true);
+    await b.setPinned(space.tiles[0]!.id, false);
+    await expect.poll(() => a.spaces()[0]?.tiles.map((t) => t.pinned)).toEqual([false, true]);
+    await expect(a.setPinned("nope", true)).rejects.toThrow(/no tile/);
+  });
+
   test("a second client on the box sees spaces and tiles change live", async () => {
     const a = await spaces();
     const b = await spaces();

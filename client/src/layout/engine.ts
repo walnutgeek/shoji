@@ -225,6 +225,30 @@ export function arrange(l: ClientLayout, tiles: LayoutTile[], screen: Screen): A
   return { columns, overflow };
 }
 
+/**
+ * The tile you move focus to from `id` in a direction (a key command). Up and down stay in the
+ * column; left and right go to the next column, to the tile beside this one (overlapping it in
+ * height) that you used most recently, the topmost on a tie. Null at the edges: focus doesn't
+ * wrap. Only visible tiles are in columns, so a move never lands on a folded tile.
+ */
+export function neighbour(l: ClientLayout, id: string, dir: "left" | "right" | "up" | "down"): string | null {
+  const ci = l.columns.findIndex((c) => c.includes(id));
+  if (ci < 0) return null;
+  const col = l.columns[ci]!;
+  const ri = col.indexOf(id);
+  if (dir === "up" || dir === "down") return col[ri + (dir === "up" ? -1 : 1)] ?? null;
+  const next = l.columns[ci + (dir === "left" ? -1 : 1)];
+  if (!next) return null;
+  // Tile i of n spans [i/n, (i+1)/n) of the height: compare in whole numbers.
+  const [n, m] = [col.length, next.length];
+  let best: string | null = null;
+  next.forEach((t, j) => {
+    if (!(j * n < (ri + 1) * m && ri * m < (j + 1) * n)) return;
+    if (best === null || (l.used[t] ?? 0) > (l.used[best] ?? 0)) best = t;
+  });
+  return best;
+}
+
 export function isVisible(l: ClientLayout, id: string): boolean {
   return l.columns.some((c) => c.includes(id));
 }

@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeTile, SCHEMA, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
+import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeTile, SCHEMA, setPinned, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
 import { resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
@@ -141,13 +141,34 @@ export class BoxSpaces {
    * the row (the focused one, rule 2), or at the end. `id`: the new tile's id, so the caller can
    * tell its own new tile from one another client added when the doc changes.
    */
-  async addShell(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
+  addShell(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
+    return this.addTerminal(spaceId, "shell", opts);
+  }
+
+  /**
+   * Runs another of the space's agent (its kind, in its directory) as a new tile, placed like
+   * `addShell`. Unlike the space's first agent it is not pinned: you pin it if you want.
+   */
+  addAgent(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
+    return this.addTerminal(spaceId, "agent", opts);
+  }
+
+  /** Pins or unpins a tile, for every client of the box. */
+  async setPinned(tileId: string, pinned: boolean): Promise<void> {
+    this.tile(tileId);
+    await this.update((doc) => {
+      const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
+      return s ? setPinned(doc, s.id, tileId, pinned) : doc;
+    });
+  }
+
+  private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string }): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
-    const t = await this.rt.run({ cwd: space.dir, size: opts.size });
+    const t = await this.rt.run({ argv: type === "agent" ? this.agents[space.agent] : undefined, cwd: space.dir, size: opts.size });
     this.learn(t);
     const id = opts.id ?? this.newId();
-    const doc = await this.update((d) => addTile(d, spaceId, { id, type: "shell", terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {
+    const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {
       await this.end(t.address);
       throw e;
     });

@@ -20,6 +20,10 @@ export interface SpacesApi {
   create(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<void>;
   /** A new shell tile: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
   addShell(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
+  /** Another of the space's agent as a new tile (unpinned), placed like `addShell`. */
+  addAgent(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
+  /** Pins or unpins a tile in the shared doc. */
+  setPinned(tileId: string, pinned: boolean): Promise<void>;
 }
 
 /** This client's own layout of each space (folds, focus, widths, use times), kept per box on this machine, never in the shared doc. */

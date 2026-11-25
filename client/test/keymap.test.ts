@@ -1,0 +1,178 @@
+// The Ctrl+Space prefix and its one-key commands: a pure state machine from key presses to
+// commands, deciding for every key whether it may reach the terminal. No DOM.
+import { describe, expect, test } from "vitest";
+import { BINDINGS, idle, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
+
+const key = (k: string, mods: Partial<Omit<KeyPress, "key">> = {}): KeyPress => ({ key: k, code: mods.code ?? "", ctrl: false, alt: false, shift: false, meta: false, ...mods });
+const PREFIX = key(" ", { code: "Space", ctrl: true });
+
+/** Presses keys in order from idle; returns each outcome and the state at the end. */
+function run(...keys: KeyPress[]) {
+  let s: KeyState = idle();
+  const out = keys.map((k) => {
+    const r = press(s, k);
+    s = r.state;
+    return r.outcome;
+  });
+  return { out, state: s };
+}
+const after = (k: KeyPress) => run(PREFIX, k).out[1]!;
+const cmd = (k: KeyPress): Command | null => {
+  const o = after(k);
+  return o.type === "command" ? o.command : null;
+};
+
+describe("the prefix", () => {
+  test("Ctrl+Space arms the prefix and never reaches the terminal", () => {
+    const { out, state } = run(PREFIX);
+    expect(out[0]).toEqual({ type: "armed", consume: true });
+    expect(state.armed).toBe(true);
+  });
+
+  test("without the prefix, keys reach the terminal untouched", () => {
+    for (const k of [key("f"), key("x"), key("?", { shift: true }), key("Escape"), key("c", { ctrl: true }), key(" ", { code: "Space" }), key("1")]) {
+      expect(run(k).out[0]).toEqual({ type: "pass", consume: false });
+    }
+  });
+
+  test("after one command the prefix is spent: the next key reaches the terminal again", () => {
+    const { out, state } = run(PREFIX, key("f"), key("f"));
+    expect(out[1]!.type).toBe("command");
+    expect(out[2]).toEqual({ type: "pass", consume: false });
+    expect(state.armed).toBe(false);
+  });
+
+  test("pressing the prefix twice sends one literal Ctrl+Space (NUL) and disarms", () => {
+    const { out, state } = run(PREFIX, PREFIX);
+    expect(out[1]).toEqual({ type: "command", consume: true, command: { type: "literal", data: "\x00" } });
+    expect(state.armed).toBe(false);
+  });
+
+  test("Escape after the prefix cancels it, and reaches nothing", () => {
+    const { out, state } = run(PREFIX, key("Escape"), key("a"));
+    expect(out[1]).toEqual({ type: "cancelled", consume: true });
+    expect(state.armed).toBe(false);
+    expect(out[2]!.consume).toBe(false);
+  });
+
+  test("a key with no command after the prefix is swallowed, reported, and disarms", () => {
+    for (const k of [key("q"), key("Q", { shift: true }), key("0"), key("Enter"), key("F5"), key("f", { alt: true }), key("f", { meta: true })]) {
+      const { out, state } = run(PREFIX, k);
+      expect(out[1]).toEqual({ type: "unknown", consume: true, key: expect.any(String) });
+      expect(state.armed).toBe(false);
+    }
+    expect(after(key("q"))).toMatchObject({ key: "q" });
+    expect(after(key("f", { alt: true }))).toMatchObject({ key: "Alt+f" });
+  });
+
+  test("modifier keys alone keep the prefix armed (Shift for ?), and never reach the terminal", () => {
+    const { out, state } = run(PREFIX, key("Shift", { shift: true }), key("Control", { ctrl: true }), key("?", { shift: true }));
+    expect(out[1]).toEqual({ type: "waiting", consume: true });
+    expect(out[2]).toEqual({ type: "waiting", consume: true });
+    expect(out[3]).toMatchObject({ type: "command", command: { type: "help" } });
+  });
+
+  test("keys typed while an IME composes pass through, even when armed, and leave the prefix armed", () => {
+    const { out, state } = run(PREFIX, key("a", { composing: true }));
+    expect(out[1]).toEqual({ type: "pass", consume: false });
+    expect(state.armed).toBe(true);
+  });
+
+  test("there is no timeout: the prefix stays armed until the next key, or until it is cancelled", () => {
+    // The state holds no time; only `press` and `cancel` change it.
+    const s = press(idle(), PREFIX).state;
+    expect(s).toEqual({ armed: true });
+  });
+
+  test("Ctrl+Space with Alt, Shift or Meta is not the prefix", () => {
+    for (const k of [key(" ", { code: "Space", ctrl: true, alt: true }), key(" ", { code: "Space", ctrl: true, meta: true }), key(" ", { code: "Space", ctrl: true, shift: true })]) {
+      expect(run(k).out[0]!.type).toBe("pass");
+    }
+  });
+
+  test("the prefix is recognised by its physical key, whatever the layout reports as its character", () => {
+    expect(run(key("Unidentified", { code: "Space", ctrl: true })).out[0]!.type).toBe("armed");
+  });
+});
+
+describe("the commands", () => {
+  test("move focus: h j k l and the arrows", () => {
+    expect(cmd(key("h"))).toEqual({ type: "focus", dir: "left" });
+    expect(cmd(key("j"))).toEqual({ type: "focus", dir: "down" });
+    expect(cmd(key("k"))).toEqual({ type: "focus", dir: "up" });
+    expect(cmd(key("l"))).toEqual({ type: "focus", dir: "right" });
+    expect(cmd(key("ArrowLeft"))).toEqual({ type: "focus", dir: "left" });
+    expect(cmd(key("ArrowDown"))).toEqual({ type: "focus", dir: "down" });
+    expect(cmd(key("ArrowUp"))).toEqual({ type: "focus", dir: "up" });
+    expect(cmd(key("ArrowRight"))).toEqual({ type: "focus", dir: "right" });
+  });
+
+  test("new tiles: a agent, s (or c, as in herdr) shell, v viewer", () => {
+    expect(cmd(key("a"))).toEqual({ type: "new", tile: "agent" });
+    expect(cmd(key("s"))).toEqual({ type: "new", tile: "shell" });
+    expect(cmd(key("c"))).toEqual({ type: "new", tile: "shell" });
+    expect(cmd(key("v"))).toEqual({ type: "new", tile: "viewer" });
+  });
+
+  test("f folds the focused tile, u unfolds the last folded one, t pins or unpins, x closes", () => {
+    expect(cmd(key("f"))).toEqual({ type: "fold" });
+    expect(cmd(key("u"))).toEqual({ type: "unfold" });
+    expect(cmd(key("t"))).toEqual({ type: "pin" });
+    expect(cmd(key("x"))).toEqual({ type: "close" });
+  });
+
+  test("spaces: n next, p previous (also Shift+N / Shift+P, herdr's workspace keys), 1-9 jump", () => {
+    expect(cmd(key("n"))).toEqual({ type: "space", to: "next" });
+    expect(cmd(key("p"))).toEqual({ type: "space", to: "previous" });
+    expect(cmd(key("N", { shift: true }))).toEqual({ type: "space", to: "next" });
+    expect(cmd(key("P", { shift: true }))).toEqual({ type: "space", to: "previous" });
+    expect(cmd(key("1"))).toEqual({ type: "space", to: 1 });
+    expect(cmd(key("9"))).toEqual({ type: "space", to: 9 });
+  });
+
+  test("/ searches the focused terminal, ? lists the keys", () => {
+    expect(cmd(key("/"))).toEqual({ type: "search" });
+    expect(cmd(key("?", { shift: true }))).toEqual({ type: "help" });
+  });
+
+  test("holding Ctrl on the second key is the same command (Ctrl+Space, Ctrl+f folds)", () => {
+    expect(cmd(key("f", { ctrl: true }))).toEqual({ type: "fold" });
+    expect(cmd(key("l", { ctrl: true }))).toEqual({ type: "focus", dir: "right" });
+    expect(cmd(key("1", { ctrl: true }))).toEqual({ type: "space", to: 1 });
+  });
+
+  test("every binding is listed once for the help, and no key is bound twice", () => {
+    const keys = BINDINGS.flatMap((b) => b.keys);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const b of BINDINGS) expect(b.help.length).toBeGreaterThan(0);
+    expect(keys).toEqual(expect.arrayContaining(["h", "ArrowLeft", "a", "s", "v", "f", "u", "t", "x", "n", "p", "1", "9", "/", "?", "Ctrl+Space"]));
+  });
+});
+
+describe("space targets", () => {
+  const ids = ["s1", "s2", "s3"];
+  test("next and previous wrap around the box's spaces", () => {
+    expect(spaceTarget(ids, "s1", "next")).toBe("s2");
+    expect(spaceTarget(ids, "s3", "next")).toBe("s1");
+    expect(spaceTarget(ids, "s1", "previous")).toBe("s3");
+    expect(spaceTarget(ids, "s2", "previous")).toBe("s1");
+  });
+
+  test("a number jumps to that space in the list, 1-based; past the end is nothing", () => {
+    expect(spaceTarget(ids, "s1", 3)).toBe("s3");
+    expect(spaceTarget(ids, "s3", 1)).toBe("s1");
+    expect(spaceTarget(ids, "s1", 4)).toBeNull();
+  });
+
+  test("with one space, or the one already shown, nothing changes", () => {
+    expect(spaceTarget(["s1"], "s1", "next")).toBeNull();
+    expect(spaceTarget(["s1"], "s1", "previous")).toBeNull();
+    expect(spaceTarget(["s1"], "s1", 1)).toBeNull();
+    expect(spaceTarget([], null, "next")).toBeNull();
+  });
+
+  test("with no space shown yet, next goes to the first and previous to the last", () => {
+    expect(spaceTarget(ids, null, "next")).toBe("s1");
+    expect(spaceTarget(ids, null, "previous")).toBe("s3");
+  });
+});

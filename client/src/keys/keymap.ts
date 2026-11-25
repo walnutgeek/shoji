@@ -1,0 +1,142 @@
+// Shoji's own keys: the Ctrl+Space prefix (as in herdr) followed by one key. A pure state machine
+// from key presses to commands, with no DOM: the renderer feeds it every keydown before xterm
+// sees it, and stops each one whose outcome says `consume`, so no prefix sequence reaches the
+// terminal.
+//
+// - Ctrl+Space arms the prefix. There is no timeout: it stays armed until the next key (or until
+//   the window loses focus, which cancels it), and the window shows that it is armed.
+// - The next key runs its command and disarms. Holding Ctrl on that key changes nothing
+//   (Ctrl+Space then Ctrl+f folds), so the prefix can be typed without letting go of Ctrl.
+// - Ctrl+Space twice sends one literal Ctrl+Space (NUL) to the focused terminal.
+// - Escape cancels. Any other key is swallowed, reported, and disarms: it never reaches the
+//   terminal, so a mistyped command can't type into an agent.
+// - Modifier keys alone keep it armed (Shift is how you type `?`). Keys an IME is composing pass.
+
+/** One keydown, as the DOM reports it: `key` is the character or key name, `code` the physical key. */
+export interface KeyPress {
+  key: string;
+  code: string;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+  composing?: boolean;
+}
+
+export type Direction = "left" | "right" | "up" | "down";
+export type NewTile = "agent" | "shell" | "viewer";
+
+export type Command =
+  | { type: "focus"; dir: Direction }
+  | { type: "new"; tile: NewTile }
+  | { type: "fold" }
+  | { type: "unfold" }
+  | { type: "pin" }
+  | { type: "close" }
+  | { type: "space"; to: "next" | "previous" | number }
+  | { type: "search" }
+  | { type: "help" }
+  | { type: "literal"; data: string };
+
+/** What to do with a key press. `consume`: stop it, so the terminal (and everything else) never sees it. */
+export type Outcome =
+  | { type: "pass"; consume: false }
+  | { type: "armed"; consume: true }
+  | { type: "waiting"; consume: true }
+  | { type: "cancelled"; consume: true }
+  | { type: "unknown"; consume: true; key: string }
+  | { type: "command"; consume: true; command: Command };
+
+export interface KeyState {
+  armed: boolean;
+}
+
+export interface Binding {
+  /** As `KeyPress.key` reports them (except "Ctrl+Space", the prefix again), and as the help shows them. */
+  keys: string[];
+  help: string;
+  /** The command for one of `keys`; null for a key that only cancels. */
+  command: (key: string) => Command | null;
+}
+
+const run = (c: Command) => () => c;
+
+/** The key map, in the order the help lists it. */
+export const BINDINGS: readonly Binding[] = [
+  { keys: ["h", "ArrowLeft"], help: "focus the tile on the left", command: run({ type: "focus", dir: "left" }) },
+  { keys: ["j", "ArrowDown"], help: "focus the tile below", command: run({ type: "focus", dir: "down" }) },
+  { keys: ["k", "ArrowUp"], help: "focus the tile above", command: run({ type: "focus", dir: "up" }) },
+  { keys: ["l", "ArrowRight"], help: "focus the tile on the right", command: run({ type: "focus", dir: "right" }) },
+  { keys: ["a"], help: "new agent tile", command: run({ type: "new", tile: "agent" }) },
+  { keys: ["s", "c"], help: "new shell tile", command: run({ type: "new", tile: "shell" }) },
+  { keys: ["v"], help: "new viewer tile", command: run({ type: "new", tile: "viewer" }) },
+  { keys: ["f"], help: "fold the focused tile", command: run({ type: "fold" }) },
+  { keys: ["u"], help: "unfold the tile folded last", command: run({ type: "unfold" }) },
+  { keys: ["t"], help: "pin or unpin the focused tile", command: run({ type: "pin" }) },
+  { keys: ["x"], help: "close the focused tile (asks first while a program runs)", command: run({ type: "close" }) },
+  { keys: ["n", "N"], help: "next space", command: run({ type: "space", to: "next" }) },
+  { keys: ["p", "P"], help: "previous space", command: run({ type: "space", to: "previous" }) },
+  { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], help: "jump to space 1–9", command: (k) => ({ type: "space", to: Number(k) }) },
+  { keys: ["/"], help: "search the focused terminal", command: run({ type: "search" }) },
+  { keys: ["?"], help: "show these keys", command: run({ type: "help" }) },
+  { keys: ["Ctrl+Space"], help: "send Ctrl+Space to the terminal", command: run({ type: "literal", data: "\x00" }) },
+  { keys: ["Escape"], help: "cancel", command: () => null },
+];
+
+const byKey = new Map<string, Binding>(BINDINGS.flatMap((b) => b.keys.map((k) => [k, b] as const)));
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "OS", "Hyper", "Super"]);
+
+export function idle(): KeyState {
+  return { armed: false };
+}
+
+/** Whether this key press is the prefix itself: Ctrl+Space, by its physical key, with no other modifier. */
+export function isPrefix(k: KeyPress): boolean {
+  return k.code === "Space" && k.ctrl && !k.alt && !k.shift && !k.meta;
+}
+
+/** Feeds one keydown to the state machine: the next state, and what to do with the key. */
+export function press(state: KeyState, k: KeyPress): { state: KeyState; outcome: Outcome } {
+  if (k.composing) return { state, outcome: { type: "pass", consume: false } };
+  if (!state.armed) {
+    if (isPrefix(k)) return { state: { armed: true }, outcome: { type: "armed", consume: true } };
+    return { state, outcome: { type: "pass", consume: false } };
+  }
+  if (MODIFIERS.has(k.key)) return { state, outcome: { type: "waiting", consume: true } };
+  const disarmed = idle();
+  if (isPrefix(k)) return { state: disarmed, outcome: { type: "command", consume: true, command: byKey.get("Ctrl+Space")!.command("Ctrl+Space")! } };
+  if (k.key === "Escape" && !k.alt && !k.meta) return { state: disarmed, outcome: { type: "cancelled", consume: true } };
+  // Shift only counts through the character it makes (`?`, `N`): a shifted named key is no command.
+  const named = k.key.length > 1;
+  const binding = k.alt || k.meta || (named && k.shift) ? undefined : byKey.get(k.key);
+  const command = binding?.command(k.key);
+  if (!command) return { state: disarmed, outcome: { type: "unknown", consume: true, key: describe(k) } };
+  return { state: disarmed, outcome: { type: "command", consume: true, command } };
+}
+
+/** Cancels an armed prefix (the window lost focus). */
+export function cancel(_state: KeyState): KeyState {
+  return idle();
+}
+
+/**
+ * Which space a space command goes to, given the box's spaces in order and the shown one: next
+ * and previous wrap around; a number is 1-based. Null when nothing would change (one space, the
+ * shown one, or a number past the end).
+ */
+export function spaceTarget(ids: readonly string[], current: string | null, to: "next" | "previous" | number): string | null {
+  if (ids.length === 0) return null;
+  let target: string | undefined;
+  if (typeof to === "number") target = ids[to - 1];
+  else {
+    const i = current === null ? -1 : ids.indexOf(current);
+    if (i < 0) target = to === "next" ? ids[0] : ids[ids.length - 1];
+    else target = ids[(i + (to === "next" ? 1 : -1) + ids.length) % ids.length];
+  }
+  return target === undefined || target === current ? null : target;
+}
+
+function describe(k: KeyPress): string {
+  const mods = [k.ctrl && "Ctrl", k.alt && "Alt", k.meta && "Meta", k.shift && k.key.length > 1 && "Shift"].filter(Boolean);
+  return [...mods, k.key === " " ? "Space" : k.key].join("+");
+}

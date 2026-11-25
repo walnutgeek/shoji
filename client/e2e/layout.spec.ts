@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
-import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit } from "./app";
+import { launchApp, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit } from "./app";
+
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -44,6 +44,7 @@ const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id
 const stripItem = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
 const cols = (id: string) => page.evaluate((id) => window.shojiTerms[id]!.cols, id);
 const typeInto = (id: string, text: string) => typeIn(page, tile(id), text);
+const minimums = () => minimumsOf(page);
 
 async function addShell(): Promise<string> {
   const before = new Set(await page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
@@ -52,18 +53,6 @@ async function addShell(): Promise<string> {
   const all = await page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
   return all.find((i) => !before.has(i))!;
 }
-
-/** Tile minimums in CSS px for the terminal font the window actually has (it differs between OSes). */
-async function minimums() {
-  const cell = await page.evaluate(() => window.shojiCell());
-  return {
-    agent: MIN_WIDTH.agent.cols * cell.width + TERMINAL_CHROME.x,
-    shell: MIN_WIDTH.shell.cols * cell.width + TERMINAL_CHROME.x,
-    height: MIN_ROWS * cell.height + TERMINAL_CHROME.y,
-  };
-}
-/** Room for the agent and `shells` shell columns side by side, exactly. */
-const row = (m: { agent: number; shell: number }, shells: number) => Math.ceil(m.agent + shells * (m.shell + GAP_PX));
 
 test("tiles are at least their minimum width in real cells: agent 90 columns, shell 80", async () => {
   // Room for the agent and three shells side by side (with a margin: before any terminal exists

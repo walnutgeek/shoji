@@ -33,6 +33,17 @@
       #strip .item.folded { background: none; color: #888; border: 1px dashed #555; opacity: 0.7; }
       #strip .item.focused { outline: 1px solid #9cc2ff; }
       #strip .item.badged { color: #ffcf66; border-color: #ffcf66; opacity: 1; }
+      .tile .find { display: flex; gap: 6px; align-items: center; padding: 2px 6px; background: #2d2d2d; border-top: 1px solid #333; }
+      .tile .find input { font: inherit; flex: 1; min-width: 0; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; }
+      .tile .find .count { color: #999; white-space: nowrap; }
+      .tile .find button { background: none; border: none; color: #aaa; cursor: pointer; font: inherit; }
+      #keys { position: fixed; right: 8px; bottom: 30px; padding: 3px 10px; border-radius: 4px; background: #37507a; color: #fff; font-size: 12px; pointer-events: none; }
+      #keys[hidden], #help[hidden] { display: none; }
+      #help { position: fixed; inset: 0; margin: auto; width: max-content; height: max-content; max-height: 90vh; overflow: auto; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
+      #help h2 { font-size: 14px; margin: 0 0 8px; }
+      #help td { padding: 1px 12px 1px 0; }
+      #help td.keys { font-family: monospace; color: #9cc2ff; white-space: nowrap; }
+      #help p { color: #999; margin: 8px 0 0; }
       .reconnecting {
         position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
         background: rgba(30, 30, 30, 0.6); color: #ddd; pointer-events: none;
@@ -45,6 +56,8 @@
     <div id="bar" data-testid="bar"></div>
     <div id="main" data-testid="main"></div>
     <div id="strip" data-testid="strip"></div>
+    <div id="keys" data-testid="keys" aria-live="polite" hidden></div>
+    <div id="help" data-testid="help" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

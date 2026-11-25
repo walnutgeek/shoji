@@ -1,6 +1,7 @@
 // Launching the built client for e2e tests, on a scratch local hc, with its own config dir (the
 // per-client layout is saved there, never in the real ~/.config).
 import { join } from "node:path";
+import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
 import { _electron as electron, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 
 export interface Launched {
@@ -123,3 +124,16 @@ export async function typeInto(page: Page, tile: Locator, text: string): Promise
   await tile.locator(".term").click();
   await page.keyboard.type(text);
 }
+
+/** Tile minimums in CSS px for the terminal font the window actually has (it differs between OSes). */
+export async function minimums(page: Page) {
+  const cell = await page.evaluate(() => window.shojiCell());
+  return {
+    agent: MIN_WIDTH.agent.cols * cell.width + TERMINAL_CHROME.x,
+    shell: MIN_WIDTH.shell.cols * cell.width + TERMINAL_CHROME.x,
+    height: MIN_ROWS * cell.height + TERMINAL_CHROME.y,
+  };
+}
+
+/** Room for the agent and `shells` shell columns side by side, exactly. */
+export const row = (m: { agent: number; shell: number }, shells: number) => Math.ceil(m.agent + shells * (m.shell + GAP_PX));
