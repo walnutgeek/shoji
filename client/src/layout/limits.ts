@@ -17,11 +17,11 @@ export const MIN_ROWS = 12;
 /** Space between columns, and between stacked tiles, in px. */
 export const GAP_PX = 4;
 
+/** The tile header's height in px, part of the vertical chrome below. */
+export const HEADER_PX = 22;
 /**
  * Px a tile spends around its content: the border, the terminal's inset and xterm's scrollbar
  * (horizontally), and the border, inset and header (vertically). The renderer's CSS must match.
  */
-export const TERMINAL_CHROME = { x: 2 + 4 + 14, y: 2 + 4 + 22 };
-export const VIEWER_CHROME = { x: 2, y: 2 + 22 };
-/** The tile header's height in px (part of the vertical chrome above). */
-export const HEADER_PX = 22;
+export const TERMINAL_CHROME = { x: 2 + 4 + 14, y: 2 + 4 + HEADER_PX };
+export const VIEWER_CHROME = { x: 2, y: 2 + HEADER_PX };

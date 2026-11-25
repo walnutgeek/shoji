@@ -166,6 +166,8 @@ export class Viewers {
       } else this.events.used(tileId);
     });
     wc.on("before-mouse-event", (_e, mouse) => {
+      // Scrolling counts as use (layout rule 4), so a viewer being read isn't the LRU pick.
+      if (mouse.type === "mouseWheel") return void this.events.used(tileId);
       if (mouse.type !== "mouseDown") return;
       this.cancelGiveBack();
       if (this.keyboard !== tileId) {

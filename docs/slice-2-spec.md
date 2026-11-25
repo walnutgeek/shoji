@@ -38,7 +38,7 @@ The terminal runtime is herdr-core (`hc`), behind the runtime adapter ([ADR 0001
 - **How** (built in ticket 11):
   - **The supervisor** (`shoji gateway --supervise --port P`) runs `shoji gateway --port P` and restarts it whenever it exits, after 1 s doubling to 10 s (back to 1 s after a 30 s run). `--port` is strict: that port or none, since the client forwards to it.
   - **One gateway per home.** If a gateway of the same home (`SHOJI_HOME`) already answers, for example one `show` started, the supervisor watches it instead of starting a second, and starts its own once it stops. A gateway whose preferred port is held by a gateway of its own home steps aside rather than move to another port. `/api/health` reports `home` for this.
-  - **The terminal.** On every connect, the client runs `sh -c 'exec "$HOME/.local/bin/shoji" gateway --supervise --port 7717'` as `shoji-gateway`, with no caller, if no live terminal has that name. hc keeps names unique among live terminals, so two clients connecting at once start one. A finished one is removed first. Ending the terminal (hc hangs it up) ends the supervisor and its gateway.
+  - **The terminal.** On every connect, the client runs `sh -c 'exec "$HOME/.local/bin/shoji" gateway --supervise --port "$1"' shoji-gateway 7717` as `shoji-gateway`, with no caller, if no live terminal has that name. hc keeps names unique among live terminals, so two clients connecting at once start one. A finished one is removed first. Ending the terminal (hc hangs it up) ends the supervisor and its gateway.
   - **The forward.** ssh gets `-o ExitOnForwardFailure=yes -L <lp>:127.0.0.1:7717`; `<lp>` is picked once per client run (a free port, or `SHOJI_GATEWAY_LOCAL_PORT`) and reused on every reconnect. `BoxRuntime.gatewayPort` and `window.shoji.box.link()` give it.
   - **Startup.** A box that can't be reached when the client starts is retried with the same backoff, and the window shows "Reconnecting to <box>…" with the reason until it answers.
 
@@ -164,9 +164,9 @@ Status emitters move into this step from step 3, because herdr shows status toda
 
 ## Nudge over hc
 
-- `show --review` also records `HC_TERMINAL_ID` when it's set.
+- `show --review` records `HC_TERMINAL_ID` (and its socket) when it's set, in place of the herdr pane.
 - **When a review is answered and no `show --await` is listening:**
-  - For an hc terminal, the gateway waits for its first `idle` or `done` status event. Then it runs `hc send <terminal> "shoji: r12 answered — run: show --await r12" --if idle`.
+  - For an hc terminal, the gateway waits until the terminal's status is `idle` or `done` (its current status counts). Then it sends `shoji: r12 answered — run: show --await r12` with `hc send`, using `--if idle` on idle (see How below for done).
   - `hc send` holds off while you have an unfinished draft in that terminal (`draft_wait`, 60 s after your last key). This settles the design's open question about colliding with dictation.
   - The herdr path from step 1 stays for agents still in herdr panes.
 - The gateway picks the `hc` binary itself, never from a request, for the same reason as the herdr binary in step 1.
