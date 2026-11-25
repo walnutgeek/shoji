@@ -6,6 +6,9 @@ const api: ShojiApi = {
     state: () => ipcRenderer.invoke("spaces:state"),
     onState: (cb) => void ipcRenderer.on("spaces:state", (_e, state) => cb(state)),
     create: (opts) => ipcRenderer.invoke("spaces:create", opts),
+    completeDir: (typed) => ipcRenderer.invoke("spaces:complete-dir", typed),
+    rename: (spaceId, name) => ipcRenderer.invoke("spaces:rename", spaceId, name),
+    remove: (spaceId) => ipcRenderer.invoke("spaces:remove", spaceId),
     addShell: (spaceId, opts) => ipcRenderer.invoke("spaces:add-shell", spaceId, opts),
     addAgent: (spaceId, opts) => ipcRenderer.invoke("spaces:add-agent", spaceId, opts),
     setPinned: (tileId, pinned) => ipcRenderer.invoke("spaces:pin", tileId, pinned),
@@ -15,7 +18,7 @@ const api: ShojiApi = {
     save: (spaceId, layout) => ipcRenderer.send("layout:save", spaceId, layout),
   },
   tile: {
-    attach: (id, size) => ipcRenderer.invoke("tile:attach", id, size),
+    attach: (id, size, options) => ipcRenderer.invoke("tile:attach", id, size, options),
     detach: (id) => ipcRenderer.invoke("tile:detach", id),
     read: (id) => ipcRenderer.invoke("tile:read", id),
     closeCheck: (id) => ipcRenderer.invoke("tile:close-check", id),

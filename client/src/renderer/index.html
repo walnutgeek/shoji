@@ -6,7 +6,35 @@
     <title>Shoji</title>
     <style>
       html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ddd; overflow: hidden; font: 13px system-ui, sans-serif; }
-      body { display: flex; flex-direction: column; }
+      body { display: flex; }
+      #content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      /* The sidebar: the box's spaces, the unplaced list (ticket 10), and making a new space. */
+      #sidebar { box-sizing: border-box; width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; background: #252526; border-right: 1px solid #333; overflow-y: auto; }
+      #sidebar h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #999; margin: 4px 2px 0; }
+      #space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+      #space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto; column-gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
+      #space-list .space:hover { background: #2d2d2d; }
+      #space-list .space[data-selected=true] { background: #37507a; border-color: #4e7bbf; color: #fff; }
+      #space-list .space:focus-visible { outline: 1px solid #9cc2ff; }
+      /* The space's agent status goes here (ticket 08). */
+      #space-list .dot { width: 8px; height: 8px; border-radius: 50%; }
+      #space-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+      #space-list .name input { font: inherit; width: 100%; box-sizing: border-box; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
+      #space-list .num { color: #888; font-size: 11px; }
+      #space-list .remove { visibility: hidden; background: none; border: none; color: #aaa; cursor: pointer; font: inherit; padding: 0 2px; }
+      #space-list .space:hover .remove, #space-list .space:focus-within .remove { visibility: visible; }
+      #space-list .sub { grid-column: 2 / -1; color: #999; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #space-list .space[data-selected=true] .sub { color: #ccd; }
+      #space-list .confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; padding: 4px; border-radius: 3px; background: #3a2d1e; color: #ddd; font-size: 12px; }
+      #sidebar button, #sidebar select, #new-space input { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
+      #sidebar .empty { color: #888; margin: 0 2px; }
+      #unplaced[hidden] { display: none; }
+      #new-space { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
+      #new-space input { width: 100%; box-sizing: border-box; }
+      #new-space .row { display: flex; gap: 4px; }
+      #new-space .row button { flex: 1; }
+      #new-space .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
+      #new-space .error[hidden] { display: none; }
       #bar { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: #252526; border-bottom: 1px solid #333; }
       #bar input, #bar select, #bar button { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
       #bar input { width: 24em; }
@@ -53,9 +81,23 @@
     </style>
   </head>
   <body>
-    <div id="bar" data-testid="bar"></div>
-    <div id="main" data-testid="main"></div>
-    <div id="strip" data-testid="strip"></div>
+    <nav id="sidebar" data-testid="sidebar">
+      <h2>Spaces</h2>
+      <ol id="space-list" data-testid="space-list"></ol>
+      <section id="unplaced" data-testid="unplaced" hidden><h2>Unplaced</h2><ul></ul></section>
+      <form id="new-space" data-testid="new-space" autocomplete="off">
+        <h2>New space</h2>
+        <input id="space-dir" data-testid="space-dir" list="space-dir-options" placeholder="directory on the box" spellcheck="false" />
+        <datalist id="space-dir-options"></datalist>
+        <div class="row"><select id="space-agent" data-testid="space-agent" title="Agent"></select><button data-testid="create-space">Create</button></div>
+        <div class="error" data-testid="space-error" aria-live="polite" hidden></div>
+      </form>
+    </nav>
+    <div id="content">
+      <div id="bar" data-testid="bar"></div>
+      <div id="main" data-testid="main"></div>
+      <div id="strip" data-testid="strip"></div>
+    </div>
     <div id="keys" data-testid="keys" aria-live="polite" hidden></div>
     <div id="help" data-testid="help" hidden></div>
     <script type="module" src="./main.ts"></script>

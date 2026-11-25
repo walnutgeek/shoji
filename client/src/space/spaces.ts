@@ -5,8 +5,8 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeTile, SCHEMA, setPinned, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
-import { resolveProject } from "./project";
+import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
+import { completeDir, resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
 export type TileStatus = { state: "live" } | { state: "finished"; reason: string | null; exitCode: number | null } | { state: "missing" };
@@ -115,6 +115,11 @@ export class BoxSpaces {
     return run;
   }
 
+  /** Directories on the box completing a path being typed (see `completeDir`). */
+  completeDir(typed: string): Promise<string[]> {
+    return completeDir(this.rt, typed);
+  }
+
   /** Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile. */
   async createSpace(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<SpaceView> {
     const { dir, project } = await resolveProject(this.rt, opts.dir);
@@ -160,6 +165,23 @@ export class BoxSpaces {
       const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
       return s ? setPinned(doc, s.id, tileId, pinned) : doc;
     });
+  }
+
+  /** Names the space for every client; a blank name goes back to its project. */
+  async renameSpace(spaceId: string, name: string): Promise<void> {
+    if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
+    await this.update((doc) => renameSpace(doc, spaceId, name));
+  }
+
+  /**
+   * Ends every terminal of the space's tiles and removes the space, for every client. Doesn't ask:
+   * the caller asks first. A tile another client adds to the space meanwhile keeps its terminal.
+   */
+  async removeSpace(spaceId: string): Promise<void> {
+    const space = findSpace(this.doc, spaceId);
+    if (!space) throw new Error(`no space ${spaceId}`);
+    await Promise.all(space.tiles.map((t) => this.end(this.address(t))));
+    await this.update((doc) => removeSpace(doc, spaceId));
   }
 
   private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string }): Promise<TileView> {

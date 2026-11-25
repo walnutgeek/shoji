@@ -206,8 +206,11 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   const first = await layout();
   await prefix("n");
   await expect(bar).toContainText("other-project");
-  await expect.poll(() => page.getByTestId("tile").first().evaluate((e) => e.getAttribute("data-type"))).toBe("agent");
-  await expect.poll(async () => screen((await tileIds())[0]!)).toContain("second-space");
+  // The shown tiles (the first space's stay mounted, hidden: it is the space used last).
+  const shown = page.locator("[data-testid=tile]:visible");
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toHaveAttribute("data-type", "agent");
+  await expect.poll(async () => screen((await shown.getAttribute("data-tile-id"))!)).toContain("second-space");
   await prefix("1");
   await expect(bar).toContainText("keys-project");
   // The first space comes back as this client left it.

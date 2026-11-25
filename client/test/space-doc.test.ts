@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, emptyDoc, parseDoc, removeTile, SCHEMA, setPinned, type ShojiDoc } from "../src/space/doc";
+import { addSpace, addTile, emptyDoc, parseDoc, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type ShojiDoc } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -22,6 +22,35 @@ describe("the shoji doc", () => {
         { id: "b", type: "shell", terminal: "t2", order: 1, pinned: false },
       ],
     });
+  });
+
+  test("a space is named after its project until renamed; a blank name goes back to the project", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    expect(spaceName(doc.spaces[0]!)).toBe("app");
+    doc = renameSpace(doc, "s1", "  frontend  ");
+    expect(doc.spaces[0]!.name).toBe("frontend");
+    expect(spaceName(doc.spaces[0]!)).toBe("frontend");
+    // The project, which the viewer filters by, never changes with the name.
+    expect(doc.spaces[0]!.project).toBe("app");
+    expect(parseDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+    doc = renameSpace(doc, "s1", " ");
+    expect(doc.spaces[0]).not.toHaveProperty("name");
+    expect(spaceName(doc.spaces[0]!)).toBe("app");
+    expect(renameSpace(doc, "nope", "x")).toBe(doc);
+  });
+
+  test("a name that isn't a string is dropped when read", () => {
+    expect(parseDoc({ schema: 1, spaces: [{ ...space, name: 7, tiles: [] }] }).spaces[0]).not.toHaveProperty("name");
+  });
+
+  test("removing a space removes it and its tiles, and leaves the others in order", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addSpace(doc, { ...space, id: "s2", tiles: [] });
+    doc = addSpace(doc, { ...space, id: "s3", tiles: [] });
+    doc = addTile(doc, "s2", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = removeSpace(doc, "s2");
+    expect(doc.spaces.map((s) => s.id)).toEqual(["s1", "s3"]);
+    expect(removeSpace(doc, "nope")).toBe(doc);
   });
 
   test("a new tile goes after the last one, even when earlier ones were closed", () => {

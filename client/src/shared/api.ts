@@ -1,7 +1,7 @@
 // What the preload exposes to the renderer as `window.shoji`. Built on the runtime adapter's and
 // the space model's types only, so the UI never sees hc.
 import type { ClientLayout } from "../layout/engine";
-import type { Ended, LinkState, Size } from "../runtime/runtime";
+import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import type { CloseCheck, SpaceView } from "../space/spaces";
 
@@ -17,7 +17,14 @@ export interface SpacesApi {
   /** The box's spaces, once it answers (rejects if it cannot be reached). Later changes come through `onState`. */
   state(): Promise<BoxState>;
   onState(cb: (state: BoxState) => void): void;
-  create(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<void>;
+  /** Resolves the directory on the box (refusing one that isn't there) and starts the space; gives its id. */
+  create(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<string>;
+  /** Directories on the box completing a path being typed, each ending in `/`. */
+  completeDir(typed: string): Promise<string[]>;
+  /** Names a space for every client; a blank name goes back to its project. */
+  rename(spaceId: string, name: string): Promise<void>;
+  /** Ends every terminal of the space and removes it, for every client. Doesn't ask. */
+  remove(spaceId: string): Promise<void>;
   /** A new shell tile: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
   addShell(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
   /** Another of the space's agent as a new tile (unpinned), placed like `addShell`. */
@@ -35,8 +42,8 @@ export interface LayoutApi {
 
 /** Terminal tiles by tile id. */
 export interface TileApi {
-  /** Attach the tile's terminal at this size; output arrives through `onData`. */
-  attach(tileId: string, size: Size): Promise<void>;
+  /** Attach the tile's terminal at this size; output arrives through `onData`, starting with `history` lines of scrollback. */
+  attach(tileId: string, size: Size, options?: AttachOptions): Promise<void>;
   detach(tileId: string): Promise<void>;
   /** A finished terminal's last screen, as text. */
   read(tileId: string): Promise<string>;

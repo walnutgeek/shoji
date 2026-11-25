@@ -42,6 +42,26 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     await again.waitFor(/one-42/); // nothing typed: the first paint restored the screen
   });
 
+  test("attach with history paints the scrolled-off lines before the screen; without it, only the screen", async () => {
+    const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 10 } });
+    const a = await watch(t.address, { size: { cols: 80, rows: 10 } });
+    a.attachment.input("for i in $(seq 1 60); do echo row-$i; done; echo end-$((40+2))\r");
+    await a.waitFor(/end-42/);
+    await a.attachment.detach();
+
+    const plain = await watch(t.address, { size: { cols: 80, rows: 10 } });
+    await plain.waitFor(/end-42/);
+    expect(plain.text()).not.toMatch(/row-5\r?\n/);
+    await plain.attachment.detach();
+
+    const full = await watch(t.address, { size: { cols: 80, rows: 10 }, history: 1000 });
+    await full.waitFor(/end-42/);
+    expect(full.text()).toMatch(/row-1\r?\n/);
+    expect(full.text()).toMatch(/row-5\r?\n/);
+    // History comes first, in order.
+    expect(full.text().indexOf("row-5\r")).toBeLessThan(full.text().indexOf("row-55\r"));
+  });
+
   test("resize sets the program's terminal size", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address);
@@ -67,7 +87,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     await a.waitFor(/done-2/);
   });
 
-  async function watch(address: string, opts: { autoConsume?: boolean; size?: Size } = {}) {
+  async function watch(address: string, opts: { autoConsume?: boolean; size?: Size; history?: number } = {}) {
     let auto = opts.autoConsume ?? true;
     let bytes = 0;
     let acked = 0;
@@ -91,7 +111,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
         for (const w of waiters.splice(0)) w();
       },
       onEnd: (e) => ended(e),
-    });
+    }, opts.history === undefined ? undefined : { history: opts.history });
     if (auto) ack();
     return {
       attachment,

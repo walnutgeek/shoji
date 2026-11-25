@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { connectBox, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
-import type { Attachment, BoxRuntime, Size } from "../runtime/runtime";
+import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import type { BoxState } from "../shared/api";
@@ -31,6 +31,8 @@ let spaces: Promise<BoxSpaces> | null = null;
 /** Attached terminal tiles, by tile id. */
 const attachments = new Map<string, Attachment>();
 const watchers = new Set<WebContents>();
+// For the e2e tests: which tiles this window holds an attachment for.
+(globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached = () => [...attachments.keys()];
 /** This client's layouts of the box's spaces, saved to `<config>/<box>.json` shortly after each change. */
 const configBase = configDir(process.env);
 let clientState: ClientState | null = null;
@@ -106,8 +108,20 @@ ipcMain.handle("spaces:state", async (e) => {
   }
   return stateOf(s);
 });
-ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind; size?: Size }) => {
-  await (await boxSpaces()).createSpace(opts);
+ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind; size?: Size }) => (await (await boxSpaces()).createSpace(opts)).id);
+ipcMain.handle("spaces:complete-dir", async (_e, typed: string) => (await boxSpaces()).completeDir(typed));
+ipcMain.handle("spaces:rename", async (_e, spaceId: string, name: string) => {
+  await (await boxSpaces()).renameSpace(spaceId, name);
+});
+ipcMain.handle("spaces:remove", async (_e, spaceId: string) => {
+  const s = await boxSpaces();
+  const space = s.spaces().find((x) => x.id === spaceId);
+  for (const t of space?.tiles ?? []) {
+    const a = attachments.get(t.id);
+    attachments.delete(t.id);
+    await a?.detach();
+  }
+  await s.removeSpace(spaceId);
 });
 ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
   await (await boxSpaces()).addShell(spaceId, opts);
@@ -126,7 +140,7 @@ ipcMain.on("layout:save", (_e, spaceId: string, layout: ClientLayout) => {
   saveTimer ??= setTimeout(saveLayouts, 250);
 });
 
-ipcMain.handle("tile:attach", async (e, tileId: string, size: Size) => {
+ipcMain.handle("tile:attach", async (e, tileId: string, size: Size, options?: AttachOptions) => {
   const s = await boxSpaces();
   const rt = await runtime!;
   const tile = tileOf(s, tileId);
@@ -144,7 +158,7 @@ ipcMain.handle("tile:attach", async (e, tileId: string, size: Size) => {
     // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
     onReconnecting: () => send("tile:link", "reconnecting"),
     onReattached: () => send("tile:link", "connected"),
-  });
+  }, options);
   attachments.set(tileId, a);
 });
 ipcMain.handle("tile:detach", async (_e, tileId: string) => {

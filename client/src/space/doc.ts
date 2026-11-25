@@ -4,7 +4,7 @@
 //
 // Shape (JSON, schema 1):
 //   { schema: 1,
-//     spaces: [{ id, dir, project, agent: "claude" | "pi",
+//     spaces: [{ id, dir, project, agent: "claude" | "pi", name?,
 //                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }] }],
 //     unplaced: ["t9"] }
 // `terminal` is the terminal's address on this box without the box prefix (`t7`, not `box/t7`):
@@ -38,6 +38,8 @@ export interface Space {
   /** The gateway's name for that project (git top-level basename, slugified). */
   project: string;
   agent: AgentKind;
+  /** What the sidebar calls the space, when you renamed it; otherwise its project. */
+  name?: string;
   tiles: Tile[];
 }
 
@@ -65,6 +67,26 @@ export function parseDoc(value: unknown): ShojiDoc {
 
 export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
   return { ...doc, spaces: [...doc.spaces, space] };
+}
+
+/** Removes the space and its tiles from the doc (ending their terminals is the caller's job). */
+export function removeSpace(doc: ShojiDoc, spaceId: string): ShojiDoc {
+  return doc.spaces.some((s) => s.id === spaceId) ? { ...doc, spaces: doc.spaces.filter((s) => s.id !== spaceId) } : doc;
+}
+
+/** Names the space; a blank name drops it, so the space is called after its project again. */
+export function renameSpace(doc: ShojiDoc, spaceId: string, name: string): ShojiDoc {
+  const trimmed = name.trim();
+  return mapSpace(doc, spaceId, (s) => {
+    if ((s.name ?? "") === trimmed) return s;
+    const { name: _old, ...rest } = s;
+    return trimmed ? { ...rest, name: trimmed } : rest;
+  });
+}
+
+/** What the sidebar shows for a space: its name, else its project. */
+export function spaceName(space: Pick<Space, "name" | "project">): string {
+  return space.name || space.project;
 }
 
 /**
@@ -112,7 +134,8 @@ function mapSpace(doc: ShojiDoc, spaceId: string, f: (s: Space) => Space): Shoji
 
 function parseSpace(s: Record<string, unknown> & Omit<Space, "tiles">): Space {
   const tiles = Array.isArray(s.tiles) ? s.tiles.filter(isTile) : [];
-  return { ...s, tiles: tiles.map((t) => ({ ...t })).sort((a, b) => a.order - b.order) };
+  const { name, ...rest } = s;
+  return { ...rest, ...(typeof name === "string" && name ? { name } : {}), tiles: tiles.map((t) => ({ ...t })).sort((a, b) => a.order - b.order) };
 }
 
 function isSpace(v: unknown): v is Record<string, unknown> & Omit<Space, "tiles"> {

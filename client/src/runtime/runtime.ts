@@ -93,6 +93,15 @@ export interface AttachHandlers {
   onReattached?(): void;
 }
 
+export interface AttachOptions {
+  /**
+   * Lines of scrollback to paint before the screen, for a viewer that starts empty (a newly
+   * mounted tile). Only the first attach sends them: a reattach after a dropped line repaints the
+   * screen only, since the viewer still has its history.
+   */
+  history?: number;
+}
+
 export interface Attachment {
   readonly address: TerminalAddress;
   /** Keys and pastes, as the terminal emulator produced them. */
@@ -148,7 +157,7 @@ export interface BoxRuntime {
   /** A terminal by address or by name; null when the box has none such. */
   get(terminal: TerminalAddress | string): Promise<TerminalInfo | null>;
   // run, get and attach called while reconnecting wait for the line; after close() they fail.
-  attach(address: TerminalAddress, size: Size, handlers: AttachHandlers): Promise<Attachment>;
+  attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options?: AttachOptions): Promise<Attachment>;
   /** End a terminal's program (hangup, then terminate, then kill); the record stays, finished. */
   kill(address: TerminalAddress): Promise<TerminalInfo>;
   /** Forget a finished terminal. */

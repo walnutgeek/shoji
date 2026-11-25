@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { connectBox, type ConnectOptions } from "../src/runtime/connect";
 import { HcConnection } from "../src/runtime/hc/connection";
 import { backoffDelay } from "../src/runtime/hc/link";
-import type { Attachment, BoxEvent, BoxRuntime, LinkState, Size, TerminalInfo } from "../src/runtime/runtime";
+import type { Attachment, AttachOptions, BoxEvent, BoxRuntime, LinkState, Size, TerminalInfo } from "../src/runtime/runtime";
 import { findHc, relay, scratchHc } from "./hc";
 
 const hc = findHc();
@@ -61,6 +61,22 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     // And the same Attachment carries input again.
     a.attachment.input("echo after-$((50+5))\r");
     await a.waitFor(/after-55/);
+  });
+
+  test("history is painted on the first attach only: a reattach after a drop repaints the screen, not the scrollback again", async () => {
+    const { line, box } = await setup();
+    const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 10 } });
+    const first = await watchTile(box, t.address, { cols: 80, rows: 10 });
+    first.attachment.input("for i in $(seq 1 40); do echo row-$i; done; echo end-$((40+2))\r");
+    await first.waitFor(/end-42/);
+    await first.attachment.detach();
+
+    const a = await watchTile(box, t.address, { cols: 80, rows: 10 }, { history: 1000 });
+    await a.waitFor(/row-3\r?\n[^]*end-42/);
+    line.kill();
+    await expect.poll(() => a.log).toContain("reattached");
+    await a.waitFor(/end-42/, { after: a.reattachedAt() });
+    expect(a.text().slice(a.reattachedAt())).not.toMatch(/row-3\r?\n/);
   });
 
   test("a resize made while the line was down reaches hc after reattaching", async () => {
@@ -219,7 +235,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
   }
 
   /** Attach like a tile does: acknowledge everything, and log the reconnect hooks. */
-  async function watchTile(box: BoxRuntime, address: string, size: Size = { cols: 80, rows: 24 }) {
+  async function watchTile(box: BoxRuntime, address: string, size: Size = { cols: 80, rows: 24 }, options?: AttachOptions) {
     const dec = new TextDecoder();
     let text = "";
     let reattachedAt = 0;
@@ -236,7 +252,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
         reattachedAt = text.length;
         state.log.push("reattached");
       },
-    });
+    }, options);
     return {
       attachment,
       get log() {
@@ -246,6 +262,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
         return state.ended;
       },
       reattachedAt: () => reattachedAt,
+      text: () => text,
       async waitFor(re: RegExp, opts: { after?: number; ms?: number } = {}) {
         const until = Date.now() + (opts.ms ?? 10_000);
         while (!re.test(text.slice(opts.after ?? 0))) {

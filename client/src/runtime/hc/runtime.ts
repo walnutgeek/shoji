@@ -6,6 +6,7 @@
 import type {
   Attachment,
   AttachHandlers,
+  AttachOptions,
   BoxEvent,
   BoxRuntime,
   Doc,
@@ -108,9 +109,9 @@ export class HcBoxRuntime implements BoxRuntime {
     }
   }
 
-  async attach(address: TerminalAddress, size: Size, handlers: AttachHandlers): Promise<Attachment> {
+  async attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options: AttachOptions = {}): Promise<Attachment> {
     const conn = await this.line.ready();
-    const a = new LiveAttachment(this, address, size, handlers, () => this.attachments.delete(a));
+    const a = new LiveAttachment(this, address, size, handlers, () => this.attachments.delete(a), options.history ?? 0);
     await a.open(conn, false);
     this.attachments.add(a);
     return a;
@@ -206,11 +207,13 @@ class LiveAttachment implements Attachment {
     private size: Size,
     private readonly handlers: AttachHandlers,
     private readonly forget: () => void,
+    private readonly history: number,
   ) {}
 
   async open(conn: HcConnection, resumed: boolean): Promise<void> {
     const params: Record<string, unknown> = { terminal: this.rt.local(this.address), cols: this.size.cols, rows: this.size.rows };
     if (resumed) params.resumed = true;
+    else if (this.history > 0) params.history = this.history;
     const result = await conn.call<{ channel: number }>("terminal.attach", params, {
       onData: (bytes) => {
         this.announced();

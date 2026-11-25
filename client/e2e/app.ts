@@ -9,9 +9,13 @@ export interface Launched {
   page: Page;
 }
 
-/** `dir`: the test's scratch dir (hc state in `hc/`, layouts in `config/`); `hc`: the herdr-core (or relay) the app connects with. */
-export async function launchApp(dir: string, hc: string, size: { width: number; height: number }): Promise<Launched> {
-  const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, "electron")}`];
+/**
+ * `dir`: the test's scratch dir (hc state in `hc/`, layouts in `config/`); `hc`: the herdr-core (or
+ * relay) the app connects with. `client`: a name for a second client of the same box, which gets
+ * its own Electron profile and layout config but the same hc.
+ */
+export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = ""): Promise<Launched> {
+  const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, `electron${client}`)}`];
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=headless");
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HERDR_") && !k.startsWith("HC_")) env[k] = v;
@@ -22,10 +26,14 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
       SHOJI_BOX: "local",
       SHOJI_HC: hc,
       SHOJI_HC_HOME: join(dir, "hc"),
-      SHOJI_CONFIG_DIR: join(dir, "config"),
+      SHOJI_CONFIG_DIR: join(dir, `config${client}`),
       // Keep the scratch hc across restarts; the test stops it.
       SHOJI_HC_KEEP: "1",
-      SHOJI_AGENTS: JSON.stringify({ claude: ["sh", "-c", "echo stand-in-agent-in-$(pwd); exec sleep 600"] }),
+      // Both kinds are stand-ins: a test never starts a real claude or pi.
+      SHOJI_AGENTS: JSON.stringify({
+        claude: ["sh", "-c", "echo stand-in-agent-in-$(pwd); exec sleep 600"],
+        pi: ["sh", "-c", "echo stand-in-pi-in-$(pwd); exec sleep 600"],
+      }),
     },
   });
   const page = await app.firstWindow();

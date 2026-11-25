@@ -1,7 +1,8 @@
-// The window: the box's first space (the sidebar is ticket 07), its tiles laid out by the layout
-// engine (`src/layout/engine.ts`) in a row of columns, and the strip listing every tile. Each live
-// tile is an xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows
-// its last screen and exit status. The engine's state is this client's own (saved per box through
+// The window: the sidebar listing the box's spaces (and making new ones), the shown space's tiles
+// laid out by the layout engine (`src/layout/engine.ts`) in a row of columns, and the strip
+// listing every tile. Each live tile is an xterm.js (WebGL renderer) attached through the runtime
+// adapter; a finished one shows its last screen and exit status. Only the shown space's tiles and
+// those of the space used just before it stay attached (`src/space/attachment.ts`). The engine's state is this client's own (saved per box through
 // `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
 // Shoji's own commands are Ctrl+Space keys (`src/keys/keymap.ts`), handled before xterm sees them.
 import "@xterm/xterm/css/xterm.css";
@@ -12,7 +13,8 @@ import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyState, type Outcome } from "../keys/keymap";
 import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
 import { GAP_PX } from "../layout/limits";
-import { AGENT_KINDS } from "../space/doc";
+import { attachedSpaces } from "../space/attachment";
+import { AGENT_KINDS, spaceName } from "../space/doc";
 import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView } from "../shared/api";
 
 declare global {
@@ -42,6 +44,7 @@ interface TileUi {
 
 const { spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
 const bar = document.getElementById("bar")!;
+const spaceList = document.getElementById("space-list")!;
 const main = document.getElementById("main")!;
 const strip = document.getElementById("strip")!;
 const keysHint = document.getElementById("keys")!;
@@ -50,8 +53,12 @@ help.onclick = () => closeHelp();
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
 let shownSpace: string | null = null;
-/** The space you chose with a space key; until then (or once it is gone) the box's first. */
+/** The space you chose in the sidebar or with a space key; until then (or once it is gone) the box's first. */
 let chosenSpace: string | null = null;
+/** Spaces shown in this window, most recent first: the attachment policy keeps the one before the shown one attached. */
+let recentSpaces: string[] = [];
+/** A terminal's scrollback in a tile, and the history hc paints first when a tile attaches. */
+const SCROLLBACK = 10_000;
 
 /** The shown space, this client's layout of it, and every space's saved layout. */
 let space: SpaceView | null = null;
@@ -107,23 +114,40 @@ void Promise.all([layoutApi.load(), api.state()]).then(
 // A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
 new ResizeObserver(() => relayout()).observe(main);
 
+let barFor = "";
 function render(state: BoxState): void {
   const space = state.spaces.find((s) => s.id === chosenSpace) ?? state.spaces[0] ?? null;
   document.title = space ? `Shoji — ${state.box} · ${space.project}` : `Shoji — ${state.box}`;
-  if ((space?.id ?? null) !== shownSpace || !bar.hasChildNodes()) renderBar(space);
+  const barKey = space ? `${space.id}\n${space.name ?? ""}` : "";
+  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(space);
+  barFor = barKey;
   if ((space?.id ?? null) !== shownSpace) {
     layout = (space && saved[space.id]) || emptyLayout();
     appliedFocus = null;
   }
   shownSpace = space?.id ?? null;
-  showSpace(space);
+  const r = attachedSpaces(recentSpaces, shownSpace, state.spaces.map((s) => s.id));
+  recentSpaces = r.recent;
+  showSpace(space, state.spaces.filter((s) => s.id !== shownSpace && r.attached.includes(s.id)));
+  renderSidebar(state);
 }
 
-function showSpace(shown: SpaceView | null): void {
+/**
+ * Shows a space's tiles. Tiles of the `kept` spaces that are mounted stay so, hidden and attached;
+ * every other tile is detached and disposed, and gets hc's first paint when shown again.
+ */
+function showSpace(shown: SpaceView | null, kept: SpaceView[]): void {
   space = shown;
   const want = shown?.tiles ?? [];
+  const keep = new Map(kept.flatMap((s) => s.tiles.map((t) => [t.id, t] as const)));
   for (const [id, t] of tiles) {
     if (want.some((w) => w.id === id)) continue;
+    const k = keep.get(id);
+    if (k) {
+      t.el.style.display = "none";
+      update(k, t);
+      continue;
+    }
     tiles.delete(id);
     delete window.shojiTerms[id];
     if (t.attached) void tileApi.detach(id);
@@ -323,19 +347,231 @@ function renderBar(space: SpaceView | null): void {
   if (space) {
     const add = el("button", { "data-testid": "add-shell" }, "+ shell");
     add.onclick = () => newTile("shell");
-    bar.replaceChildren(el("strong", {}, space.project), el("span", {}, `${space.agent} · ${space.dir}`), add);
+    const named = space.name ? [el("strong", {}, space.name), el("span", {}, space.project)] : [el("strong", {}, space.project)];
+    bar.replaceChildren(...named, el("span", {}, `${space.agent} · ${space.dir}`), add);
     return;
   }
-  const dir = el("input", { "data-testid": "space-dir", placeholder: "project directory on the box" }) as HTMLInputElement;
-  const agent = el("select", { "data-testid": "space-agent" }, ...AGENT_KINDS.map((a) => el("option", { value: a }, a))) as HTMLSelectElement;
-  const create = el("button", { "data-testid": "create-space" }, "Create space");
-  const form = el("form", {}, el("span", {}, "New space:"), dir, agent, create);
-  form.style.display = "contents";
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    if (dir.value.trim()) void api.create({ dir: dir.value.trim(), agent: agent.value as AgentKind }).catch(report);
+  bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
+}
+
+// --- Sidebar: the box's spaces, in the box's order (the order Ctrl+Space 1–9 follow) ----------------
+
+interface EntryUi {
+  li: HTMLElement;
+  root: HTMLElement;
+  name: HTMLElement;
+  num: HTMLElement;
+  sub: HTMLElement;
+}
+const entries = new Map<string, EntryUi>();
+/** The space whose name is being edited, and the one whose removal is being asked about. */
+let renaming: string | null = null;
+let removing: string | null = null;
+
+function renderSidebar(state: BoxState): void {
+  const gone = new Set(entries.keys());
+  state.spaces.forEach((s, i) => {
+    gone.delete(s.id);
+    const e = entries.get(s.id) ?? makeEntry(s.id);
+    e.num.textContent = i < 9 ? String(i + 1) : "";
+    if (renaming !== s.id) e.name.textContent = spaceName(s);
+    e.sub.textContent = s.name ? `${s.agent} · ${s.project}` : s.agent;
+    e.root.title = s.dir;
+    e.root.dataset.selected = String(s.id === shownSpace);
+    if (s.id === shownSpace) e.root.setAttribute("aria-current", "true");
+    else e.root.removeAttribute("aria-current");
+    renderRemoval(s, e);
+    // Moved only when out of place: moving a node takes the keyboard focus away from it.
+    if (spaceList.children[i] !== e.li) spaceList.insertBefore(e.li, spaceList.children[i] ?? null);
+  });
+  for (const id of gone) {
+    entries.get(id)!.li.remove();
+    entries.delete(id);
+    if (renaming === id) renaming = null;
+    if (removing === id) removing = null;
+  }
+  spaceList.querySelector(".empty")?.remove();
+  if (state.spaces.length === 0) spaceList.append(el("li", { class: "empty" }, "No spaces yet."));
+}
+
+function makeEntry(id: string): EntryUi {
+  const name = el("span", { class: "name", "data-testid": "space-name" });
+  const num = el("span", { class: "num", title: "Ctrl+Space and this number" });
+  const remove = el("button", { class: "remove", "data-testid": "space-remove", title: "Remove space", type: "button" }, "×");
+  const sub = el("span", { class: "sub" });
+  // The space's agent status (ticket 08) goes in the dot.
+  const dot = el("span", { class: "dot", "data-testid": "space-status" });
+  const root = el("div", { class: "space", "data-testid": "space", "data-space-id": id, role: "button", tabindex: "0" }, dot, name, num, remove, sub);
+  root.onclick = () => selectSpace(id);
+  root.onkeydown = (e) => {
+    if (e.target === root && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      selectSpace(id);
+    }
   };
-  bar.replaceChildren(form);
+  name.ondblclick = (e) => {
+    e.stopPropagation();
+    startRename(id);
+  };
+  remove.onclick = (e) => {
+    e.stopPropagation();
+    removing = id;
+    if (latest) renderSidebar(latest);
+    entries.get(id)?.root.querySelector<HTMLElement>("[data-testid=cancel-remove-space]")?.focus();
+  };
+  const e: EntryUi = { li: el("li", {}, root), root, name, num, sub };
+  entries.set(id, e);
+  return e;
+}
+
+/** Shows a space, as Ctrl+Space n/p/1–9 do; the keyboard goes back to its focused tile. */
+function selectSpace(id: string): void {
+  chosenSpace = id;
+  appliedFocus = null;
+  if (latest) render(latest);
+}
+
+function startRename(id: string): void {
+  const e = entries.get(id);
+  const s = latest?.spaces.find((x) => x.id === id);
+  if (!e || !s || renaming === id) return;
+  renaming = id;
+  const input = el("input", { "data-testid": "space-rename", value: s.name ?? s.project, spellcheck: "false", "aria-label": "Space name" }) as HTMLInputElement;
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    renaming = null;
+    const name = input.value;
+    e.name.textContent = save && name.trim() ? name.trim() : spaceName(s);
+    if (save) void api.rename(id, name).catch(report);
+    if (latest) renderSidebar(latest);
+  };
+  input.onkeydown = (k) => {
+    if (k.key === "Enter") {
+      k.preventDefault();
+      finish(true);
+    } else if (k.key === "Escape") {
+      k.preventDefault();
+      finish(false);
+    }
+  };
+  input.onblur = () => finish(true);
+  input.onclick = (k) => k.stopPropagation();
+  e.name.replaceChildren(input);
+  input.focus();
+  input.select();
+}
+
+/** Removing a space asks first, in its entry: it ends the space's terminals. */
+function renderRemoval(s: SpaceView, e: EntryUi): void {
+  const shown = e.root.querySelector(".confirm");
+  if (removing !== s.id) return shown?.remove();
+  const live = s.tiles.filter((t) => t.status.state === "live").length;
+  const text = live === 0 ? "Remove this space?" : `End ${live} terminal${live === 1 ? "" : "s"} and remove this space?`;
+  if (shown) {
+    shown.querySelector("span")!.textContent = text;
+    return;
+  }
+  const yes = el("button", { type: "button" }, "Remove");
+  const no = el("button", { type: "button", "data-testid": "cancel-remove-space" }, "Keep");
+  const ask = el("div", { class: "confirm", "data-testid": "confirm-remove-space" }, el("span", {}, text), yes, no);
+  ask.onclick = (c) => c.stopPropagation();
+  yes.onclick = () => {
+    removing = null;
+    ask.remove();
+    void api.remove(s.id).catch(report);
+  };
+  no.onclick = () => {
+    removing = null;
+    ask.remove();
+  };
+  e.root.append(ask);
+}
+
+// --- New space: a directory on the box (completed from it) and the agent kind ----------------------
+
+const newSpace = document.getElementById("new-space") as HTMLFormElement;
+const dirInput = document.getElementById("space-dir") as HTMLInputElement;
+const dirOptions = document.getElementById("space-dir-options")!;
+const agentSelect = document.getElementById("space-agent") as HTMLSelectElement;
+const createButton = newSpace.querySelector<HTMLButtonElement>("[data-testid=create-space]")!;
+const spaceError = newSpace.querySelector<HTMLElement>("[data-testid=space-error]")!;
+agentSelect.replaceChildren(...AGENT_KINDS.map((a) => el("option", { value: a }, a)));
+
+/** The latest completions, and what was typed when they were asked for. */
+let completion = { for: "\0", dirs: [] as string[] };
+let completing = 0;
+let completeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function complete(typed: string): Promise<string[]> {
+  if (completion.for === typed) return Promise.resolve(completion.dirs);
+  const n = ++completing;
+  return api.completeDir(typed).then(
+    (dirs) => {
+      if (n === completing) {
+        completion = { for: typed, dirs };
+        dirOptions.replaceChildren(...dirs.map((d) => el("option", { value: d })));
+      }
+      return dirs;
+    },
+    () => [],
+  );
+}
+
+dirInput.oninput = () => {
+  spaceError.hidden = true;
+  if (completeTimer) clearTimeout(completeTimer);
+  completeTimer = setTimeout(() => void complete(dirInput.value), 120);
+};
+// Tab completes like a shell: as far as the choices agree. It moves on only when nothing is left to complete.
+dirInput.onkeydown = (e) => {
+  if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  const typed = dirInput.value;
+  if (!typed) return;
+  const known = completion.for === typed;
+  if (known && (completion.dirs.length === 0 || (completion.dirs.length === 1 && completion.dirs[0] === typed))) return;
+  e.preventDefault();
+  void complete(typed).then((dirs) => {
+    if (dirInput.value !== typed) return;
+    const common = commonPrefix(dirs);
+    if (common.length <= typed.length) return;
+    dirInput.value = common;
+    void complete(common);
+  });
+};
+
+newSpace.onsubmit = (e) => {
+  e.preventDefault();
+  const dir = dirInput.value.trim();
+  if (!dir) {
+    dirInput.focus();
+    return;
+  }
+  createButton.disabled = true;
+  spaceError.hidden = true;
+  void api.create({ dir, agent: agentSelect.value as AgentKind }).then(
+    (id) => {
+      createButton.disabled = false;
+      dirInput.value = "";
+      chosenSpace = id;
+      appliedFocus = null;
+      if (latest) render(latest);
+    },
+    (err: Error) => {
+      createButton.disabled = false;
+      // Electron prefixes errors thrown in the main process; keep only what went wrong.
+      spaceError.textContent = err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+      spaceError.hidden = false;
+    },
+  );
+};
+
+function commonPrefix(xs: string[]): string {
+  if (xs.length === 0) return "";
+  let p = xs[0]!;
+  for (const x of xs) while (!x.startsWith(p)) p = p.slice(0, -1);
+  return p;
 }
 
 function mount(tile: TileView): TileUi {
@@ -350,7 +586,7 @@ function mount(tile: TileView): TileUi {
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
-  const term = new Terminal({ scrollback: 10_000, fontFamily: "monospace", fontSize: 14, allowProposedApi: true });
+  const term = new Terminal({ scrollback: SCROLLBACK, fontFamily: "monospace", fontSize: 14, allowProposedApi: true });
   const fit = new FitAddon();
   term.loadAddon(fit);
   const search = new SearchAddon();
@@ -401,7 +637,8 @@ function activate(tile: TileView, t: TileUi): void {
   if (tile.status.state === "live" && !t.attached && !t.ended) {
     t.fit.fit();
     t.attached = true;
-    tileApi.attach(tile.id, { cols: t.term.cols, rows: t.term.rows }).then(
+    // A tile is attached only while its xterm is new (just mounted): hc paints its history first.
+    tileApi.attach(tile.id, { cols: t.term.cols, rows: t.term.rows }, { history: SCROLLBACK }).then(
       () => {},
       () => {
         // Finished or gone between the state and the attach: the next state shows it.
@@ -500,9 +737,7 @@ function runCommand(c: Command): void {
     case "space": {
       const to = latest ? spaceTarget(latest.spaces.map((s) => s.id), shownSpace, c.to) : null;
       if (!to || !latest) return;
-      chosenSpace = to;
-      render(latest);
-      return;
+      return selectSpace(to);
     }
     case "search":
       if (t) openFind(id!, t);

@@ -1,7 +1,7 @@
 // Spaces and tiles shared through the `shoji` doc, against a real hc at the pinned version.
 // Agents are stand-in commands, never a real claude or pi.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
@@ -81,6 +81,25 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await expect(box.createSpace({ dir: join(projects, "nowhere"), agent: "pi" })).rejects.toThrow(/nowhere/);
   });
 
+  test("directory completion lists the box's directories under what was typed, hidden ones only when asked", async () => {
+    const box = await spaces();
+    const root = project("complete");
+    for (const d of ["alpha", "also here", "beta", ".hidden"]) mkdirSync(join(root, d));
+    writeFileSync(join(root, "alpine.txt"), "a file, not a directory");
+    expect(await box.completeDir(`${root}/al`)).toEqual([`${root}/alpha/`, `${root}/also here/`]);
+    expect(await box.completeDir(`${root}/`)).toEqual([`${root}/alpha/`, `${root}/also here/`, `${root}/beta/`]);
+    expect(await box.completeDir(`${root}/.h`)).toEqual([`${root}/.hidden/`]);
+    expect(await box.completeDir(`${root}/zzz`)).toEqual([]);
+    expect(await box.completeDir(join(projects, "nowhere", "x"))).toEqual([]);
+  });
+
+  test("directory completion expands ~ on the box and keeps it as typed", async () => {
+    const box = await spaces();
+    // The scratch core's HOME is the scratch dir.
+    mkdirSync(join(scratch.dir, "home-project"), { recursive: true });
+    expect(await box.completeDir("~/home-pr")).toEqual(["~/home-project/"]);
+  });
+
   test("tiles round-trip through the shoji doc: id, type, terminal, order, pinned", async () => {
     const rt = await client();
     const box = await spaces(rt);
@@ -148,6 +167,29 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await expect.poll(() => b.spaces()[0]?.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id, shell.id]);
     await b.closeTile(shell.id);
     await expect.poll(() => a.spaces()[0]?.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id]);
+  });
+
+  test("renaming a space is shared; removing one ends its terminals and drops it for every client", async () => {
+    const rt = await client();
+    const a = await spaces(rt);
+    const b = await spaces();
+    const keep = await a.createSpace({ dir: project("keep-me"), agent: "claude" });
+    const gone = await a.createSpace({ dir: project("remove-me"), agent: "claude" });
+    const shell = await a.addShell(gone.id);
+    const sleeping = await rt.attach(shell.address, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
+    sleeping.input("sleep 300\r");
+
+    await b.renameSpace(keep.id, "Kept one");
+    await expect.poll(() => a.spaces().find((s) => s.id === keep.id)?.name).toBe("Kept one");
+
+    await b.removeSpace(gone.id);
+    expect(b.spaces().map((s) => s.id)).toEqual([keep.id]);
+    await expect.poll(() => a.spaces().map((s) => s.id)).toEqual([keep.id]);
+    expect(await rt.get(gone.tiles[0]!.address)).toBeNull();
+    expect(await rt.get(shell.address)).toBeNull();
+    // The other space's terminals are untouched.
+    expect(await rt.get(keep.tiles[0]!.address)).toMatchObject({ state: "live" });
+    await expect(b.removeSpace("nope")).rejects.toThrow(/no space/);
   });
 
   test("a write that loses a version race re-reads, reapplies its change and retries", async () => {
