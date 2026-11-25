@@ -36,6 +36,8 @@ interface HcTerminal {
   reason?: string | null;
   exit_code?: number | null;
   status?: unknown;
+  parent?: string | null;
+  argv?: unknown;
 }
 
 interface SubscribeResult {
@@ -186,6 +188,8 @@ export class HcBoxRuntime implements BoxRuntime {
       reason: typeof t.reason === "string" ? t.reason : null,
       exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
       status: programStatus(t.status),
+      parent: typeof t.parent === "string" && t.parent ? this.qualify(t.parent) : null,
+      argv: Array.isArray(t.argv) && t.argv.every((a) => typeof a === "string") ? (t.argv as string[]) : null,
     };
   }
 

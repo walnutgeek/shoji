@@ -63,6 +63,28 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     expect((await box.run({ argv: ["sleep", "30"] })).status).toBeNull();
   });
 
+  test("a terminal started with `hc run` from inside another has it as parent: in run, get, created events and snapshots", async () => {
+    const path = (hc as { path: string }).path;
+    const events: BoxEvent[] = [];
+    const stop = box.watch({ onSnapshot: () => {}, onEvent: (e) => events.push(e) });
+    // The parent runs hc's own CLI, as an agent would; it inherits HC_TERMINAL_ID and the scratch core's env.
+    const parent = await box.run({ argv: ["sh", "-c", `'${path}' run --bg -- sleep 300; '${path}' run --bg --no-parent -- sleep 301; exec sleep 600`] });
+    expect(parent).toMatchObject({ parent: null, argv: ["sh", "-c", expect.any(String)] });
+    const created = () => events.flatMap((e) => (e.type === "created" && e.terminal.address !== parent.address ? [e.terminal] : []));
+    await expect.poll(() => created().length).toBe(2);
+    const [child, orphan] = created();
+    expect(child).toMatchObject({ parent: parent.address, argv: ["sleep", "300"] });
+    expect(orphan).toMatchObject({ parent: null, argv: ["sleep", "301"] });
+    expect(await box.get(child!.address)).toMatchObject({ parent: parent.address });
+    stop();
+    const snaps: TerminalInfo[][] = [];
+    const stop2 = box.watch({ onSnapshot: (ts) => snaps.push(ts), onEvent: () => {} });
+    await expect.poll(() => snaps.length).toBe(1);
+    expect(snaps[0]!.find((x) => x.address === child!.address)).toMatchObject({ parent: parent.address });
+    stop2();
+    await box.kill(parent.address);
+  });
+
   test("attach paints the current screen first, then carries input and output", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address);

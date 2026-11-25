@@ -5,6 +5,9 @@
 // those of the space used just before it stay attached (`src/space/attachment.ts`). The engine's state is this client's own (saved per box through
 // `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
 // Shoji's own commands are Ctrl+Space keys (`src/keys/keymap.ts`), handled before xterm sees them.
+// A tile an agent started (`hc run` from its terminal) is placed next to that agent by rules 6 and
+// 7: visible if it fits, else folded with a badge, never folding anything or taking focus. The
+// sidebar lists the box's unplaced terminals, which you add to the shown space from there.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -16,7 +19,7 @@ import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { AGENT_KINDS, spaceName } from "../space/doc";
-import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView } from "../shared/api";
+import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView, UnplacedView } from "../shared/api";
 
 declare global {
   interface Window {
@@ -72,8 +75,8 @@ let appliedFocus: string | null = null;
 let focusingFromCode = false;
 /**
  * Who asked for tiles that aren't in the doc yet: "user" for those you create here. A tile that
- * appears without an entry is another client's ("other"). Ticket 10 adds "agent", with the
- * parent tile as its anchor.
+ * appears without an entry is another client's ("other"), or an agent's ("agent", anchored to
+ * its parent tile: see `agentTiles`).
  */
 const origins: Record<string, Origin> = {};
 /**
@@ -216,12 +219,31 @@ function relayout(): void {
   const s = screen();
   if (!space || !s) return apply();
   const lt = layoutTiles();
+  agentTiles(space, layout);
   const next = fit(sync(layout, lt, s, Date.now(), origins, anchors), lt, s);
   for (const t of lt) {
     delete origins[t.id];
     delete anchors[t.id];
   }
   commit(next);
+}
+
+/**
+ * Tiles an agent started that this client hasn't laid out yet: rules 6 and 7 place them next to
+ * their parent tile. Only in a space this client has laid out before (while it was away, too); on
+ * a first look at a space every tile is simply there already, as another client's would be.
+ */
+function agentTiles(s: SpaceView, l: ClientLayout): void {
+  if (l.columns.length === 0 && l.folded.length === 0) return;
+  for (const t of s.tiles) {
+    if (!isNewAgentTile(s, l, t) || t.id in origins) continue;
+    origins[t.id] = "agent";
+    anchors[t.id] = t.parent!;
+  }
+}
+
+function isNewAgentTile(s: SpaceView, l: ClientLayout, t: TileView): boolean {
+  return t.parent !== null && s.tiles.some((x) => x.id === t.parent) && !isVisible(l, t.id) && !l.folded.includes(t.id);
 }
 
 /** Takes a new layout: saves it if it changed, and shows it. */
@@ -316,8 +338,9 @@ function renderStrip(): void {
         title: (shown ? "Visible" : "Folded: click to unfold") + (status ? ` · ${statusTitle(tile, status)}` : ""),
       },
       el("span", { class: "sdot", "data-status": status ?? "" }),
-      `${tile.type} ${tile.terminal}${tile.pinned ? " ·pinned" : ""}`,
+      `${tile.parent ? "↳ " : ""}${tile.type} ${tile.terminal}${tile.pinned ? " ·pinned" : ""}`,
     );
+    if (tile.parent) b.dataset.parent = tile.parent;
     if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
     b.onclick = () => userUnfold(tile.id);
     return b;
@@ -384,6 +407,7 @@ interface EntryUi {
   li: HTMLElement;
   root: HTMLElement;
   dot: HTMLElement;
+  flag: HTMLElement;
   name: HTMLElement;
   num: HTMLElement;
   sub: HTMLElement;
@@ -418,6 +442,43 @@ function renderSidebar(state: BoxState): void {
   }
   spaceList.querySelector(".empty")?.remove();
   if (state.spaces.length === 0) spaceList.append(el("li", { class: "empty" }, "No spaces yet."));
+  renderUnplaced(state.unplaced);
+}
+
+// --- Unplaced: the box's terminals in no space and with no parent in one (the shared doc's list) ---
+
+const unplacedSection = document.getElementById("unplaced")!;
+const unplacedList = unplacedSection.querySelector("ul")!;
+
+/** One row per unplaced terminal; + adds it to the shown space, next to the focused tile, as yours. */
+function renderUnplaced(list: UnplacedView[]): void {
+  unplacedSection.hidden = list.length === 0;
+  const into = space ? spaceName(space) : null;
+  const rows = list.map((u) => {
+    const add = el("button", { type: "button", class: "place", "data-testid": "place-terminal", title: into ? `Add to ${into}` : "Make a space first" }, "+");
+    (add as HTMLButtonElement).disabled = !into;
+    add.onclick = () => placeTerminal(u.terminal);
+    const status = statusText(u.status);
+    return el(
+      "li",
+      { class: "unplaced", "data-testid": "unplaced-terminal", "data-terminal": u.terminal, title: `${u.label}\n${u.address}${status ? ` · ${status}` : ""}` },
+      el("span", { class: "label" }, u.label),
+      el("span", { class: "num" }, u.terminal),
+      add,
+    );
+  });
+  unplacedList.replaceChildren(...rows);
+}
+
+/** You add an unplaced terminal to the shown space: like a tile you made, next to the focused one, and focused. */
+function placeTerminal(terminal: string): void {
+  if (!space) return hint("No space yet: create one first");
+  const id = crypto.randomUUID().slice(0, 8);
+  origins[id] = "user";
+  void api.place(terminal, space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
+    delete origins[id];
+    report(e);
+  });
 }
 
 function makeEntry(id: string): EntryUi {
@@ -427,7 +488,9 @@ function makeEntry(id: string): EntryUi {
   const sub = el("span", { class: "sub" });
   // The space's most urgent agent status.
   const dot = el("span", { class: "dot", "data-testid": "space-status", "data-status": "" });
-  const root = el("div", { class: "space", "data-testid": "space", "data-space-id": id, role: "button", tabindex: "0" }, dot, name, num, remove, sub);
+  // An agent's tile there landed folded (or will, once you look): a badge (rule 6).
+  const flag = el("span", { class: "flag", "data-testid": "space-badge", "data-badged": "false", title: "An agent started a tile here" });
+  const root = el("div", { class: "space", "data-testid": "space", "data-space-id": id, role: "button", tabindex: "0" }, dot, name, flag, num, remove, sub);
   root.onclick = () => selectSpace(id);
   root.onkeydown = (e) => {
     if (e.target === root && (e.key === "Enter" || e.key === " ")) {
@@ -445,7 +508,7 @@ function makeEntry(id: string): EntryUi {
     if (latest) renderSidebar(latest);
     entries.get(id)?.root.querySelector<HTMLElement>("[data-testid=cancel-remove-space]")?.focus();
   };
-  const e: EntryUi = { li: el("li", {}, root), root, dot, name, num, sub };
+  const e: EntryUi = { li: el("li", {}, root), root, dot, flag, name, num, sub };
   entries.set(id, e);
   return e;
 }
@@ -648,7 +711,8 @@ function mount(tile: TileView): TileUi {
 }
 
 function update(tile: TileView, t: TileUi): void {
-  t.label.textContent = tile.type + (tile.pinned ? " · pinned" : "");
+  const parent = tile.parent ? latest?.spaces.flatMap((s) => s.tiles).find((x) => x.id === tile.parent) : undefined;
+  t.label.textContent = tile.type + (tile.pinned ? " · pinned" : "") + (parent ? ` · from ${parent.terminal}` : "");
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
@@ -897,6 +961,17 @@ function renderSpaceStatus(s: SpaceView, e: EntryUi): void {
   const shown = mostUrgent(s.tiles.map((t) => attention.of(t.id)));
   e.dot.dataset.status = shown ?? "";
   e.dot.title = shown ? `${shown}${shown === "done" ? " (finished while you weren't looking)" : ""}` : "";
+  const badged = spaceBadged(s);
+  e.flag.dataset.badged = String(badged);
+  e.flag.textContent = badged ? "⚑" : "";
+}
+
+/** A tile an agent started in the space is badged in its layout here, or is new since you last looked at it. */
+function spaceBadged(s: SpaceView): boolean {
+  const l = s.id === shownSpace ? layout : saved[s.id];
+  if (!l) return false;
+  if (s.tiles.some((t) => l.badged.includes(t.id))) return true;
+  return s.id !== shownSpace && (l.columns.length > 0 || l.folded.length > 0) && s.tiles.some((t) => isNewAgentTile(s, l, t));
 }
 
 function statusTitle(tile: TileView, shown: Shown): string {

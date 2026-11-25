@@ -12,7 +12,7 @@
       #sidebar { box-sizing: border-box; width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; background: #252526; border-right: 1px solid #333; overflow-y: auto; }
       #sidebar h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #999; margin: 4px 2px 0; }
       #space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-      #space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto; column-gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
+      #space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto auto; column-gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
       #space-list .space:hover { background: #2d2d2d; }
       #space-list .space[data-selected=true] { background: #37507a; border-color: #4e7bbf; color: #fff; }
       #space-list .space:focus-visible { outline: 1px solid #9cc2ff; }
@@ -43,6 +43,13 @@
       #sidebar button, #sidebar select, #new-space input { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
       #sidebar .empty { color: #888; margin: 0 2px; }
       #unplaced[hidden] { display: none; }
+      #space-list .flag { color: #ffcf66; font-size: 11px; }
+      #unplaced ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+      #unplaced li { display: grid; grid-template-columns: 1fr auto auto; column-gap: 6px; align-items: center; padding: 2px 6px; border-radius: 4px; }
+      #unplaced li:hover { background: #2d2d2d; }
+      #unplaced .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 12px; }
+      #unplaced .num { color: #888; font-size: 11px; }
+      #unplaced .place { padding: 0 6px; }
       #new-space { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
       #new-space input { width: 100%; box-sizing: border-box; }
       #new-space .row { display: flex; gap: 4px; }

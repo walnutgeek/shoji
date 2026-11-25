@@ -6,7 +6,7 @@
 //   { schema: 1,
 //     spaces: [{ id, dir, project, agent: "claude" | "pi", name?,
 //                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }] }],
-//     unplaced: ["t9"] }
+//     unplaced: ["t9"] }        // live terminals in no space, with no parent in one (ticket 10)
 // `terminal` is the terminal's address on this box without the box prefix (`t7`, not `box/t7`):
 // the doc lives on the box, and each client may call the box by a different name.
 // Fields this client doesn't know are kept through its changes, so an older client never drops
@@ -46,8 +46,27 @@ export interface Space {
 export interface ShojiDoc {
   schema: number;
   spaces: Space[];
-  /** Terminals in no space (ticket 10). */
+  /**
+   * Live terminals on the box in no space and with no parent in one (started from a shell outside
+   * Shoji, say), box-relative, oldest first. The sidebar lists them; you add them to a space by hand.
+   */
   unplaced: string[];
+}
+
+/** What placing needs to know about one terminal on the box. */
+export interface BoxTerminal {
+  /** Box-relative (`t7`). */
+  terminal: string;
+  /** The terminal it was started from (hc's `parent`, set once at start), box-relative; null for none. */
+  parent: string | null;
+  live: boolean;
+  /** It runs one of the agent kinds' programs, so it is an agent tile. */
+  agent: boolean;
+  /**
+   * Just started, perhaps by a client about to add it as a tile itself: not offered as unplaced yet.
+   * (Joining its parent's space doesn't wait: no client adds a terminal that has a parent.)
+   */
+  settling?: boolean;
 }
 
 export function emptyDoc(): ShojiDoc {
@@ -115,6 +134,79 @@ export function setPinned(doc: ShojiDoc, spaceId: string, tileId: string, pinned
 
 export function removeTile(doc: ShojiDoc, spaceId: string, tileId: string): ShojiDoc {
   return mapSpace(doc, spaceId, (s) => (s.tiles.some((t) => t.id === tileId) ? { ...s, tiles: s.tiles.filter((t) => t.id !== tileId) } : s));
+}
+
+/**
+ * Brings the doc in line with the box's terminals (all of them, in any order):
+ * - a terminal in no space whose parent is a tile's terminal joins that tile's space, unpinned,
+ *   right after the parent and the parent's earlier children (an agent-started tile: a sub-agent, a
+ *   dev server, a test watcher). Its children follow it, also in this same change;
+ * - a live terminal in no space with no parent in one goes into the unplaced list, unless settling;
+ * - unplaced entries for terminals gone, finished, or now in a space are dropped.
+ * `newId` names new tiles. The same doc comes back when nothing changes, and applying it again to
+ * its own result changes nothing, so every client of the box can run it on every change.
+ */
+export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: () => string): ShojiDoc {
+  const byNumber = [...terminals].sort((a, b) => terminalNumber(a.terminal) - terminalNumber(b.terminal) || (a.terminal < b.terminal ? -1 : 1));
+  const parentOf = new Map(terminals.map((t) => [t.terminal, t.parent]));
+  const descends = (t: string, ancestor: string) => {
+    for (let p = parentOf.get(t), hops = 0; p && hops < 64; p = parentOf.get(p), hops++) if (p === ancestor) return true;
+    return false;
+  };
+  let next = doc;
+  const where = () => new Map(next.spaces.flatMap((s) => s.tiles.map((t) => [t.terminal, { space: s, tile: t }] as const)));
+  let placed = where();
+  for (const t of byNumber) {
+    if (placed.has(t.terminal) || !t.parent) continue;
+    const parent = placed.get(t.parent);
+    if (!parent) continue;
+    // After the parent and the tiles right behind it that descend from it: siblings keep their order.
+    let after = parent.tile;
+    for (const x of parent.space.tiles.slice(parent.space.tiles.indexOf(parent.tile) + 1)) {
+      if (!descends(x.terminal, t.parent)) break;
+      after = x;
+    }
+    next = addTile(next, parent.space.id, { id: newId(), type: t.agent ? "agent" : "shell", terminal: t.terminal, pinned: false }, after.id);
+    placed = where();
+  }
+  const live = new Map(terminals.map((t) => [t.terminal, t]));
+  const kept = next.unplaced.filter((x) => live.get(x)?.live === true && !placed.has(x));
+  const added = byNumber.filter((t) => t.live && !t.settling && !placed.has(t.terminal) && !kept.includes(t.terminal)).map((t) => t.terminal);
+  const unplaced = [...kept, ...added];
+  if (unplaced.length !== next.unplaced.length || unplaced.some((x, i) => x !== next.unplaced[i])) next = { ...next, unplaced };
+  return next;
+}
+
+/**
+ * You add an unplaced terminal to a space: as a tile right after `after` (the focused tile), and
+ * out of the unplaced list. A terminal already in a space, or a space that isn't there, changes nothing.
+ */
+export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, tile: { id: string; type: TileType }, after?: string): ShojiDoc {
+  if (!findSpace(doc, spaceId) || doc.spaces.some((s) => s.tiles.some((t) => t.terminal === terminal))) return doc;
+  const next = addTile(doc, spaceId, { ...tile, terminal, pinned: false }, after);
+  return { ...next, unplaced: next.unplaced.filter((x) => x !== terminal) };
+}
+
+/** The agent kind whose program `argv` runs (by its basename, also behind `env`), else null. */
+export function agentKindOf(argv: readonly string[] | null): AgentKind | null {
+  if (!argv) return null;
+  let i = 0;
+  if (basename(argv[0] ?? "") === "env") {
+    i = 1;
+    while (i < argv.length && (argv[i]!.startsWith("-") || argv[i]!.includes("="))) i += argv[i] === "-u" || argv[i] === "-C" ? 2 : 1;
+  }
+  const program = basename(argv[i] ?? "");
+  return AGENT_KINDS.find((k) => k === program) ?? null;
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** `t12` → 12, so terminals sort in the order they started; other shapes sort last. */
+function terminalNumber(terminal: string): number {
+  const m = /^t(\d+)$/.exec(terminal);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 export function findSpace(doc: ShojiDoc, spaceId: string): Space | undefined {

@@ -100,6 +100,11 @@ Nothing in this set reaches the terminal.
 
 - A terminal an agent starts with `hc run` (a sub-agent, a dev server, a test watcher) has that agent as its hc `parent`. It joins the parent's space as a tile next to the parent, following rule 6.
 - Terminals with no parent in any space go into the box's **unplaced** list in the sidebar, for example ones you start from a shell outside Shoji. From there you add them to a space by hand.
+- **How** (built in ticket 10):
+  - **Placement:** every client keeps the doc in line with the box's terminals (`placeTerminals` in `client/src/space/doc.ts`), and the change is idempotent. A child goes right after its parent and the parent's earlier children. A child that runs `claude` or `pi` is an agent tile; anything else is a shell tile. Its own children follow it in.
+  - **A terminal that just started** stays off the unplaced list for 3 s, because the client that ran it may be about to add it as a tile. Finished terminals leave the list. Shoji's own `shoji-gateway` is never listed.
+  - **The sidebar's Unplaced section** lists each terminal's command. Its **+** adds the terminal to the shown space as your own tile: next to the focused tile, and focused.
+  - **Badges:** an agent's tile that lands folded is badged in the strip. Its space's sidebar entry shows ⚑ while it is badged there, or when the tile arrived while you were in another space. If you folded the parent here, the child lands folded with a badge too.
 
 ## Status
 

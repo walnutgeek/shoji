@@ -3,14 +3,16 @@
 import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
-import type { CloseCheck, SpaceView } from "../space/spaces";
+import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
 
-export type { AgentKind, ClientLayout, CloseCheck, SpaceView };
+export type { AgentKind, ClientLayout, CloseCheck, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
   box: string;
   spaces: SpaceView[];
+  /** The box's unplaced terminals (in no space, with no parent in one), oldest first. */
+  unplaced: UnplacedView[];
 }
 
 export interface SpacesApi {
@@ -31,6 +33,8 @@ export interface SpacesApi {
   addAgent(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
   /** Pins or unpins a tile in the shared doc. */
   setPinned(tileId: string, pinned: boolean): Promise<void>;
+  /** Adds an unplaced terminal (`t9`) to a space as a tile, with `id` and `after` as for `addShell`. */
+  place(terminal: string, spaceId: string, opts?: { id?: string; after?: string }): Promise<void>;
 }
 
 /** This client's own layout of each space (folds, focus, widths, use times), kept per box on this machine, never in the shared doc. */

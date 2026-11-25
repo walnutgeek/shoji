@@ -1,11 +1,13 @@
 // One box's spaces: the `shoji` doc kept current from hc, the box's terminals behind its tiles,
-// and the actions that change both (create a space, add a shell tile, close a tile).
+// and the actions that change both (create a space, add a shell tile, close a tile). It also keeps
+// the doc in line with the box's terminals (`placeTerminals`): a terminal an agent starts with
+// `hc run` joins its parent's space, and one with no parent in any space goes into the unplaced list.
 // Built on the runtime adapter only. Every client of the box shares the doc: writes are
 // version-checked, and a write that loses a race re-reads the doc, reapplies its change, retries.
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
+import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type Tile } from "./doc";
 import { completeDir, resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
@@ -21,6 +23,19 @@ export interface TileView extends Tile {
    * attached or not.
    */
   agentStatus: ProgramStatus | null;
+  /** The tile whose terminal started this one's (an agent's sub-agent, dev server, ...), in any space; null for none. */
+  parent: string | null;
+}
+
+/** A terminal in the box's unplaced list: in no space, and with no parent in one. */
+export interface UnplacedView {
+  /** Box-relative (`t9`), as the doc keeps it. */
+  terminal: string;
+  address: TerminalAddress;
+  /** What to call it: its hc name, else the command it was started with (`npm run dev`). */
+  label: string;
+  status: TileStatus;
+  agentStatus: ProgramStatus | null;
 }
 
 export interface SpaceView extends Omit<Space, "tiles"> {
@@ -33,11 +48,20 @@ export interface SpacesOptions {
   agents?: Partial<Record<AgentKind, string[]>>;
   /** Tile and space ids; random by default. */
   newId?: () => string;
+  /**
+   * How long a terminal that just started stays out of the unplaced list (ms, default 3000): the
+   * client that started it may be about to add it as a tile, between `run` and its doc write.
+   */
+  settleMs?: number;
 }
 
 export type CloseCheck = { ask: false } | { ask: true; program: string };
 
 const DEFAULT_AGENTS: Record<AgentKind, string[]> = { claude: ["claude"], pi: ["pi"] };
+/** Terminals Shoji runs for itself, never tiles nor unplaced (the gateway, ticket 11). */
+export const OWN_TERMINALS: ReadonlySet<string> = new Set(["shoji-gateway"]);
+/** A shell sitting at its prompt: closing its tile needs no yes. */
+const SHELLS = new Set(["bash", "zsh", "sh", "dash", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh"]);
 /** A write retried this many times without winning gives up. */
 const MAX_WRITES = 50;
 
@@ -52,6 +76,12 @@ export class BoxSpaces {
   private readAgain = false;
   private readonly agents: Record<AgentKind, string[]>;
   private readonly newId: () => string;
+  private readonly settleMs: number;
+  /** Terminals that just started, kept out of the unplaced list until they settle. */
+  private settling = new Map<TerminalAddress, ReturnType<typeof setTimeout>>();
+  private placeTimer: ReturnType<typeof setTimeout> | null = null;
+  private opened = false;
+  private closed = false;
 
   private constructor(
     private readonly rt: BoxRuntime,
@@ -59,6 +89,7 @@ export class BoxSpaces {
   ) {
     this.agents = { ...DEFAULT_AGENTS, ...options.agents };
     this.newId = options.newId ?? (() => randomUUID().slice(0, 8));
+    this.settleMs = options.settleMs ?? 3000;
   }
 
   /** Follows the box's doc and terminals; resolves once both are read. */
@@ -73,7 +104,11 @@ export class BoxSpaces {
           const read = s.refresh(true);
           if (first) {
             first = false;
-            read.then(resolve, (e: unknown) => {
+            read.then(() => {
+              s.opened = true;
+              s.schedulePlacing();
+              resolve();
+            }, (e: unknown) => {
               s.stopWatch();
               reject(e);
             });
@@ -87,7 +122,10 @@ export class BoxSpaces {
             if (e.name === DOC_NAME && e.version !== s.version) s.refresh(false).catch(() => {});
             return;
           }
-          if (e.type === "created" || e.type === "restarted") s.terminals.set(e.terminal.address, e.terminal);
+          if (e.type === "created") {
+            s.terminals.set(e.terminal.address, e.terminal);
+            s.settle(e.terminal.address);
+          } else if (e.type === "restarted") s.terminals.set(e.terminal.address, e.terminal);
           else if (e.type === "finished") {
             const t = s.terminals.get(e.address);
             if (t) s.terminals.set(e.address, { ...t, state: "finished", reason: e.reason, exitCode: e.exitCode, foreground: null, status: null });
@@ -106,7 +144,36 @@ export class BoxSpaces {
 
   /** Every space on the box, tiles in row order with their terminals' status. */
   spaces(): SpaceView[] {
-    return this.doc.spaces.map((s) => ({ ...s, tiles: s.tiles.map((t) => this.view(t)) }));
+    const byTerminal = new Map(this.doc.spaces.flatMap((s) => s.tiles.map((t) => [this.address(t), t.id] as const)));
+    return this.doc.spaces.map((s) => ({ ...s, tiles: s.tiles.map((t) => this.view(t, byTerminal)) }));
+  }
+
+  /** The box's unplaced list, oldest first: terminals in no space and with no parent in one. */
+  unplaced(): UnplacedView[] {
+    return this.doc.unplaced.map((terminal) => {
+      const address = `${this.rt.box}/${terminal}`;
+      const t = this.terminals.get(address);
+      const command = t?.argv?.length ? [t.argv[0]!.slice(t.argv[0]!.lastIndexOf("/") + 1), ...t.argv.slice(1)].join(" ") : null;
+      return { terminal, address, label: t?.name ?? command ?? "terminal", status: statusOf(t), agentStatus: t?.status ?? null };
+    });
+  }
+
+  /**
+   * Adds an unplaced terminal to a space by hand, as a tile right after the tile `after` (the
+   * focused one), or at the end. `id`: the new tile's id, as for `addShell`. Its unplaced children
+   * then follow it into the space.
+   */
+  async placeTerminal(terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}): Promise<TileView> {
+    if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
+    const address = `${this.rt.box}/${this.relative(terminal)}`;
+    const info = this.terminals.get(address) ?? (await this.rt.get(address));
+    if (!info) throw new Error(`no terminal ${terminal} on the box`);
+    const id = opts.id ?? this.newId();
+    const type = agentKindOf(info.argv) ? "agent" : "shell";
+    const doc = await this.update((d) => placeUnplaced(d, this.relative(address), spaceId, { id, type }, opts.after));
+    const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
+    if (!tile) throw new Error(`${terminal} is already in a space`);
+    return this.view(tile);
   }
 
   /** Called after any change, from this client or another; returns an unsubscribe. */
@@ -220,7 +287,9 @@ export class BoxSpaces {
     const tile = this.tile(tileId);
     const t = await this.rt.get(this.address(tile));
     if (!t || t.state === "finished") return { ask: false };
-    const shellIdle = t.foreground === null || t.foreground.pid === t.pid;
+    // A shell at its prompt is its own foreground. A tile an agent started may run its program
+    // directly (a dev server): that is its own foreground too, but not a shell.
+    const shellIdle = t.foreground === null || (t.foreground.pid === t.pid && SHELLS.has(t.foreground.name));
     if (tile.type === "shell" && shellIdle) return { ask: false };
     return { ask: true, program: t.foreground?.name ?? tile.type };
   }
@@ -237,8 +306,49 @@ export class BoxSpaces {
 
   /** Stops following the box. Ends nothing on it. */
   close(): void {
+    this.closed = true;
     this.stopWatch();
     this.changeCbs.clear();
+    if (this.placeTimer) clearTimeout(this.placeTimer);
+    for (const t of this.settling.values()) clearTimeout(t);
+    this.settling.clear();
+  }
+
+  /** The box's terminals as placing sees them; Shoji's own (the gateway) are left out. */
+  private boxTerminals(): BoxTerminal[] {
+    return [...this.terminals.values()]
+      .filter((t) => !t.name || !OWN_TERMINALS.has(t.name))
+      .map((t) => ({
+        terminal: this.relative(t.address),
+        parent: t.parent ? this.relative(t.parent) : null,
+        live: t.state === "live",
+        agent: agentKindOf(t.argv) !== null,
+        settling: this.settling.has(t.address),
+      }));
+  }
+
+  /** Brings the doc in line with the box's terminals soon (changes come in bursts). Every client does; the change is idempotent. */
+  private schedulePlacing(): void {
+    if (!this.opened || this.closed || this.placeTimer) return;
+    this.placeTimer = setTimeout(() => {
+      this.placeTimer = null;
+      if (this.closed) return;
+      this.update((doc) => placeTerminals(doc, this.boxTerminals(), this.newId)).catch(() => {});
+    }, 30);
+  }
+
+  /** A terminal just started: it isn't offered as unplaced until it settles. */
+  private settle(address: TerminalAddress): void {
+    if (this.closed) return;
+    const old = this.settling.get(address);
+    if (old) clearTimeout(old);
+    this.settling.set(
+      address,
+      setTimeout(() => {
+        this.settling.delete(address);
+        this.schedulePlacing();
+      }, this.settleMs),
+    );
   }
 
   private async write(change: (doc: ShojiDoc) => ShojiDoc): Promise<ShojiDoc> {
@@ -292,6 +402,7 @@ export class BoxSpaces {
 
   private changed(): void {
     for (const cb of this.changeCbs) cb();
+    this.schedulePlacing();
   }
 
   /**
@@ -299,7 +410,10 @@ export class BoxSpaces {
    * `run` answered, and are newer than its reply: the reply only fills in what events haven't.
    */
   private learn(t: TerminalInfo): void {
-    if (!this.terminals.has(t.address)) this.terminals.set(t.address, t);
+    if (!this.terminals.has(t.address)) {
+      this.terminals.set(t.address, t);
+      this.settle(t.address);
+    }
   }
 
   /** Kills the terminal if it runs and forgets it; a terminal already gone is fine. */
@@ -323,11 +437,11 @@ export class BoxSpaces {
     return s;
   }
 
-  private view(tile: Tile): TileView {
+  private view(tile: Tile, byTerminal?: Map<TerminalAddress, string>): TileView {
     const address = this.address(tile);
     const t = this.terminals.get(address);
-    const status: TileStatus = !t ? { state: "missing" } : t.state === "live" ? { state: "live" } : { state: "finished", reason: t.reason, exitCode: t.exitCode };
-    return { ...tile, address, status, agentStatus: t?.status ?? null };
+    const tiles = byTerminal ?? new Map(this.doc.spaces.flatMap((s) => s.tiles.map((x) => [this.address(x), x.id] as const)));
+    return { ...tile, address, status: statusOf(t), agentStatus: t?.status ?? null, parent: (t?.parent && tiles.get(t.parent)) || null };
   }
 
   private address(tile: Tile): TerminalAddress {
@@ -338,4 +452,8 @@ export class BoxSpaces {
     const prefix = `${this.rt.box}/`;
     return address.startsWith(prefix) ? address.slice(prefix.length) : address;
   }
+}
+
+function statusOf(t: TerminalInfo | undefined): TileStatus {
+  return !t ? { state: "missing" } : t.state === "live" ? { state: "live" } : { state: "finished", reason: t.reason, exitCode: t.exitCode };
 }

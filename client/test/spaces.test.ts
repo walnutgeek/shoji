@@ -1,11 +1,12 @@
 // Spaces and tiles shared through the `shoji` doc, against a real hc at the pinned version.
 // Agents are stand-in commands, never a real claude or pi.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
-import type { BoxRuntime } from "../src/runtime/runtime";
+import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
 import { DOC_NAME, parseDoc } from "../src/space/doc";
 import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
@@ -29,8 +30,15 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
   });
   afterEach(async () => {
     for (const c of open.splice(0).reverse()) c.close();
-    // Every test starts from an empty doc and no terminals.
+    // Every test starts from an empty doc and no terminals (a live one left over would be unplaced).
     const rt = await client();
+    const left = await new Promise<TerminalInfo[]>((resolve) => {
+      const stop = rt.watch({ onSnapshot: (ts) => (stop(), resolve(ts)), onEvent: () => {} });
+    });
+    for (const t of left) {
+      if (t.state === "live") await rt.kill(t.address).catch(() => {});
+      await rt.remove(t.address).catch(() => {});
+    }
     const { version } = await rt.getDoc(DOC_NAME);
     await rt.setDoc(DOC_NAME, null, version);
     rt.close();
@@ -327,5 +335,128 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
         ],
       }),
     ]);
+  });
+
+  describe("terminals agents start, and the unplaced list", () => {
+    /** An agent stand-in that runs each line typed into it as a shell command (as an agent's tool would). */
+    const RUNNER = ["sh", "-c", "stty -echo; echo runner-ready; while read -r cmd; do eval \"$cmd\"; done"];
+
+    async function runner(name: string, opts: SpacesOptions = {}) {
+      const rt = await client();
+      const box = await spaces(rt, { agents: { claude: RUNNER }, ...opts });
+      const space = await box.createSpace({ dir: project(name), agent: "claude" });
+      const agent = space.tiles[0]!;
+      await expect.poll(() => rt.read(agent.address)).toContain("runner-ready");
+      const line = await rt.attach(agent.address, { cols: 120, rows: 30 }, { onData() {}, onEnd() {} });
+      return { rt, box, space, agent, type: (cmd: string) => line.input(`${cmd}\r`) };
+    }
+    const tilesOf = (box: BoxSpaces, spaceId: string) => box.spaces().find((s) => s.id === spaceId)!.tiles;
+
+    test("an `hc run` from an agent tile adds a tile right after it in its space, for every client", async () => {
+      const { rt, box, space, agent, type } = await runner("sub-agents");
+      const shell = await box.addShell(space.id);
+      const other = await spaces();
+      type(`'${path}' run --bg -- sh -c 'echo dev-server-up; exec sleep 600'`);
+      await expect.poll(() => tilesOf(box, space.id).length).toBe(3);
+      const [first, child, last] = tilesOf(box, space.id);
+      expect([first!.id, last!.id]).toEqual([agent.id, shell.id]);
+      expect(child).toMatchObject({ type: "shell", pinned: false, parent: agent.id, status: { state: "live" } });
+      await expect.poll(() => rt.read(child!.address)).toContain("dev-server-up");
+      // Its program runs directly, not under a shell: closing it asks first.
+      await expect.poll(() => box.closeCheck(child!.id), { timeout: 5000 }).toMatchObject({ ask: true });
+      await expect.poll(() => tilesOf(other, space.id).map((t) => t.id)).toEqual([agent.id, child!.id, shell.id]);
+      expect(tilesOf(other, space.id)[1]!.parent).toBe(agent.id);
+      // A second child goes after the first: siblings keep their order. Only one tile each, though two clients placed it.
+      type(`'${path}' run --bg -- sleep 601`);
+      await expect.poll(() => tilesOf(box, space.id).length).toBe(4);
+      await new Promise((r) => setTimeout(r, 300));
+      const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
+      expect(stored.spaces[0]!.tiles.map((t) => t.id)).toEqual([agent.id, child!.id, tilesOf(box, space.id)[2]!.id, shell.id]);
+      expect(stored.unplaced).toEqual([]);
+    });
+
+    test("a pi started with `hc run` is an agent tile, and reports its status on its own tile", async () => {
+      const { box, space, agent, type } = await runner("pi-child");
+      // A stand-in pi (a script named pi): loads Shoji's pi extension and fires session_start, agent_start.
+      const bin = join(projects, "pi-bin");
+      mkdirSync(bin, { recursive: true });
+      const standIn = join(bin, "stand-in.mjs");
+      writeFileSync(
+        standIn,
+        `const h = {}; (await import(process.argv[2])).default({ on: (n, f) => (h[n] ??= []).push(f) });
+for (const n of ["session_start", "agent_start"]) { for (const f of h[n] ?? []) await f({ type: n }, { mode: "tui" }); await new Promise((r) => setTimeout(r, 300)); }
+setInterval(() => {}, 1 << 30);`,
+      );
+      const extension = pathToFileURL(join(import.meta.dirname, "..", "..", "src", "pi", "shoji-status.ts")).href;
+      writeFileSync(join(bin, "pi"), `#!/bin/sh\nexec env SHOJI_HC='${path}' '${process.execPath}' '${standIn}' '${extension}'\n`);
+      chmodSync(join(bin, "pi"), 0o755);
+      type(`'${path}' run --bg -- '${join(bin, "pi")}'`);
+      await expect.poll(() => tilesOf(box, space.id).length).toBe(2);
+      const child = () => tilesOf(box, space.id)[1]!;
+      expect(child()).toMatchObject({ type: "agent", pinned: false, parent: agent.id });
+      await expect.poll(() => child().agentStatus?.state, { timeout: 10_000 }).toBe("working");
+      expect(child().agentStatus?.app).toBe("pi");
+      expect(tilesOf(box, space.id)[0]!.agentStatus).toBeNull();
+    });
+
+    test("a terminal with no parent in any space goes into the unplaced list; you add it to a space from there", async () => {
+      const rt = await client();
+      const box = await spaces(rt, { settleMs: 200 });
+      const other = await spaces(undefined, { settleMs: 200 });
+      const space = await box.createSpace({ dir: project("unplaced"), agent: "claude" });
+      // Started from outside Shoji, with a child of its own.
+      const outside = await rt.run({ argv: ["sh", "-c", `'${path}' run --bg -- sleep 602; exec sleep 600`] });
+      const local = outside.address.split("/")[1]!;
+      await expect.poll(() => box.unplaced().length).toBe(2);
+      expect(box.unplaced()[0]).toMatchObject({ terminal: local, address: outside.address, status: { state: "live" } });
+      expect(box.unplaced()[0]!.label).toMatch(/^sh -c .*exec sleep 600$/);
+      await expect.poll(() => other.unplaced().map((u) => u.terminal)).toEqual(box.unplaced().map((u) => u.terminal));
+      expect(parseDoc((await rt.getDoc(DOC_NAME)).value).unplaced).toEqual(box.unplaced().map((u) => u.terminal));
+      expect(tilesOf(box, space.id)).toHaveLength(1);
+
+      // Added by hand after the agent: its child follows it, next to it.
+      const tile = await box.placeTerminal(local, space.id, { id: "placed", after: space.tiles[0]!.id });
+      expect(tile).toMatchObject({ id: "placed", type: "shell", terminal: local, pinned: false });
+      await expect.poll(() => tilesOf(box, space.id).map((t) => t.id).slice(0, 2)).toEqual([space.tiles[0]!.id, "placed"]);
+      await expect.poll(() => tilesOf(box, space.id).length).toBe(3);
+      expect(tilesOf(box, space.id)[2]!.parent).toBe("placed");
+      await expect.poll(() => other.unplaced()).toEqual([]);
+      expect(box.unplaced()).toEqual([]);
+      await expect(other.placeTerminal(local, space.id)).rejects.toThrow(/already in a space/);
+
+      // One that finishes leaves the list.
+      const brief = await rt.run({ argv: ["sh", "-c", "read -r x"] });
+      await expect.poll(() => box.unplaced().map((u) => u.address)).toEqual([brief.address]);
+      await rt.kill(brief.address);
+      await expect.poll(() => box.unplaced()).toEqual([]);
+    });
+
+    test("a tile a client is adding never shows up as unplaced meanwhile, for any client", async () => {
+      // The adding client is slow between `run` and its doc write; the other sees the terminal start.
+      const rt = await client();
+      const slow: BoxRuntime = Object.create(rt);
+      slow.run = async (opts) => {
+        const t = await rt.run(opts);
+        await new Promise((r) => setTimeout(r, 1000));
+        return t;
+      };
+      const box = await spaces(slow);
+      const other = await spaces();
+      const space = await box.createSpace({ dir: project("never-unplaced"), agent: "claude" });
+      const seen = new Set<string>();
+      for (const c of [box, other]) c.onChange(() => c.unplaced().forEach((u) => seen.add(u.terminal)));
+      const shell = await box.addShell(space.id);
+      await expect.poll(() => tilesOf(other, space.id).map((t) => t.id)).toContain(shell.id);
+      await new Promise((r) => setTimeout(r, 3500));
+      expect(seen).toEqual(new Set());
+    });
+
+    test("Shoji's own gateway terminal is neither a tile nor unplaced", async () => {
+      const rt = await client();
+      const box = await spaces(rt, { settleMs: 100 });
+      await rt.run({ name: "shoji-gateway", argv: ["sleep", "600"] });
+      const marker = await rt.run({ argv: ["sleep", "603"] });
+      await expect.poll(() => box.unplaced().map((u) => u.address)).toEqual([marker.address]);
+    });
   });
 });

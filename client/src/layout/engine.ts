@@ -14,6 +14,8 @@
 //   (rule 3; beside on a tie), while a
 //   tile an agent asked for opens folded with a badge and nothing else moves (rule 6). "Fits"
 //   means no worse than the layout already is, which matters when pinned tiles overflow it.
+//   An agent's tile is anchored to its parent tile (the agent that started it), wherever the
+//   focus is; if you folded that parent here, it opens folded with a badge too.
 // - Auto-fold picks, among visible tiles that are neither pinned nor focused, and whose folding
 //   actually makes the layout fit better, the least recently used; on a tie, the rightmost (and
 //   in a column the lowest) goes first. It repeats until everything fits or nothing is left to
@@ -257,6 +259,8 @@ function place(l: ClientLayout, tiles: LayoutTile[], screen: Screen, id: string,
   const types = typesOf(tiles);
   const tile = tiles.find((t) => t.id === id)!;
   let anchor = anchorId ?? (origin === "other" ? before(l, tiles, id) : l.focus);
+  // An agent's tile whose parent you folded here stays out of the way with it, badged.
+  if (origin === "agent" && anchorId && l.folded.includes(anchorId)) return foldNew(l, id, 0, true);
   if (anchor && !isVisible(l, anchor)) anchor = null;
   const ci = anchor ? l.columns.findIndex((c) => c.includes(anchor)) : -1;
   // Beside the anchor; with no anchor, at the end (or, for a tile with nothing visible before it in the row, at the start).
@@ -284,14 +288,19 @@ function place(l: ClientLayout, tiles: LayoutTile[], screen: Screen, id: string,
       const [e0, f0] = cost(best);
       return e1! < e0! || (e1 === e0 && f1! < f0!) ? r : best;
     });
-  } else
-    return {
-      ...base,
-      folded: [...base.folded, id],
-      badged: origin === "agent" && !base.badged.includes(id) ? [...base.badged, id] : base.badged,
-    };
+  } else return foldNew(l, id, base.used[id]!, origin === "agent");
   if (origin === "user") next = { ...next, focus: id, badged: next.badged.filter((x) => x !== id) };
   return next;
+}
+
+/** A new tile that opens folded (badged: an agent's, rule 6); nothing else changes. */
+function foldNew(l: ClientLayout, id: string, used: number, badge: boolean): ClientLayout {
+  return {
+    ...l,
+    used: { ...l.used, [id]: l.used[id] ?? used },
+    folded: [...l.folded, id],
+    badged: badge && !l.badged.includes(id) ? [...l.badged, id] : l.badged,
+  };
 }
 
 /** The nearest tile before `id` in the row that is visible here. */

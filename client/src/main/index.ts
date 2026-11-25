@@ -78,7 +78,7 @@ function boxSpaces(): Promise<BoxSpaces> {
 }
 
 function stateOf(s: BoxSpaces): BoxState {
-  return { box, spaces: s.spaces() };
+  return { box, spaces: s.spaces(), unplaced: s.unplaced() };
 }
 
 function tileOf(s: BoxSpaces, tileId: string) {
@@ -131,6 +131,9 @@ ipcMain.handle("spaces:add-agent", async (_e, spaceId: string, opts: { size?: Si
 });
 ipcMain.handle("spaces:pin", async (_e, tileId: string, pinned: boolean) => {
   await (await boxSpaces()).setPinned(tileId, pinned);
+});
+ipcMain.handle("spaces:place", async (_e, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
+  await (await boxSpaces()).placeTerminal(terminal, spaceId, opts);
 });
 
 ipcMain.handle("layout:load", () => (clientState ??= loadClientState(configBase, box)));

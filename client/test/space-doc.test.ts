@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, emptyDoc, parseDoc, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type ShojiDoc } from "../src/space/doc";
+import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type BoxTerminal, type ShojiDoc } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -122,5 +122,96 @@ describe("the shoji doc", () => {
     expect(doc.spaces[0]!.tiles[0]!.pinned).toBe(true);
     expect(setPinned(doc, "s1", "b", true)).toBe(doc);
     expect(setPinned(doc, "s1", "b", false).spaces[0]!.tiles[0]!.pinned).toBe(false);
+  });
+});
+
+describe("terminals agents start, and the unplaced list", () => {
+  /** Space s1 with the agent a on t1 and a shell b on t2; s2 with its agent on t3. */
+  function box(): ShojiDoc {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = addTile(doc, "s1", { id: "b", type: "shell", terminal: "t2", pinned: false });
+    doc = addSpace(doc, { ...space, id: "s2", tiles: [] });
+    return addTile(doc, "s2", { id: "x", type: "agent", terminal: "t3", pinned: true });
+  }
+  const term = (terminal: string, parent: string | null = null, more: Partial<BoxTerminal> = {}): BoxTerminal => ({ terminal, parent, live: true, agent: false, ...more });
+  const known = [term("t1"), term("t2"), term("t3")];
+  let n = 0;
+  const newId = () => `n${++n}`;
+  const row = (doc: ShojiDoc, s = "s1") => doc.spaces.find((x) => x.id === s)!.tiles.map((t) => [t.terminal, t.order]);
+
+  test("a terminal started from a tile's terminal joins that tile's space right after it, unpinned", () => {
+    const doc = placeTerminals(box(), [...known, term("t5", "t1")], newId);
+    expect(row(doc)).toEqual([["t1", 0], ["t5", 1], ["t2", 2]]);
+    expect(doc.spaces[0]!.tiles[1]).toMatchObject({ type: "shell", pinned: false, id: expect.any(String) });
+    expect(row(doc, "s2")).toEqual([["t3", 0]]);
+    expect(doc.unplaced).toEqual([]);
+  });
+
+  test("one that runs an agent's program is an agent tile", () => {
+    const doc = placeTerminals(box(), [...known, term("t5", "t3", { agent: true })], newId);
+    expect(doc.spaces[1]!.tiles.map((t) => [t.terminal, t.type, t.pinned])).toEqual([["t3", "agent", true], ["t5", "agent", false]]);
+  });
+
+  test("siblings keep the order they started in; a child of a child goes right after its parent", () => {
+    const doc = placeTerminals(box(), [...known, term("t5", "t1"), term("t6", "t1"), term("t7", "t5"), term("t10", "t1")], newId);
+    expect(row(doc).map(([t]) => t)).toEqual(["t1", "t5", "t7", "t6", "t10", "t2"]);
+  });
+
+  test("a parent that only just joined brings its children along in the same change; so does one added from the unplaced list", () => {
+    expect(row(placeTerminals(box(), [...known, term("t7", "t5"), term("t5", "t2")], newId)).map(([t]) => t)).toEqual(["t1", "t2", "t5", "t7"]);
+    let doc = placeTerminals(box(), [...known, term("t8"), term("t9", "t8")], newId);
+    expect(doc.unplaced).toEqual(["t8", "t9"]);
+    doc = placeUnplaced(doc, "t8", "s2", { id: "mine", type: "shell" });
+    doc = placeTerminals(doc, [...known, term("t8"), term("t9", "t8")], newId);
+    expect(row(doc, "s2").map(([t]) => t)).toEqual(["t3", "t8", "t9"]);
+    expect(doc.unplaced).toEqual([]);
+  });
+
+  test("a live terminal with no parent in any space goes into the unplaced list, once", () => {
+    const terms = [...known, term("t8"), term("t9", "t8"), term("t11", "t404")];
+    const doc = placeTerminals(box(), terms, newId);
+    expect(doc.unplaced).toEqual(["t8", "t9", "t11"]);
+    expect(doc.spaces).toEqual(box().spaces);
+    expect(placeTerminals(doc, terms, newId)).toBe(doc);
+  });
+
+  test("not while it is settling (a client may be about to add it as a tile), and not once finished", () => {
+    const doc = placeTerminals(box(), [...known, term("t8", null, { settling: true }), term("t9", null, { live: false })], newId);
+    expect(doc.unplaced).toEqual([]);
+  });
+
+  test("a finished terminal an agent started still joins its parent's space, showing how it ended", () => {
+    expect(row(placeTerminals(box(), [...known, term("t5", "t1", { live: false })], newId)).map(([t]) => t)).toEqual(["t1", "t5", "t2"]);
+  });
+
+  test("entries for terminals now gone, finished, or in a space are dropped", () => {
+    const doc = { ...box(), unplaced: ["t2", "t8", "t9", "t12"] };
+    expect(placeTerminals(doc, [...known, term("t8"), term("t9", null, { live: false })], newId).unplaced).toEqual(["t8"]);
+  });
+
+  test("with nothing to change, the doc comes back as it was", () => {
+    const doc = box();
+    expect(placeTerminals(doc, known, newId)).toBe(doc);
+  });
+
+  test("adding an unplaced terminal to a space by hand: after the given tile, and out of the list", () => {
+    const doc = { ...box(), unplaced: ["t8", "t9"] };
+    const out = placeUnplaced(doc, "t9", "s1", { id: "mine", type: "shell" }, "a");
+    expect(out.spaces[0]!.tiles.map((t) => [t.id, t.terminal, t.pinned])).toEqual([["a", "t1", true], ["mine", "t9", false], ["b", "t2", false]]);
+    expect(out.unplaced).toEqual(["t8"]);
+    // Already in a space (another client was first), or no such space: nothing changes.
+    expect(placeUnplaced(out, "t9", "s2", { id: "again", type: "shell" })).toBe(out);
+    expect(placeUnplaced(doc, "t9", "nope", { id: "m", type: "shell" })).toBe(doc);
+  });
+
+  test("an agent's program: claude or pi, by path too, also behind env", () => {
+    expect(agentKindOf(["claude", "--resume"])).toBe("claude");
+    expect(agentKindOf(["/home/u/.local/bin/pi"])).toBe("pi");
+    expect(agentKindOf(["env", "FOO=1", "-u", "BAR", "pi", "-p", "x"])).toBe("pi");
+    expect(agentKindOf(["env", "FOO=1", "claude"])).toBe("claude");
+    expect(agentKindOf(["sleep", "600"])).toBe(null);
+    expect(agentKindOf(["npm", "run", "dev"])).toBe(null);
+    expect(agentKindOf(null)).toBe(null);
   });
 });

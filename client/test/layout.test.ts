@@ -327,6 +327,27 @@ describe("rule 6: agents never fold anything", () => {
     expect(l).toMatchObject({ columns: [["a"], ["b"]], folded: ["sub"], badged: ["sub"], focus: "b" });
   });
 
+  test("next to its parent (the anchor) through sync, wherever the focus is, and focus stays", () => {
+    const tiles = [agent("a"), shell("sub"), shell("b"), shell("c")];
+    const l = sync(laid([["a"], ["b"], ["c"]], "c", { a: 1, b: 2, c: 3 }), tiles, screen([A(), S(), S(), S()]), 10, { sub: "agent" }, { sub: "a" });
+    expect(l).toMatchObject({ columns: [["a"], ["sub"], ["b"], ["c"]], folded: [], badged: [], focus: "c" });
+    expect(l.used.sub).toBe(0);
+  });
+
+  test("when its parent is folded here, it lands folded with a badge too, even with room to show it", () => {
+    const tiles = [agent("a"), shell("b"), shell("sub")];
+    const before = laid([["b"]], "b", { a: 1, b: 2 }, ["a"]);
+    const l = sync(before, tiles, screen([A(), S(), S()]), 10, { sub: "agent" }, { sub: "a" });
+    expect(l).toMatchObject({ columns: [["b"]], folded: ["a", "sub"], badged: ["sub"], focus: "b" });
+  });
+
+  test("a tile that doesn't fit never makes the next fit fold anything either", () => {
+    const tiles = [agent("a"), shell("b"), shell("sub")];
+    const s = screen([A(), S()]);
+    const l = fit(sync(laid([["a"], ["b"]], "b", { a: 1, b: 2 }), tiles, s, 10, { sub: "agent" }, { sub: "a" }), tiles, s);
+    expect(l).toMatchObject({ columns: [["a"], ["b"]], folded: ["sub"], badged: ["sub"], focus: "b" });
+  });
+
   test("unfolding or focusing a badged tile clears its badge", () => {
     const tiles = [agent("a"), shell("b"), shell("sub")];
     const l = { ...laid([["a"], ["b"]], "b", { a: 1, b: 2 }, ["sub"]), badged: ["sub"] };

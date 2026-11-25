@@ -57,6 +57,14 @@ export interface TerminalInfo {
   exitCode: number | null;
   /** Its program's own status report; null if it never said, cleared it, or has exited. */
   status: ProgramStatus | null;
+  /**
+   * The terminal it was started from (`hc run` inside another terminal: an agent's sub-agent, dev
+   * server, test watcher), set once at start; null when started from outside any terminal, as the
+   * client's own are.
+   */
+  parent: TerminalAddress | null;
+  /** The program and arguments it was started with; null when unknown. */
+  argv: string[] | null;
 }
 
 /** A doc's value (opaque JSON, null when never written or deleted) and its version (0 when never written). */

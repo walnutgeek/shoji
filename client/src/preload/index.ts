@@ -12,6 +12,7 @@ const api: ShojiApi = {
     addShell: (spaceId, opts) => ipcRenderer.invoke("spaces:add-shell", spaceId, opts),
     addAgent: (spaceId, opts) => ipcRenderer.invoke("spaces:add-agent", spaceId, opts),
     setPinned: (tileId, pinned) => ipcRenderer.invoke("spaces:pin", tileId, pinned),
+    place: (terminal, spaceId, opts) => ipcRenderer.invoke("spaces:place", terminal, spaceId, opts),
   },
   layout: {
     load: () => ipcRenderer.invoke("layout:load"),
