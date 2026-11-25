@@ -44,7 +44,8 @@ async function launch(): Promise<void> {
 
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-e2e-");
-  projectDir = join(realpathSync(dir), "My Project");
+  // Long enough that a prompt showing the path wraps in a tile, as CI's prompts do.
+  projectDir = join(realpathSync(dir), "My Project with a long name that wraps");
   mkdirSync(projectDir);
   // The app reaches hc through a relay the test can kill, standing in for a dropped ssh.
   line = relay((hc as { path: string }).path, {}, dir);
@@ -65,13 +66,18 @@ test.afterAll(async () => {
 const tiles = () => page.getByTestId("tile");
 const tileOf = (type: string, n = 0) => page.locator(`[data-testid=tile][data-type=${type}]`).nth(n);
 
-/** A tile's whole xterm buffer, scrollback included. */
+/** A tile's whole xterm buffer, scrollback included, with soft-wrapped rows joined into their lines. */
 async function screen(tile: ReturnType<typeof tileOf>): Promise<string> {
   const id = await tile.getAttribute("data-tile-id");
   return page.evaluate((id) => {
     const b = window.shojiTerms[id!]!.buffer.active;
     const lines: string[] = [];
-    for (let i = 0; i < b.length; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
+    for (let i = 0; i < b.length; i++) {
+      const row = b.getLine(i);
+      const text = row?.translateToString(true) ?? "";
+      if (row?.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
     return lines.join("\n");
   }, id);
 }
@@ -85,7 +91,7 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("space-agent").selectOption("claude");
   await page.getByTestId("create-space").click();
-  await expect(page).toHaveTitle(/my-project/);
+  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps/);
   await expect(tiles()).toHaveCount(1);
   const agent = tileOf("agent");
   await expect(agent.locator("header")).toContainText("pinned");
@@ -111,6 +117,12 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
 
 test("a dropped line shows tiles as reconnecting, then reattaches with the screen restored", async () => {
   const shell = tileOf("shell");
+  // A dropped line leaves the terminal with no viewer, and hc then resizes it to its headless
+  // size (200x120) until we are back. The shell redraws its prompt on each resize, and a prompt
+  // that wraps (a long path, CI's hostnames) is redrawn over the line above it: the box's real
+  // screen changes. A short prompt keeps the shell's redraws off the marker, so what this checks
+  // is only that hc's first paint brings back the screen.
+  await typeInto(shell, "PS1='$ '\n");
   await typeInto(shell, "clear; echo before-$((40+2))\n");
   await expect.poll(() => screen(shell)).toMatch(/^before-42$/m);
   const overlay = shell.getByTestId("reconnecting");
@@ -136,8 +148,7 @@ test("a shell whose program exited stays as a tile showing the exit status", asy
   await page.getByTestId("add-shell").click();
   await expect(tiles()).toHaveCount(3);
   const second = tileOf("shell", 1);
-  await expect.poll(() => screen(second)).toMatch(/\$ ?$/m); // its prompt
-  await typeInto(second, "exit 7\n");
+  await typeInto(second, "exit 7\n"); // read by the shell once it is ready, whatever its prompt
   await expect(second.getByTestId("status")).toHaveText("exited 7");
   await expect(tiles()).toHaveCount(3);
 });
@@ -164,7 +175,7 @@ test("after quitting and reopening, the space comes back with its tiles, screens
   await app.close(); // quitting ends no terminal
   await launch();
 
-  await expect(page).toHaveTitle(/my-project/);
+  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps/);
   await expect(tiles()).toHaveCount(2);
   const agent = tileOf("agent");
   expect(await agent.getAttribute("data-tile-id")).toBe(agentId);
