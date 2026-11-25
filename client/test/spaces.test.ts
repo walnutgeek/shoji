@@ -187,6 +187,20 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(await rt.get(space.tiles[0]!.address)).toBeNull();
   });
 
+  test("a program that ends before the box answers `run` still shows as finished", async () => {
+    // On a slow line, hc's created and finished events can beat run's reply: hold the reply back.
+    const rt = await client();
+    const slow: BoxRuntime = Object.create(rt);
+    slow.run = async (opts) => {
+      const t = await rt.run(opts);
+      await new Promise((r) => setTimeout(r, 500));
+      return t;
+    };
+    const box = await spaces(slow, { agents: { claude: ["sh", "-c", "exit 5"] } });
+    const space = await box.createSpace({ dir: project("iota"), agent: "claude" });
+    expect(space.tiles[0]!.status).toEqual({ state: "finished", reason: "exited", exitCode: 5 });
+  });
+
   test("quitting a client ends no terminal, and the next one restores the space", async () => {
     const first = await client();
     const box = await spaces(first);

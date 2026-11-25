@@ -43,7 +43,9 @@ describe.skipIf("missing" in hc)("hc runtime adapter: docs and terminal ends", (
     const sh = await box.run({ argv: ["sh"], cwd: "/" });
     await expect.poll(async () => (await box.get(sh.address))?.foreground?.pid).toBeTypeOf("number");
     const info = (await box.get(sh.address))!;
-    expect(info.foreground).toMatchObject({ pid: info.pid, name: "sh" });
+    // An idle shell is its own foreground. Its name is the OS's (`sh` is dash, bash or zsh by box).
+    expect(info.foreground).toMatchObject({ pid: info.pid, name: expect.any(String) });
+    expect(info.foreground!.name).not.toBe("");
   });
 
   test("kill ends a live terminal, read gives a finished one's last screen, and remove drops it", async () => {

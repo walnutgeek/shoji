@@ -119,7 +119,7 @@ export class BoxSpaces {
   async createSpace(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<SpaceView> {
     const { dir, project } = await resolveProject(this.rt, opts.dir);
     const t = await this.rt.run({ argv: this.agents[opts.agent], cwd: dir, size: opts.size });
-    this.terminals.set(t.address, t);
+    this.learn(t);
     const space: Space = {
       id: this.newId(),
       dir,
@@ -141,7 +141,7 @@ export class BoxSpaces {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
     const t = await this.rt.run({ cwd: space.dir, size: opts.size });
-    this.terminals.set(t.address, t);
+    this.learn(t);
     const id = this.newId();
     const doc = await this.update((d) => addTile(d, spaceId, { id, type: "shell", terminal: this.relative(t.address), pinned: false })).catch(async (e) => {
       await this.end(t.address);
@@ -235,6 +235,14 @@ export class BoxSpaces {
 
   private changed(): void {
     for (const cb of this.changeCbs) cb();
+  }
+
+  /**
+   * A terminal just started. Its `created` (and even `finished`) events may have arrived before
+   * `run` answered, and are newer than its reply: the reply only fills in what events haven't.
+   */
+  private learn(t: TerminalInfo): void {
+    if (!this.terminals.has(t.address)) this.terminals.set(t.address, t);
   }
 
   /** Kills the terminal if it runs and forgets it; a terminal already gone is fine. */
