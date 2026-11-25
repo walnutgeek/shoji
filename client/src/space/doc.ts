@@ -1,0 +1,125 @@
+// The `shoji` doc: the spaces on one box and their tiles, shared by every client of that box.
+// Pure data and pure changes (each returns a new doc), so a change can be applied again to a
+// fresher doc when a write loses a version race. No hc, DOM or Electron here.
+//
+// Shape (JSON, schema 1):
+//   { schema: 1,
+//     spaces: [{ id, dir, project, agent: "claude" | "pi",
+//                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }] }],
+//     unplaced: ["t9"] }
+// `terminal` is the terminal's address on this box without the box prefix (`t7`, not `box/t7`):
+// the doc lives on the box, and each client may call the box by a different name.
+// Fields this client doesn't know are kept through its changes, so an older client never drops
+// what a newer one wrote.
+
+/** The hc doc name. */
+export const DOC_NAME = "shoji";
+export const SCHEMA = 1;
+
+export type AgentKind = "claude" | "pi";
+export const AGENT_KINDS: readonly AgentKind[] = ["claude", "pi"];
+export type TileType = "agent" | "shell";
+
+export interface Tile {
+  id: string;
+  type: TileType;
+  /** Box-relative terminal address (`t7`). */
+  terminal: string;
+  /** Position in the space's row: ascending, not necessarily contiguous. */
+  order: number;
+  /** Never folded automatically. */
+  pinned: boolean;
+}
+
+export interface Space {
+  id: string;
+  /** The project directory on the box, absolute. */
+  dir: string;
+  /** The gateway's name for that project (git top-level basename, slugified). */
+  project: string;
+  agent: AgentKind;
+  tiles: Tile[];
+}
+
+export interface ShojiDoc {
+  schema: number;
+  spaces: Space[];
+  /** Terminals in no space (ticket 10). */
+  unplaced: string[];
+}
+
+export function emptyDoc(): ShojiDoc {
+  return { schema: SCHEMA, spaces: [], unplaced: [] };
+}
+
+/** Reads a doc value as stored; anything malformed is dropped rather than failing the whole doc. */
+export function parseDoc(value: unknown): ShojiDoc {
+  if (!isRecord(value)) return emptyDoc();
+  return {
+    ...value,
+    schema: typeof value.schema === "number" ? value.schema : SCHEMA,
+    spaces: Array.isArray(value.spaces) ? value.spaces.flatMap((s) => (isSpace(s) ? [parseSpace(s)] : [])) : [],
+    unplaced: Array.isArray(value.unplaced) ? value.unplaced.filter((t): t is string => typeof t === "string") : [],
+  };
+}
+
+export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
+  return { ...doc, spaces: [...doc.spaces, space] };
+}
+
+/** Adds a tile at the end of the space's row. */
+export function addTile(doc: ShojiDoc, spaceId: string, tile: Omit<Tile, "order">): ShojiDoc {
+  return mapSpace(doc, spaceId, (s) => {
+    const order = s.tiles.reduce((max, t) => Math.max(max, t.order + 1), 0);
+    return { ...s, tiles: [...s.tiles, { ...tile, order }] };
+  });
+}
+
+export function removeTile(doc: ShojiDoc, spaceId: string, tileId: string): ShojiDoc {
+  return mapSpace(doc, spaceId, (s) => (s.tiles.some((t) => t.id === tileId) ? { ...s, tiles: s.tiles.filter((t) => t.id !== tileId) } : s));
+}
+
+export function findSpace(doc: ShojiDoc, spaceId: string): Space | undefined {
+  return doc.spaces.find((s) => s.id === spaceId);
+}
+
+function mapSpace(doc: ShojiDoc, spaceId: string, f: (s: Space) => Space): ShojiDoc {
+  let changed = false;
+  const spaces = doc.spaces.map((s) => {
+    if (s.id !== spaceId) return s;
+    const next = f(s);
+    if (next !== s) changed = true;
+    return next;
+  });
+  return changed ? { ...doc, spaces } : doc;
+}
+
+function parseSpace(s: Record<string, unknown> & Omit<Space, "tiles">): Space {
+  const tiles = Array.isArray(s.tiles) ? s.tiles.filter(isTile) : [];
+  return { ...s, tiles: tiles.map((t) => ({ ...t })).sort((a, b) => a.order - b.order) };
+}
+
+function isSpace(v: unknown): v is Record<string, unknown> & Omit<Space, "tiles"> {
+  return (
+    isRecord(v) &&
+    typeof v.id === "string" &&
+    typeof v.dir === "string" &&
+    typeof v.project === "string" &&
+    AGENT_KINDS.includes(v.agent as AgentKind)
+  );
+}
+
+function isTile(v: unknown): v is Tile {
+  return (
+    isRecord(v) &&
+    typeof v.id === "string" &&
+    (v.type === "agent" || v.type === "shell") &&
+    typeof v.terminal === "string" &&
+    typeof v.order === "number" &&
+    typeof v.pinned === "boolean"
+  );
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}

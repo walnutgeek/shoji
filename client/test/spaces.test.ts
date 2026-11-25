@@ -1,0 +1,209 @@
+// Spaces and tiles shared through the `shoji` doc, against a real hc at the pinned version.
+// Agents are stand-in commands, never a real claude or pi.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { connectBox } from "../src/runtime/connect";
+import type { BoxRuntime } from "../src/runtime/runtime";
+import { DOC_NAME, parseDoc } from "../src/space/doc";
+import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
+import { findHc, scratchHc, shortTempDir } from "./hc";
+
+const hc = findHc();
+if ("missing" in hc) console.warn(`skipping spaces tests: ${hc.missing}`);
+
+/** Prints where it started, then waits like an agent would. */
+const STAND_IN = ["sh", "-c", "echo agent-in-$(pwd); exec sleep 600"];
+const agents: SpacesOptions["agents"] = { claude: STAND_IN, pi: STAND_IN };
+
+describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
+  const path = (hc as { path: string }).path;
+  let scratch: ReturnType<typeof scratchHc>;
+  let projects: string;
+  const open: { close(): void }[] = [];
+
+  beforeAll(() => {
+    scratch = scratchHc(path);
+    projects = realpathSync(shortTempDir("shoji-proj-"));
+  });
+  afterEach(async () => {
+    for (const c of open.splice(0).reverse()) c.close();
+    // Every test starts from an empty doc and no terminals.
+    const rt = await client();
+    const { version } = await rt.getDoc(DOC_NAME);
+    await rt.setDoc(DOC_NAME, null, version);
+    rt.close();
+    open.length = 0;
+  });
+  afterAll(() => {
+    scratch?.stop();
+    if (projects) rmSync(projects, { recursive: true, force: true });
+  });
+
+  async function client(): Promise<BoxRuntime> {
+    const rt = await connectBox("local", { kind: "local", command: path, env: scratch.env });
+    open.push(rt);
+    return rt;
+  }
+
+  async function spaces(rt?: BoxRuntime, opts: SpacesOptions = {}): Promise<BoxSpaces> {
+    const s = await BoxSpaces.open(rt ?? (await client()), { agents, ...opts });
+    open.push(s);
+    return s;
+  }
+
+  function project(name: string, opts: { git?: boolean; sub?: string } = {}): string {
+    const dir = join(projects, name);
+    mkdirSync(join(dir, opts.sub ?? ""), { recursive: true });
+    if (opts.git) execFileSync("git", ["init", "-q", dir], { env: { ...scratch.env, GIT_CONFIG_NOSYSTEM: "1" } });
+    return join(dir, opts.sub ?? "");
+  }
+
+  test("creating a space starts its agent in the project directory as a pinned tile", async () => {
+    const rt = await client();
+    const box = await spaces(rt);
+    const dir = project("alpha");
+    const space = await box.createSpace({ dir, agent: "claude" });
+    expect(space).toMatchObject({ dir, project: "alpha", agent: "claude" });
+    expect(space.tiles).toEqual([expect.objectContaining({ type: "agent", pinned: true, order: 0, terminal: expect.stringMatching(/^t\d+$/) })]);
+    const tile = space.tiles[0]!;
+    expect(tile.address).toBe(`local/${tile.terminal}`);
+    await expect.poll(() => rt.read(tile.address)).toContain(`agent-in-${dir}`);
+    expect(box.spaces()).toEqual([space]);
+  });
+
+  test("the space's project is the gateway's: git top-level basename, slugified, else the directory's", async () => {
+    const box = await spaces();
+    const inRepo = project("My Repo", { git: true, sub: "src/deep" });
+    expect((await box.createSpace({ dir: inRepo, agent: "pi" })).project).toBe("my-repo");
+    expect((await box.createSpace({ dir: project("Plain_Dir"), agent: "pi" })).project).toBe("plain-dir");
+    await expect(box.createSpace({ dir: join(projects, "nowhere"), agent: "pi" })).rejects.toThrow(/nowhere/);
+  });
+
+  test("tiles round-trip through the shoji doc: id, type, terminal, order, pinned", async () => {
+    const rt = await client();
+    const box = await spaces(rt);
+    const space = await box.createSpace({ dir: project("beta"), agent: "pi" });
+    const shell = await box.addShell(space.id);
+    const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
+    expect(stored.spaces).toEqual([
+      {
+        id: space.id,
+        dir: space.dir,
+        project: "beta",
+        agent: "pi",
+        tiles: [
+          { id: space.tiles[0]!.id, type: "agent", terminal: space.tiles[0]!.terminal, order: 0, pinned: true },
+          { id: shell.id, type: "shell", terminal: shell.terminal, order: 1, pinned: false },
+        ],
+      },
+    ]);
+  });
+
+  test("a second client on the box sees spaces and tiles change live", async () => {
+    const a = await spaces();
+    const b = await spaces();
+    const space = await a.createSpace({ dir: project("gamma"), agent: "claude" });
+    await expect.poll(() => b.spaces().map((s) => s.id)).toEqual([space.id]);
+    const shell = await a.addShell(space.id);
+    await expect.poll(() => b.spaces()[0]?.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id, shell.id]);
+    await b.closeTile(shell.id);
+    await expect.poll(() => a.spaces()[0]?.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id]);
+  });
+
+  test("a write that loses a version race re-reads, reapplies its change and retries", async () => {
+    const other = await spaces();
+    const space = await other.createSpace({ dir: project("delta"), agent: "claude" });
+    // This client's first write is made stale on purpose: just before it goes out, the other
+    // client writes, so hc must refuse it with a conflict.
+    const rt = await client();
+    let conflicts = 0;
+    let raced = false;
+    const racing: BoxRuntime = Object.create(rt);
+    racing.setDoc = async (name, value, version) => {
+      if (!raced) {
+        raced = true;
+        await other.addShell(space.id);
+      }
+      try {
+        return await rt.setDoc(name, value, version);
+      } catch (e) {
+        conflicts++;
+        throw e;
+      }
+    };
+    const box = await spaces(racing);
+    await expect.poll(() => box.spaces().length).toBe(1);
+    const mine = await box.addShell(space.id);
+    expect(conflicts).toBe(1);
+    const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
+    expect(stored.spaces[0]!.tiles.map((t) => t.type)).toEqual(["agent", "shell", "shell"]);
+    expect(stored.spaces[0]!.tiles.at(-1)).toMatchObject({ id: mine.id, order: 2 });
+  });
+
+  test("two clients adding tiles at once lose none of them", async () => {
+    const a = await spaces();
+    const b = await spaces();
+    const space = await a.createSpace({ dir: project("epsilon"), agent: "claude" });
+    await expect.poll(() => b.spaces().length).toBe(1);
+    const added = await Promise.all([...Array(4)].flatMap(() => [a.addShell(space.id), b.addShell(space.id)]));
+    const rt = await client();
+    const tiles = parseDoc((await rt.getDoc(DOC_NAME)).value).spaces[0]!.tiles;
+    expect(tiles.map((t) => t.id).sort()).toEqual([space.tiles[0]!.id, ...added.map((t) => t.id)].sort());
+    expect(new Set(tiles.map((t) => t.order)).size).toBe(tiles.length);
+  });
+
+  test("close asks first only while a program other than the shell runs, then ends the terminal", async () => {
+    const rt = await client();
+    const box = await spaces(rt);
+    const space = await box.createSpace({ dir: project("zeta"), agent: "claude" });
+    const shell = await box.addShell(space.id);
+    await expect.poll(async () => (await rt.get(shell.address))?.foreground?.name).toBeTruthy();
+    expect(await box.closeCheck(shell.id)).toEqual({ ask: false });
+    expect(await box.closeCheck(space.tiles[0]!.id)).toEqual({ ask: true, program: "sleep" });
+
+    const a = await rt.attach(shell.address, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
+    a.input("sleep 300\r");
+    await expect.poll(() => box.closeCheck(shell.id)).toEqual({ ask: true, program: "sleep" });
+
+    await box.closeTile(shell.id);
+    expect(await rt.get(shell.address)).toBeNull();
+    expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id]);
+  });
+
+  test("a finished terminal stays as a tile with its exit status until closed, also after reopening", async () => {
+    const rt = await client();
+    const box = await spaces(rt, { agents: { claude: ["sh", "-c", "echo bye; exit 7"] } });
+    const space = await box.createSpace({ dir: project("eta"), agent: "claude" });
+    const id = space.tiles[0]!.id;
+    await expect.poll(() => box.spaces()[0]!.tiles[0]!.status).toEqual({ state: "finished", reason: "exited", exitCode: 7 });
+
+    const again = await spaces();
+    expect(again.spaces()[0]!.tiles[0]).toMatchObject({ id, status: { state: "finished", exitCode: 7 } });
+    expect(await again.closeCheck(id)).toEqual({ ask: false });
+    await again.closeTile(id);
+    expect(again.spaces()[0]!.tiles).toEqual([]);
+    expect(await rt.get(space.tiles[0]!.address)).toBeNull();
+  });
+
+  test("quitting a client ends no terminal, and the next one restores the space", async () => {
+    const first = await client();
+    const box = await spaces(first);
+    const space = await box.createSpace({ dir: project("theta"), agent: "claude" });
+    const shell = await box.addShell(space.id);
+    box.close();
+    first.close();
+
+    const next = await spaces();
+    expect(next.spaces()).toEqual([
+      expect.objectContaining({
+        id: space.id,
+        tiles: [
+          expect.objectContaining({ id: space.tiles[0]!.id, status: { state: "live" } }),
+          expect.objectContaining({ id: shell.id, status: { state: "live" } }),
+        ],
+      }),
+    ]);
+  });
+});

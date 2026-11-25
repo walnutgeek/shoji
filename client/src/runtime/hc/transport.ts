@@ -45,10 +45,21 @@ export function scratchHcEnv(base: NodeJS.ProcessEnv, dir: string, session = "sh
   });
 }
 
+/**
+ * Runs `argv` with every fd above stderr closed. libuv's spawn passes on any fd not marked
+ * close-on-exec, and Electron's main process has some (Chromium's cache files, the pipes of
+ * whoever launched it). A local `connect` autostarts the hc core, and the core and every terminal
+ * it starts would hold those for good. bash, because it closes fds above 9 (dash can't).
+ */
+export function withoutInheritedFds(argv: string[]): [string, string[]] {
+  const script = 'for fd in $(ls /dev/fd); do [ "$fd" -gt 2 ] && eval "exec $fd>&-"; done 2>/dev/null; exec "$@"';
+  return ["/bin/bash", ["-c", script, "bash", ...argv]];
+}
+
 export function openPipe(transport: Transport): Pipe {
   const [cmd, args] =
     transport.kind === "local"
-      ? [transport.command, ["connect"]]
+      ? withoutInheritedFds([transport.command, "connect"])
       : [
           "ssh",
           ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", transport.target, `${transport.command ?? REMOTE_HC} connect`],

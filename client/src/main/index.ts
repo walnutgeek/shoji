@@ -1,14 +1,19 @@
-// Electron main: one window, one box, one terminal tile (the step 2 tracer).
+// Electron main: one window, one box, its spaces from the `shoji` doc, terminal tiles in a row.
 //   SHOJI_BOX      ssh target of the box, or "local" (default) for hc on this machine
 //   SHOJI_HC       herdr-core for a local box (default ~/.local/bin/herdr-core)
-//   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on quit
+//   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on
+//                  quit unless SHOJI_HC_KEEP=1
+//   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { connectBox, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, BoxRuntime, Size } from "../runtime/runtime";
+import type { AgentKind } from "../space/doc";
+import { BoxSpaces, type SpacesOptions } from "../space/spaces";
+import type { BoxState } from "../shared/api";
 
 const box = process.env.SHOJI_BOX || "local";
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
@@ -16,12 +21,50 @@ const scratchHome = process.env.SHOJI_HC_HOME;
 if (scratchHome) mkdirSync(scratchHome, { recursive: true });
 const hcEnv = scratchHome ? scratchHcEnv(process.env, scratchHome) : isolatedEnv(process.env);
 const transport: Transport = box === "local" ? { kind: "local", command: localHc, env: hcEnv } : { kind: "ssh", target: box };
-
-/** The tracer's one tile: this named shell, reused while it lives. */
-const TILE_NAME = "shoji-shell";
+const agents = parseAgents(process.env.SHOJI_AGENTS);
 
 let runtime: Promise<BoxRuntime> | null = null;
-let attachment: Attachment | null = null;
+let spaces: Promise<BoxSpaces> | null = null;
+/** Attached terminal tiles, by tile id. */
+const attachments = new Map<string, Attachment>();
+const watchers = new Set<WebContents>();
+
+function parseAgents(json: string | undefined): SpacesOptions["agents"] {
+  if (!json) return undefined;
+  const v = JSON.parse(json) as Partial<Record<AgentKind, string[]>>;
+  for (const [k, argv] of Object.entries(v)) {
+    if (!Array.isArray(argv) || !argv.every((a) => typeof a === "string") || argv.length === 0) throw new Error(`SHOJI_AGENTS.${k}: expected a non-empty array of strings`);
+  }
+  return v;
+}
+
+function boxSpaces(): Promise<BoxSpaces> {
+  runtime ??= connectBox(box, transport);
+  spaces ??= runtime.then(async (rt) => {
+    const s = await BoxSpaces.open(rt, { agents });
+    s.onChange(() => {
+      const state = stateOf(s);
+      for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+    });
+    return s;
+  });
+  // A failed start is tried again on the next call.
+  const [rt, sp] = [runtime, spaces];
+  sp.catch(() => {
+    void rt.then((r) => r.close(), () => {});
+    if (spaces === sp) [runtime, spaces] = [null, null];
+  });
+  return sp;
+}
+
+function stateOf(s: BoxSpaces): BoxState {
+  return { box, spaces: s.spaces() };
+}
+
+function tileOf(s: BoxSpaces, tileId: string) {
+  for (const space of s.spaces()) for (const t of space.tiles) if (t.id === tileId) return t;
+  throw new Error(`no tile ${tileId}`);
+}
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -36,33 +79,62 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-ipcMain.handle("tile:open", async (e, size: Size) => {
-  runtime ??= connectBox(box, transport);
-  const rt = await runtime;
-  await attachment?.detach();
-  const existing = await rt.get(TILE_NAME);
-  const t = existing?.state === "live" ? existing : await rt.run({ name: TILE_NAME, size });
+ipcMain.handle("spaces:state", async (e) => {
+  const s = await boxSpaces();
   const sender = e.sender;
-  attachment = await rt.attach(t.address, size, {
-    onData: (bytes) => {
-      if (!sender.isDestroyed()) sender.send("tile:data", bytes);
-    },
+  if (!watchers.has(sender)) {
+    watchers.add(sender);
+    sender.once("destroyed", () => watchers.delete(sender));
+  }
+  return stateOf(s);
+});
+ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind; size?: Size }) => {
+  await (await boxSpaces()).createSpace(opts);
+});
+ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, size?: Size) => {
+  await (await boxSpaces()).addShell(spaceId, { size });
+});
+
+ipcMain.handle("tile:attach", async (e, tileId: string, size: Size) => {
+  const s = await boxSpaces();
+  const rt = await runtime!;
+  const tile = tileOf(s, tileId);
+  await attachments.get(tileId)?.detach();
+  const sender = e.sender;
+  const send = (channel: string, ...args: unknown[]) => {
+    if (!sender.isDestroyed()) sender.send(channel, tileId, ...args);
+  };
+  const a = await rt.attach(tile.address, size, {
+    onData: (bytes) => send("tile:data", bytes),
     onEnd: (ended) => {
-      if (!sender.isDestroyed()) sender.send("tile:end", ended);
+      if (attachments.get(tileId) === a) attachments.delete(tileId);
+      send("tile:end", ended);
     },
     // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
-    onReconnecting: () => {
-      if (!sender.isDestroyed()) sender.send("tile:link", "reconnecting");
-    },
-    onReattached: () => {
-      if (!sender.isDestroyed()) sender.send("tile:link", "connected");
-    },
+    onReconnecting: () => send("tile:link", "reconnecting"),
+    onReattached: () => send("tile:link", "connected"),
   });
-  return { box, address: t.address };
+  attachments.set(tileId, a);
 });
-ipcMain.on("tile:input", (_e, data: string) => attachment?.input(data));
-ipcMain.on("tile:resize", (_e, size: Size) => attachment?.resize(size));
-ipcMain.on("tile:consumed", (_e, bytes: number) => attachment?.consumed(bytes));
+ipcMain.handle("tile:detach", async (_e, tileId: string) => {
+  const a = attachments.get(tileId);
+  attachments.delete(tileId);
+  await a?.detach();
+});
+ipcMain.handle("tile:read", async (_e, tileId: string) => {
+  const s = await boxSpaces();
+  return (await runtime!).read(tileOf(s, tileId).address, 1000);
+});
+ipcMain.handle("tile:close-check", async (_e, tileId: string) => (await boxSpaces()).closeCheck(tileId));
+ipcMain.handle("tile:close", async (_e, tileId: string) => {
+  const a = attachments.get(tileId);
+  attachments.delete(tileId);
+  await a?.detach();
+  await (await boxSpaces()).closeTile(tileId);
+});
+ipcMain.on("tile:input", (_e, tileId: string, data: string) => attachments.get(tileId)?.input(data));
+ipcMain.on("tile:resize", (_e, tileId: string, size: Size) => attachments.get(tileId)?.resize(size));
+ipcMain.on("tile:consumed", (_e, tileId: string, bytes: number) => attachments.get(tileId)?.consumed(bytes));
 
 void app.whenReady().then(() => {
   createWindow();
@@ -73,10 +145,11 @@ void app.whenReady().then(() => {
 
 app.on("window-all-closed", () => app.quit());
 
-// Quitting ends nothing: hc keeps the terminals. Only a scratch hc is stopped.
+// Quitting ends nothing: hc keeps the terminals. Only a scratch hc is stopped, unless kept.
 app.on("will-quit", () => {
+  void spaces?.then((s) => s.close(), () => {});
   void runtime?.then((rt) => rt.close(), () => {});
-  if (scratchHome && box === "local") {
+  if (scratchHome && box === "local" && process.env.SHOJI_HC_KEEP !== "1") {
     try {
       execFileSync(localHc, ["server", "stop"], { env: hcEnv, stdio: "ignore", timeout: 10_000 });
     } catch {}

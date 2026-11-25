@@ -8,6 +8,8 @@ import type {
   AttachHandlers,
   BoxEvent,
   BoxRuntime,
+  Doc,
+  ExecResult,
   LinkState,
   RunOptions,
   Size,
@@ -16,6 +18,7 @@ import type {
   TerminalInfo,
   WatchHandlers,
 } from "../runtime";
+import { DocConflict } from "../runtime";
 import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
@@ -26,6 +29,10 @@ interface HcTerminal {
   state: string;
   cols: number;
   rows: number;
+  pid?: number | null;
+  foreground?: { pid: number; name: string } | null;
+  reason?: string | null;
+  exit_code?: number | null;
 }
 
 interface SubscribeResult {
@@ -109,6 +116,46 @@ export class HcBoxRuntime implements BoxRuntime {
     return a;
   }
 
+  async kill(address: TerminalAddress): Promise<TerminalInfo> {
+    const conn = await this.line.ready();
+    return this.info(await conn.call<HcTerminal>("terminal.kill", { terminal: this.local(address) }));
+  }
+
+  async remove(address: TerminalAddress): Promise<void> {
+    const conn = await this.line.ready();
+    await conn.call("terminal.rm", { terminal: this.local(address) });
+  }
+
+  async read(address: TerminalAddress, lines = 0): Promise<string> {
+    const conn = await this.line.ready();
+    return (await conn.call<{ text: string }>("terminal.read", { terminal: this.local(address), lines })).text;
+  }
+
+  async exec(argv: string[], options: { cwd?: string; timeoutS?: number } = {}): Promise<ExecResult> {
+    const conn = await this.line.ready();
+    const params: Record<string, unknown> = { argv };
+    if (options.cwd) params.cwd = options.cwd;
+    if (options.timeoutS) params.timeout = options.timeoutS;
+    const r = await conn.call<{ code: number | null; stdout: string; stderr: string }>("machine.exec", params);
+    return { code: r.code ?? null, stdout: base64Text(r.stdout), stderr: base64Text(r.stderr) };
+  }
+
+  async getDoc(name: string): Promise<Doc> {
+    const conn = await this.line.ready();
+    const r = await conn.call<{ value: unknown; version: number }>("doc.get", { name });
+    return { value: r.value ?? null, version: r.version };
+  }
+
+  async setDoc(name: string, value: unknown, version: number): Promise<number> {
+    const conn = await this.line.ready();
+    try {
+      return (await conn.call<{ version: number }>("doc.set", { name, value, version })).version;
+    } catch (e) {
+      if (e instanceof HcError && e.kind === "conflict") throw new DocConflict(name, e.message);
+      throw e;
+    }
+  }
+
   close(): void {
     this.line.close();
   }
@@ -131,6 +178,10 @@ export class HcBoxRuntime implements BoxRuntime {
       name: t.name ?? null,
       state: t.state === "finished" ? "finished" : "live",
       size: { cols: t.cols, rows: t.rows },
+      pid: typeof t.pid === "number" ? t.pid : null,
+      foreground: t.foreground && typeof t.foreground.pid === "number" ? { pid: t.foreground.pid, name: String(t.foreground.name) } : null,
+      reason: typeof t.reason === "string" ? t.reason : null,
+      exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
     };
   }
 
@@ -397,6 +448,10 @@ async function openEvents(conn: HcConnection, onMessage: (msg: unknown) => void)
     if (owed > 0) conn.send(channel, Kind.CREDIT, u32(owed));
   }
   return result;
+}
+
+function base64Text(b64: string): string {
+  return Buffer.from(b64 ?? "", "base64").toString("utf8");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

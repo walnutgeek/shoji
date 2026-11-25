@@ -18,11 +18,52 @@ export interface RunOptions {
   size?: Size;
 }
 
+/** What runs in a terminal's foreground right now: its process group leader. */
+export interface Foreground {
+  pid: number;
+  /** As the OS names it: `bash`, `vim`, `node`. */
+  name: string;
+}
+
 export interface TerminalInfo {
   address: TerminalAddress;
   name: string | null;
   state: "live" | "finished";
   size: Size;
+  /** The program the terminal was started with; null once unknown. */
+  pid: number | null;
+  /**
+   * What runs in it now (refreshed about twice a second); null when finished or not yet known.
+   * An idle shell is its own foreground (`foreground.pid === pid`).
+   */
+  foreground: Foreground | null;
+  /** Set once finished: `exited`, `killed`, `server_stop`, ... */
+  reason: string | null;
+  exitCode: number | null;
+}
+
+/** A doc's value (opaque JSON, null when never written or deleted) and its version (0 when never written). */
+export interface Doc {
+  value: unknown;
+  version: number;
+}
+
+/** `setDoc` was given a version that is no longer current: read again, reapply, retry. */
+export class DocConflict extends Error {
+  constructor(
+    readonly doc: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "DocConflict";
+  }
+}
+
+export interface ExecResult {
+  /** Null when a signal ended it. */
+  code: number | null;
+  stdout: string;
+  stderr: string;
 }
 
 /** Why an attachment ended: the program exited, the viewer detached, or the line to the box went. */
@@ -108,6 +149,22 @@ export interface BoxRuntime {
   get(terminal: TerminalAddress | string): Promise<TerminalInfo | null>;
   // run, get and attach called while reconnecting wait for the line; after close() they fail.
   attach(address: TerminalAddress, size: Size, handlers: AttachHandlers): Promise<Attachment>;
+  /** End a terminal's program (hangup, then terminate, then kill); the record stays, finished. */
+  kill(address: TerminalAddress): Promise<TerminalInfo>;
+  /** Forget a finished terminal. */
+  remove(address: TerminalAddress): Promise<void>;
+  /** A terminal's screen as text, plus `lines` of history above it; live or finished. */
+  read(address: TerminalAddress, lines?: number): Promise<string>;
+  /** Run one program on the box without a terminal (60 s at most by default). */
+  exec(argv: string[], options?: { cwd?: string; timeoutS?: number }): Promise<ExecResult>;
+  /**
+   * Shared JSON docs on the box, versioned: `setDoc` writes only at the current version and
+   * otherwise throws `DocConflict`. Changes arrive as `doc` events to watchers; re-read on every
+   * snapshot too, since changes made while disconnected are not replayed. Values stay under 1 MiB.
+   */
+  getDoc(name: string): Promise<Doc>;
+  /** Returns the new version. */
+  setDoc(name: string, value: unknown, version: number): Promise<number>;
   /** Ends the line and every attachment (`reason: "closed"`); nothing on the box ends. */
   close(): void;
 }
