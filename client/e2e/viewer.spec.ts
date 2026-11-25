@@ -28,7 +28,7 @@ const bun = (() => {
 test.skip("missing" in hc || !bun, "missing" in hc ? hc.missing : "no bun to run the gateway and show with");
 test.describe.configure({ mode: "serial" });
 
-type ViewInfo = { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean };
+type ViewInfo = { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean; keyboard: boolean };
 
 let app: ElectronApplication;
 let page: Page;
@@ -85,6 +85,17 @@ test.afterAll(async () => {
 const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
 const views = () => app.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, ViewInfo> }).shojiViewers());
 const view = async (id: string) => (await views())[id];
+/**
+ * Whether the tile's view has the keyboard: Shoji gave it the keyboard, and Chromium reports the
+ * view focused. Chromium reports focus only inside the OS's key window, which a CI runner's macOS
+ * may not make Shoji's (other apps own the screen there); then only Shoji's side can be checked,
+ * and the keys below still go to the view itself.
+ */
+async function hasKeyboard(id: string): Promise<boolean> {
+  const v = await view(id);
+  const windowFocused = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isFocused());
+  return !!v?.keyboard && (v.focused || !windowFocused);
+}
 /** Runs `code` in a viewer tile's page (the viewer shell, not the artifact frame). */
 const inViewer = (id: string, code: string) =>
   app.evaluate(({}, [id, code]) => (globalThis as unknown as { shojiViewerContents: (id: string) => Electron.WebContents }).shojiViewerContents(id!).executeJavaScript(code!), [id, code] as const);
@@ -184,8 +195,16 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
 });
 
 test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its page; other keys do", async () => {
+  // Make the window the OS's key window if it can be, so Chromium's own focus is checked too.
+  const key = await app.evaluate(({ app, BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0]!;
+    if (process.platform === "darwin") app.focus({ steal: true });
+    w.focus();
+    return w.isFocused();
+  });
+  console.log(`window is the key window: ${key}`);
   await inViewer(ids.viewer, `window.__keys = []; addEventListener("keydown", (e) => __keys.push(e.key), true); 0`);
-  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(true);
+  await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
   // Ctrl+Space ? shows the help over the tiles: the view steps aside; Esc (here) closes it.
   await keyInViewer(ids.viewer, "Space", ["control"]);
@@ -196,7 +215,7 @@ test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its p
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("help")).toBeHidden();
   await expectOnBody(ids.viewer);
-  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(true);
+  await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
   // A key that is no command goes to the page; the prefix and its key never do.
   await keyInViewer(ids.viewer, "q");
@@ -204,7 +223,7 @@ test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its p
   await keyInViewer(ids.viewer, "h", ["control"]);
   // Ctrl+Space h: focus to the tile on the left (the shell, used last), and the keyboard with it.
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.shell);
-  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(false);
+  await expect.poll(async () => { const v = await view(ids.viewer); return [v?.keyboard, v?.focused]; }).toEqual([false, false]);
   expect(await inViewer(ids.viewer, `__keys`)).toEqual(["q"]);
   await page.keyboard.type("echo back-in-shell\n");
   await expect.poll(() => screen(page, tile(ids.shell))).toContain("back-in-shell");

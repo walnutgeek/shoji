@@ -29,6 +29,8 @@ interface Viewer {
 
 /** A page that couldn't load (the gateway not up yet, the line down) is tried again this often. */
 const RETRY_MS = 1000;
+/** How long a view that took focus unasked waits for the click that would explain it. */
+const GIVE_BACK_MS = 150;
 
 export class Viewers {
   private views = new Map<string, Viewer>();
@@ -40,6 +42,11 @@ export class Viewers {
    * loading) gives it back, so it never takes the keyboard from the tile you were typing in.
    */
   private keyboard: string | null = null;
+  /**
+   * A view that took focus unasked gives it back after this, unless a click in it follows: on
+   * macOS the clicked view becomes first responder (and focused) before its mouseDown is seen.
+   */
+  private giveBack: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
 
   constructor(
@@ -80,6 +87,7 @@ export class Viewers {
     if (this.closed) return;
     const v = tileId ? this.views.get(tileId) : undefined;
     this.keyboard = v ? tileId : null;
+    this.cancelGiveBack();
     if (v) v.view.webContents.focus();
     else this.win.webContents.focus();
   }
@@ -100,11 +108,11 @@ export class Viewers {
   }
 
   /** For the e2e tests: each view, by tile id. */
-  info(): Record<string, { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean }> {
+  info(): Record<string, { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean; keyboard: boolean }> {
     return Object.fromEntries(
       [...this.views].map(([id, v]) => [
         id,
-        { url: v.view.webContents.getURL(), visible: v.view.getVisible(), bounds: v.view.getBounds(), partition: partitionOf(id), zoom: v.view.webContents.getZoomFactor(), focused: v.view.webContents.isFocused() },
+        { url: v.view.webContents.getURL(), visible: v.view.getVisible(), bounds: v.view.getBounds(), partition: partitionOf(id), zoom: v.view.webContents.getZoomFactor(), focused: v.view.webContents.isFocused(), keyboard: this.keyboard === id },
       ]),
     );
   }
@@ -116,6 +124,7 @@ export class Viewers {
 
   close(): void {
     this.closed = true;
+    this.cancelGiveBack();
     for (const id of [...this.views.keys()]) this.drop(id);
   }
 
@@ -158,16 +167,25 @@ export class Viewers {
     });
     wc.on("before-mouse-event", (_e, mouse) => {
       if (mouse.type !== "mouseDown") return;
+      this.cancelGiveBack();
       if (this.keyboard !== tileId) {
         this.keyboard = tileId;
+        // A click gives the view the keyboard; say so explicitly, in case the click came before
+        // the view was first responder, or focus was already handed back.
+        wc.focus();
         this.events.focused(tileId);
       } else this.events.used(tileId);
     });
     wc.on("focus", () => {
       if (this.keyboard === tileId) return;
-      const back = this.keyboard ? this.views.get(this.keyboard) : undefined;
-      if (back) back.view.webContents.focus();
-      else this.win.webContents.focus();
+      this.cancelGiveBack();
+      this.giveBack = setTimeout(() => {
+        this.giveBack = null;
+        if (this.closed || this.keyboard === tileId || this.views.get(tileId) !== v) return;
+        const back = this.keyboard ? this.views.get(this.keyboard) : undefined;
+        if (back) back.view.webContents.focus();
+        else this.win.webContents.focus();
+      }, GIVE_BACK_MS);
     });
     // The keyboard leaving the view cancels an armed prefix, as leaving the window does.
     wc.on("blur", () => {
@@ -179,6 +197,11 @@ export class Viewers {
     this.views.set(tileId, v);
     this.load(v);
     return v;
+  }
+
+  private cancelGiveBack(): void {
+    if (this.giveBack) clearTimeout(this.giveBack);
+    this.giveBack = null;
   }
 
   private load(v: Viewer): void {
