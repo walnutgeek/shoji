@@ -17,6 +17,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      # The pinned hc (HC_VERSION in mise.toml), for tests that drive a real hc.
+      - run: scripts/install-hc.sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: hc --version
       - run: bunx tsc --noEmit
       - run: bun test
       - run: bun run scripts/build.ts ${{ matrix.target }}

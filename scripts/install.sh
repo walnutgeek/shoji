@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), kit skill for claude and pi.
+# Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), the pinned hc beside it
+# (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi.
 # Usage: scripts/install.sh <ssh-host|local>
 set -euo pipefail
 host="${1:?usage: scripts/install.sh <ssh-host|local>}"
@@ -37,8 +38,10 @@ if [[ "$os" == Darwin ]]; then
 fi
 put skills/shoji-kit/SKILL.md '~/.claude/skills/shoji-kit/SKILL.md'
 put skills/shoji-kit/SKILL.md '~/.agents/skills/shoji-kit/SKILL.md'
+hc_version=$(sed -n 's/^HC_VERSION = "\(.*\)"/\1/p' mise.toml)
+if [[ "$host" == local ]]; then sh scripts/install-hc.sh "$hc_version"; else ssh "$host" "sh -s -- $hc_version" < scripts/install-hc.sh; fi
 
-echo "installed shoji ($target) on $host"
+echo "installed shoji ($target) and hc $hc_version on $host"
 run 'command -v show >/dev/null' || echo "warning: ~/.local/bin is not on PATH for non-interactive shells on $host" >&2
 if run 'test -f ~/.local/share/shoji/gateway.pid'; then
   echo "note: a gateway is running with the previous version; restart it when no review is pending:"
