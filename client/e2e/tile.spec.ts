@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
+import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
 
 const hc = findHc();
 
@@ -32,6 +32,8 @@ async function launch(): Promise<void> {
   mainSize = { width: Math.ceil(row(est, 1) * 1.1), height: Math.ceil(est.height * 2.4) };
   await zoomToFit(app, page, mainSize.width, mainSize.height);
   await setMainSize(app, page, mainSize.width, mainSize.height);
+  // Reopening onto existing tiles: attach them at this size, not the window's size at startup.
+  if ((await tiles().count()) > 0) await reattachAt(page, mainSize.width, mainSize.height);
 }
 
 test.beforeAll(async () => {

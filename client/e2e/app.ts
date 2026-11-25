@@ -37,13 +37,35 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
     },
   });
   const page = await app.firstWindow();
-  // The renderer's handlers and test hooks (window.shojiCell, …) exist only once its script has
-  // run and the box answered; a slow runner can get here well before that.
-  await page.waitForSelector("html[data-ready=true]", { state: "attached", timeout: 30_000 });
-  // Headless ozone starts the window at 1x1 until it is sized.
+  // Size the window before waiting for the renderer: headless ozone starts it at 1x1, and macOS at
+  // Electron's default 1000x700, and tiles attach at the size they are first laid out at.
   await resize(app, size.width, size.height);
+  await ready(page);
   console.log(`window: asked ${size.width}x${size.height}, got ${JSON.stringify(await windowInfo(app))}`);
   return { app, page };
+}
+
+/**
+ * Waits for the renderer: its handlers and test hooks (window.shojiCell, …) exist only once its
+ * script has run and the box answered, which a slow runner reaches well after the window opens.
+ */
+function ready(page: Page): Promise<unknown> {
+  return page.waitForSelector("html[data-ready=true]", { state: "attached", timeout: 30_000 });
+}
+
+/**
+ * For a launch onto a box that already has tiles: they attached, with hc's first paint, at
+ * whatever size the window had when the renderer first laid them out, which may be before the
+ * test sized it. hc paints its screen row by row at the attach size, so a line wider than that
+ * arrives as hard rows that no later widening rejoins. This reloads the renderer once the main
+ * area is `width`x`height` (CSS px), so the tiles attach again, fresh, at that size; it checks the
+ * size held across the reload.
+ */
+export async function reattachAt(page: Page, width: number, height: number): Promise<void> {
+  await page.reload();
+  await ready(page);
+  const got = await page.getByTestId("main").evaluate((e) => ({ width: e.clientWidth, height: e.clientHeight }));
+  if (got.width < width || got.height < height || got.width > width + 4 || got.height > height + 4) throw new Error(`after reloading, the main area is ${got.width}x${got.height}, not ${width}x${height}`);
 }
 
 export async function resize(app: ElectronApplication, width: number, height: number): Promise<void> {
