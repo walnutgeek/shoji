@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, resize, screen as screenOf, typeInto as typeIn } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
 
 const hc = findHc();
 
@@ -20,10 +20,18 @@ let page: Page;
 let dir: string;
 let projectDir: string;
 let line: ReturnType<typeof relay>;
+/** The main area this spec works in, from the window it actually got. */
+let mainSize = { width: 0, height: 0 };
 
 async function launch(): Promise<void> {
-  // Wide enough for the agent and a shell side by side, tall enough for two shells stacked.
   ({ app, page } = await launchApp(dir, line.transport.command, { width: 1600, height: 900 }));
+  // Room for the agent and a shell side by side, and two shells stacked: derived from the
+  // terminal font's cell (estimated from the font until a terminal exists, hence the margin),
+  // never from a fixed window size, which a small screen (CI's macOS: 1024x679) won't grant.
+  const est = await minimums(page);
+  mainSize = { width: Math.ceil(row(est, 1) * 1.1), height: Math.ceil(est.height * 2.4) };
+  await zoomToFit(app, page, mainSize.width, mainSize.height);
+  await setMainSize(app, page, mainSize.width, mainSize.height);
 }
 
 test.beforeAll(async () => {
@@ -48,8 +56,8 @@ test.afterAll(async () => {
   }
 });
 
-const tiles = () => page.getByTestId("tile");
-const tileOf = (type: string, n = 0) => page.locator(`[data-testid=tile][data-type=${type}]`).nth(n);
+const tiles = () => page.locator(SHOWN_TILES);
+const tileOf = (type: string, n = 0) => page.locator(`${SHOWN_TILES}[data-type=${type}]`).nth(n);
 
 const screen = (tile: ReturnType<typeof tileOf>) => screenOf(page, tile);
 const typeInto = (tile: ReturnType<typeof tileOf>, text: string) => typeIn(page, tile, text);
@@ -76,14 +84,14 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   // focused), so both are squeezed, and the shell follows its new size.
   const id = await shell.getAttribute("data-tile-id");
   const cols = await page.evaluate((id) => window.shojiTerms[id!]!.cols, id);
-  await resize(app, 1300, 800);
+  await setMainSize(app, page, Math.floor(mainSize.width * 0.8), mainSize.height);
   await expect.poll(() => page.evaluate((id) => window.shojiTerms[id!]!.cols, id)).toBeLessThan(cols);
   await expect(tiles().filter({ visible: true })).toHaveCount(2);
   const size = await page.evaluate((id) => `${window.shojiTerms[id!]!.rows} ${window.shojiTerms[id!]!.cols}`, id);
   await typeInto(shell, "stty size\n");
   await expect.poll(() => screen(shell)).toContain(`\n${size}\n`);
   if (process.env.SHOJI_E2E_SHOT) await page.screenshot({ path: process.env.SHOJI_E2E_SHOT });
-  await resize(app, 1600, 900);
+  await setMainSize(app, page, mainSize.width, mainSize.height);
 });
 
 test("a dropped line shows tiles as reconnecting, then reattaches with the screen restored", async () => {

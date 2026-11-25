@@ -37,6 +37,9 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
     },
   });
   const page = await app.firstWindow();
+  // The renderer's handlers and test hooks (window.shojiCell, …) exist only once its script has
+  // run and the box answered; a slow runner can get here well before that.
+  await page.waitForSelector("html[data-ready=true]", { state: "attached", timeout: 30_000 });
   // Headless ozone starts the window at 1x1 until it is sized.
   await resize(app, size.width, size.height);
   console.log(`window: asked ${size.width}x${size.height}, got ${JSON.stringify(await windowInfo(app))}`);
@@ -111,6 +114,12 @@ export async function setMainSize(app: ElectronApplication, page: Page, width: n
   if (!ok(last)) throw new Error(`main area is ${last.width}x${last.height}, asked ${width}x${height}: ${JSON.stringify(await windowInfo(app))}`);
   return last;
 }
+
+/**
+ * Tiles of the shown space only (visible or folded). The space used before it stays mounted,
+ * hidden, so a bare `[data-testid=tile]` can match another space's tiles.
+ */
+export const SHOWN_TILES = "[data-testid=tile][data-shown=true]";
 
 /** A tile's whole xterm buffer, scrollback included, with soft-wrapped rows joined into their lines. */
 export async function screen(page: Page, tile: Locator): Promise<string> {

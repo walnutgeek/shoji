@@ -106,6 +106,8 @@ void Promise.all([layoutApi.load(), api.state()]).then(
     saved = layouts;
     loaded = true;
     render(latest ?? state);
+    // Tests wait for this: the box's state is shown and every handler and test hook is in place.
+    document.documentElement.dataset.ready = "true";
   },
   (e: Error) => {
     bar.replaceChildren(el("span", { class: "error" }, `cannot reach the box: ${e.message}`));
@@ -238,6 +240,8 @@ function apply(): void {
   }
   for (const [id, t] of tiles) {
     t.el.dataset.visible = String(placed.has(id));
+    // Whether the tile is the shown space's (visible or folded), not a kept space's hidden one.
+    t.el.dataset.shown = String(space?.tiles.some((x) => x.id === id) ?? false);
     t.el.classList.toggle("focused", layout.focus === id);
     if (!placed.has(id)) t.el.style.display = "none";
   }

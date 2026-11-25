@@ -9,7 +9,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -40,7 +40,7 @@ test.afterAll(async () => {
 
 const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
 const stripItem = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
-const tileIds = () => page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")!));
+const tileIds = () => page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")!));
 const layout = () => page.evaluate(() => window.shojiLayout());
 const focused = async () => (await layout()).focus;
 /** The tile holding the keyboard (its xterm's textarea, or anything else inside it). */
@@ -67,7 +67,7 @@ test("prefix + s makes a new shell tile next to the focused one and focuses it; 
   await zoomToFit(app, page, Math.ceil(row(est, 1) * 1.05), Math.ceil(est.height * 2.6));
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("create-space").click();
-  await expect(page.getByTestId("tile")).toHaveCount(1);
+  await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await tileIds())[0]!;
   await expect.poll(focused).toBe(ids.agent);
   const m = await minimums(page);
@@ -207,7 +207,7 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   await prefix("n");
   await expect(bar).toContainText("other-project");
   // The shown tiles (the first space's stay mounted, hidden: it is the space used last).
-  const shown = page.locator("[data-testid=tile]:visible");
+  const shown = page.locator(`${SHOWN_TILES}:visible`);
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("data-type", "agent");
   await expect.poll(async () => screen((await shown.getAttribute("data-tile-id"))!)).toContain("second-space");

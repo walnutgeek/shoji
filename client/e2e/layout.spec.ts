@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit } from "./app";
+import { launchApp, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit, SHOWN_TILES } from "./app";
 
 
 const hc = findHc();
@@ -47,10 +47,10 @@ const typeInto = (id: string, text: string) => typeIn(page, tile(id), text);
 const minimums = () => minimumsOf(page);
 
 async function addShell(): Promise<string> {
-  const before = new Set(await page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
+  const before = new Set(await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
   await page.getByTestId("add-shell").click();
-  await expect.poll(async () => (await page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).filter((i) => !before.has(i))).toHaveLength(1);
-  const all = await page.getByTestId("tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
+  await expect.poll(async () => (await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).filter((i) => !before.has(i))).toHaveLength(1);
+  const all = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
   return all.find((i) => !before.has(i))!;
 }
 
@@ -62,8 +62,8 @@ test("tiles are at least their minimum width in real cells: agent 90 columns, sh
 
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("create-space").click();
-  await expect(page.getByTestId("tile")).toHaveCount(1);
-  ids.agent = (await page.getByTestId("tile").getAttribute("data-tile-id")) ?? "";
+  await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
+  ids.agent = (await page.locator(SHOWN_TILES).getAttribute("data-tile-id")) ?? "";
   ids.s1 = await addShell();
   // Exactly the two minimums side by side.
   const m = await minimums();
