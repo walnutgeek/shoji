@@ -28,8 +28,9 @@ async function launch(): Promise<void> {
 
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-e2e-");
-  // Long enough that a prompt showing the path wraps in a tile, as CI's prompts do.
-  projectDir = join(realpathSync(dir), "My Project with a long name that wraps");
+  // Long enough that a prompt showing the path wraps in a tile, as CI's prompts do, and that the
+  // agent's first line is longer than 80 columns (xterm's size before a tile is laid out).
+  projectDir = join(realpathSync(dir), "My Project with a long name that wraps around");
   mkdirSync(projectDir);
   // The app reaches hc through a relay the test can kill, standing in for a dropped ssh.
   line = relay((hc as { path: string }).path, {}, dir);
@@ -57,7 +58,7 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("space-agent").selectOption("claude");
   await page.getByTestId("create-space").click();
-  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps/);
+  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps-around/);
   await expect(tiles()).toHaveCount(1);
   const agent = tileOf("agent");
   await expect(agent.locator("header")).toContainText("pinned");
@@ -145,7 +146,7 @@ test("after quitting and reopening, the space comes back with its tiles, screens
   await app.close(); // quitting ends no terminal
   await launch();
 
-  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps/);
+  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps-around/);
   await expect(tiles()).toHaveCount(2);
   const agent = tileOf("agent");
   expect(await agent.getAttribute("data-tile-id")).toBe(agentId);

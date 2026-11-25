@@ -199,6 +199,10 @@ function apply(): void {
       Object.assign(t.el.style, { display: "", left: `${col.x}px`, top: `${p.y}px`, width: `${col.width}px`, height: `${p.height}px` });
     }
   }
+  for (const tile of space?.tiles ?? []) {
+    const t = tiles.get(tile.id);
+    if (t && placed.has(tile.id)) activate(tile, t);
+  }
   for (const [id, t] of tiles) {
     t.el.dataset.visible = String(placed.has(id));
     t.el.classList.toggle("focused", layout.focus === id);
@@ -370,7 +374,17 @@ function update(tile: TileView, t: TileUi): void {
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
+  if (t.el.style.display !== "none") activate(tile, t);
+}
+
+/**
+ * A shown tile's terminal: attach it (live) or show its last screen (finished), once. Never while
+ * the tile is still hidden: its xterm has no size then (80x24 by default), and hc would paint the
+ * screen at that size, hard-wrapping long lines. A tile folded later stays attached.
+ */
+function activate(tile: TileView, t: TileUi): void {
   if (tile.status.state === "live" && !t.attached && !t.ended) {
+    t.fit.fit();
     t.attached = true;
     tileApi.attach(tile.id, { cols: t.term.cols, rows: t.term.rows }).then(
       () => {},
@@ -380,6 +394,7 @@ function update(tile: TileView, t: TileUi): void {
       },
     );
   } else if (tile.status.state === "finished" && !t.attached && !t.ended) {
+    t.fit.fit();
     t.ended = true;
     void tileApi.read(tile.id).then(
       (text) => t.term.write(`${text.replace(/\n/g, "\r\n")}\r\n\x1b[2m[${statusText(tile.status)}]\x1b[0m\r\n`),

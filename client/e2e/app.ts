@@ -30,11 +30,77 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
   const page = await app.firstWindow();
   // Headless ozone starts the window at 1x1 until it is sized.
   await resize(app, size.width, size.height);
+  console.log(`window: asked ${size.width}x${size.height}, got ${JSON.stringify(await windowInfo(app))}`);
   return { app, page };
 }
 
 export async function resize(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setSize(w!, h!), [width, height]);
+}
+
+/** What the OS actually gave the window: its size and content size, the display's work area and scale. */
+export function windowInfo(app: ElectronApplication) {
+  return app.evaluate(({ BrowserWindow, screen }) => {
+    const w = BrowserWindow.getAllWindows()[0]!;
+    const d = screen.getDisplayMatching(w.getBounds());
+    return { size: w.getSize(), content: w.getContentSize(), zoom: w.webContents.getZoomFactor(), workArea: d.workArea, scale: d.scaleFactor };
+  });
+}
+
+/** The window's chrome around the main area (bar, strip, margins), in CSS px. */
+function chrome(page: Page) {
+  return page.getByTestId("main").evaluate((e) => ({ w: window.innerWidth - e.clientWidth, h: window.innerHeight - e.clientHeight }));
+}
+
+/**
+ * Makes room for a main area (where tiles are laid out) of up to this size in CSS px. The OS may
+ * not grant a window that big (macOS keeps windows inside the screen's work area), so the size it
+ * actually got is read back, and if it is too small the page is zoomed out once, so the main area
+ * can have the CSS size asked for: the layout works in CSS px, so what a test checks is unchanged.
+ * Call it before there are tiles: changing the zoom later would briefly shrink the main area.
+ */
+export async function zoomToFit(app: ElectronApplication, page: Page, width: number, height: number): Promise<number> {
+  const c = await chrome(page);
+  const zoom = await app.evaluate(
+    ({ BrowserWindow }, want) => {
+      const w = BrowserWindow.getAllWindows()[0]!;
+      w.setContentSize(want.w, want.h);
+      const [cw, ch] = w.getContentSize() as [number, number];
+      const z = Math.min(1, cw / want.w, ch / want.h);
+      w.webContents.setZoomFactor(z < 1 ? Math.floor(z * 0.98 * 1000) / 1000 : 1);
+      return w.webContents.getZoomFactor();
+    },
+    { w: width + c.w, h: height + c.h },
+  );
+  console.log(`zoom: main up to ${width}x${height} css px needs zoom ${zoom}: ${JSON.stringify(await windowInfo(app))}`);
+  return zoom;
+}
+
+/**
+ * Gives the main area this size in CSS px (at the zoom `zoomToFit` chose), checking what it
+ * actually got: at least the size asked for, and with zoom rounding at most a few px more.
+ */
+export async function setMainSize(app: ElectronApplication, page: Page, width: number, height: number): Promise<{ width: number; height: number }> {
+  const main = page.getByTestId("main");
+  const c = await chrome(page);
+  await app.evaluate(
+    ({ BrowserWindow }, want) => {
+      const w = BrowserWindow.getAllWindows()[0]!;
+      const z = w.webContents.getZoomFactor();
+      w.setContentSize(Math.ceil(want.w * z), Math.ceil(want.h * z));
+    },
+    { w: width + c.w, h: height + c.h },
+  );
+  const size = () => main.evaluate((e) => ({ width: e.clientWidth, height: e.clientHeight }));
+  const ok = (s: { width: number; height: number }) => s.width >= width && s.height >= height && s.width <= width + 4 && s.height <= height + 4;
+  let last = await size();
+  for (let i = 0; i < 50 && !ok(last); i++) {
+    await page.waitForTimeout(100);
+    last = await size();
+  }
+  console.log(`main: asked ${width}x${height} css px, got ${last.width}x${last.height}; cell ${JSON.stringify(await page.evaluate(() => window.shojiCell()))}; ${JSON.stringify(await windowInfo(app))}`);
+  if (!ok(last)) throw new Error(`main area is ${last.width}x${last.height}, asked ${width}x${height}: ${JSON.stringify(await windowInfo(app))}`);
+  return last;
 }
 
 /** A tile's whole xterm buffer, scrollback included, with soft-wrapped rows joined into their lines. */
