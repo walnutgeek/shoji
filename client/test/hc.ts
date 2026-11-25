@@ -28,14 +28,17 @@ export function findHc(): { path: string } | { missing: string } {
  * `stop()` stops that core and removes the directory.
  */
 export function scratchHc(hc: string) {
-  // Unix socket paths are short (about 104 bytes), so this sits in the system temp dir.
-  const dir = mkdtempSync(join(tmpdir(), "shoji-hc-"));
+  // Unix socket paths are short (about 104 bytes). macOS's tmpdir() is a long /var/folders/...
+  // path, so use /tmp there; Windows is out of scope for v1.
+  const dir = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "shoji-hc-"));
   const env = scratchHcEnv(process.env, dir, "shoji-test");
   return {
     env,
     stop() {
       try {
         execFileSync(hc, ["server", "stop"], { env, stdio: "ignore", timeout: 10_000 });
+      } catch {
+        // No core was running (e.g. it never started); nothing to stop.
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
