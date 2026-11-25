@@ -1,0 +1,3 @@
+[test]
+# client/ has its own runner (vitest on Node, Playwright for Electron).
+root = "test"

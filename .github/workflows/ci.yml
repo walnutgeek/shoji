@@ -26,3 +26,22 @@ jobs:
       - if: runner.os == 'macOS'
         run: codesign --force --sign - dist/shoji-${{ matrix.target }}
       - run: scripts/smoke.sh dist/shoji-${{ matrix.target }}
+      # The client (client/): Electron + vitest run on Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+        working-directory: client
+      - run: bun run typecheck
+        working-directory: client
+      - run: bun run test
+        working-directory: client
+      # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's sandbox needs.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a bun run test:e2e
+        working-directory: client
+      - if: runner.os == 'macOS'
+        run: bun run test:e2e
+        working-directory: client
