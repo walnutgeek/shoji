@@ -136,14 +136,18 @@ export class BoxSpaces {
     return this.spaceView(space.id);
   }
 
-  /** Runs the box's shell in the space's directory, as a new tile at the end of the row. */
-  async addShell(spaceId: string, opts: { size?: Size } = {}): Promise<TileView> {
+  /**
+   * Runs the box's shell in the space's directory, as a new tile right after the tile `after` in
+   * the row (the focused one, rule 2), or at the end. `id`: the new tile's id, so the caller can
+   * tell its own new tile from one another client added when the doc changes.
+   */
+  async addShell(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
     const t = await this.rt.run({ cwd: space.dir, size: opts.size });
     this.learn(t);
-    const id = this.newId();
-    const doc = await this.update((d) => addTile(d, spaceId, { id, type: "shell", terminal: this.relative(t.address), pinned: false })).catch(async (e) => {
+    const id = opts.id ?? this.newId();
+    const doc = await this.update((d) => addTile(d, spaceId, { id, type: "shell", terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {
       await this.end(t.address);
       throw e;
     });

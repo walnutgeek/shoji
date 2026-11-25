@@ -6,7 +6,11 @@ const api: ShojiApi = {
     state: () => ipcRenderer.invoke("spaces:state"),
     onState: (cb) => void ipcRenderer.on("spaces:state", (_e, state) => cb(state)),
     create: (opts) => ipcRenderer.invoke("spaces:create", opts),
-    addShell: (spaceId, size) => ipcRenderer.invoke("spaces:add-shell", spaceId, size),
+    addShell: (spaceId, opts) => ipcRenderer.invoke("spaces:add-shell", spaceId, opts),
+  },
+  layout: {
+    load: () => ipcRenderer.invoke("layout:load"),
+    save: (spaceId, layout) => ipcRenderer.send("layout:save", spaceId, layout),
   },
   tile: {
     attach: (id, size) => ipcRenderer.invoke("tile:attach", id, size),

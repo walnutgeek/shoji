@@ -1,0 +1,27 @@
+// The layout engine's numbers, in one place so trial adjustments don't touch the rules.
+// Terminal widths are in character cells; their size in px depends on the terminal font, so the
+// engine is given the cell size (`Cell`) and converts.
+
+/** Minimum width of each tile type: terminals in columns of cells, the viewer in px. */
+export const MIN_WIDTH = {
+  agent: { cols: 90 },
+  shell: { cols: 80 },
+  viewer: { px: 640 },
+} as const;
+
+/** At most this many tiles stacked in one column. */
+export const MAX_STACK = 3;
+/** Each stacked terminal tile keeps at least this many rows. */
+export const MIN_ROWS = 12;
+
+/** Space between columns, and between stacked tiles, in px. */
+export const GAP_PX = 4;
+
+/**
+ * Px a tile spends around its content: the border, the terminal's inset and xterm's scrollbar
+ * (horizontally), and the border, inset and header (vertically). The renderer's CSS must match.
+ */
+export const TERMINAL_CHROME = { x: 2 + 4 + 14, y: 2 + 4 + 22 };
+export const VIEWER_CHROME = { x: 2, y: 2 + 22 };
+/** The tile header's height in px (part of the vertical chrome above). */
+export const HEADER_PX = 22;

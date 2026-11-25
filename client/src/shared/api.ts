@@ -1,10 +1,11 @@
 // What the preload exposes to the renderer as `window.shoji`. Built on the runtime adapter's and
 // the space model's types only, so the UI never sees hc.
+import type { ClientLayout } from "../layout/engine";
 import type { Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import type { CloseCheck, SpaceView } from "../space/spaces";
 
-export type { AgentKind, CloseCheck, SpaceView };
+export type { AgentKind, ClientLayout, CloseCheck, SpaceView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -17,7 +18,15 @@ export interface SpacesApi {
   state(): Promise<BoxState>;
   onState(cb: (state: BoxState) => void): void;
   create(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<void>;
-  addShell(spaceId: string, size?: Size): Promise<void>;
+  /** A new shell tile: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
+  addShell(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
+}
+
+/** This client's own layout of each space (folds, focus, widths, use times), kept per box on this machine, never in the shared doc. */
+export interface LayoutApi {
+  /** What was saved for this box, by space id. */
+  load(): Promise<Record<string, ClientLayout>>;
+  save(spaceId: string, layout: ClientLayout): void;
 }
 
 /** Terminal tiles by tile id. */
@@ -43,4 +52,5 @@ export interface TileApi {
 export interface ShojiApi {
   spaces: SpacesApi;
   tile: TileApi;
+  layout: LayoutApi;
 }

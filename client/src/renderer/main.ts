@@ -1,10 +1,14 @@
-// The window: the box's first space, its terminal tiles in one fixed row (the layout engine is
-// ticket 05, the sidebar ticket 07). Each live tile is an xterm.js (WebGL renderer) attached
-// through the runtime adapter; a finished one shows its last screen and exit status.
+// The window: the box's first space (the sidebar is ticket 07), its tiles laid out by the layout
+// engine (`src/layout/engine.ts`) in a row of columns, and the strip listing every tile. Each live
+// tile is an xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows
+// its last screen and exit status. The engine's state is this client's own (saved per box through
+// `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
+import { arrange, emptyLayout, fit, fold, focus, isVisible, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
+import { GAP_PX } from "../layout/limits";
 import { AGENT_KINDS } from "../space/doc";
 import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView } from "../shared/api";
 
@@ -13,6 +17,10 @@ declare global {
     shoji: ShojiApi;
     /** For the smoke test: each tile's xterm, by tile id. */
     shojiTerms: Record<string, Terminal>;
+    /** For the smoke test: this client's layout of the shown space. */
+    shojiLayout: () => ClientLayout;
+    /** For the smoke test: the terminal font's cell, as the layout engine is given it. */
+    shojiCell: () => Cell;
   }
 }
 
@@ -28,12 +36,30 @@ interface TileUi {
   ended: boolean;
 }
 
-const { spaces: api, tile: tileApi } = window.shoji;
+const { spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
 const bar = document.getElementById("bar")!;
-const row = document.getElementById("row")!;
+const main = document.getElementById("main")!;
+const strip = document.getElementById("strip")!;
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
 let shownSpace: string | null = null;
+
+/** The shown space, this client's layout of it, and every space's saved layout. */
+let space: SpaceView | null = null;
+let layout: ClientLayout = emptyLayout();
+let saved: Record<string, ClientLayout> = {};
+/** The tile the window last put keyboard focus on, so focus is only moved when the layout's focus changes. */
+let appliedFocus: string | null = null;
+let focusingFromCode = false;
+/**
+ * Who asked for tiles that aren't in the doc yet: "user" for those you create here. A tile that
+ * appears without an entry is another client's ("other"). Ticket 10 adds "agent", with the
+ * parent tile as its anchor.
+ */
+const origins: Record<string, Origin> = {};
+const anchors: Record<string, string> = {};
+window.shojiLayout = () => layout;
+window.shojiCell = () => cell();
 
 tileApi.onData((id, bytes) => {
   const t = tiles.get(id);
@@ -53,17 +79,40 @@ tileApi.onEnd((id, ended) => {
 // hc's first paint after reattaching brings it up to date.
 tileApi.onLink((id, state) => tiles.get(id)?.overlay.classList.toggle("shown", state === "reconnecting"));
 
-api.onState(render);
-void api.state().then(render, (e: Error) => {
-  bar.replaceChildren(el("span", { class: "error" }, `cannot reach the box: ${e.message}`));
+let loaded = false;
+let latest: BoxState | null = null;
+api.onState((state) => {
+  latest = state;
+  if (loaded) render(state);
 });
+void Promise.all([layoutApi.load(), api.state()]).then(
+  ([layouts, state]) => {
+    saved = layouts;
+    loaded = true;
+    render(latest ?? state);
+  },
+  (e: Error) => {
+    bar.replaceChildren(el("span", { class: "error" }, `cannot reach the box: ${e.message}`));
+  },
+);
+// A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
+new ResizeObserver(() => relayout()).observe(main);
 
 function render(state: BoxState): void {
   const space = state.spaces[0] ?? null;
   document.title = space ? `Shoji — ${state.box} · ${space.project}` : `Shoji — ${state.box}`;
   if ((space?.id ?? null) !== shownSpace || !bar.hasChildNodes()) renderBar(space);
+  if ((space?.id ?? null) !== shownSpace) {
+    layout = (space && saved[space.id]) || emptyLayout();
+    appliedFocus = null;
+  }
   shownSpace = space?.id ?? null;
-  const want = space?.tiles ?? [];
+  showSpace(space);
+}
+
+function showSpace(shown: SpaceView | null): void {
+  space = shown;
+  const want = shown?.tiles ?? [];
   for (const [id, t] of tiles) {
     if (want.some((w) => w.id === id)) continue;
     tiles.delete(id);
@@ -73,16 +122,190 @@ function render(state: BoxState): void {
     t.el.remove();
   }
   for (const tile of want) {
-    const t = tiles.get(tile.id) ?? mount(tile);
-    row.append(t.el); // in row order
-    update(tile, t);
+    // Placement is absolute, from the layout: a tile is never moved in the DOM (that would take
+    // the keyboard focus away from it).
+    update(tile, tiles.get(tile.id) ?? mount(tile));
   }
+  relayout();
+}
+
+// --- Layout -----------------------------------------------------------------------------------
+
+function layoutTiles(): LayoutTile[] {
+  return (space?.tiles ?? []).map((t) => ({ id: t.id, type: t.type, pinned: t.pinned }));
+}
+
+let measured: Cell | null = null;
+/**
+ * The terminal font's cell in CSS px, as xterm itself lays it out (its renderer rounds to device
+ * px, which differs between WebGL and DOM renderers). xterm has no public API for this, so it is
+ * read from a mounted terminal's render dimensions, falling back to measuring the font.
+ */
+function cell(): Cell {
+  for (const t of tiles.values()) {
+    try {
+      const c = (t.term as unknown as { _core: { _renderService: { dimensions: { css: { cell: Cell } } } } })._core._renderService.dimensions.css.cell;
+      if (c.width > 0 && c.height > 0) return { width: c.width, height: c.height };
+    } catch {}
+  }
+  if (measured) return measured;
+  const probe = el("span", { style: "position:absolute;visibility:hidden;white-space:pre;line-height:normal;font-family:monospace;font-size:14px" }, "W".repeat(32));
+  document.body.append(probe);
+  const r = probe.getBoundingClientRect();
+  probe.remove();
+  measured = { width: r.width / 32, height: r.height };
+  return measured;
+}
+
+function screen(): Screen | null {
+  if (main.clientWidth === 0 || main.clientHeight === 0) return null;
+  return { width: main.clientWidth, height: main.clientHeight, cell: cell() };
+}
+
+/** Brings the layout in line with the space's tiles and the window (placing new tiles, auto-folding), then shows it. */
+function relayout(): void {
+  const s = screen();
+  if (!space || !s) return apply();
+  const lt = layoutTiles();
+  const next = fit(sync(layout, lt, s, Date.now(), origins, anchors), lt, s);
+  for (const t of lt) {
+    delete origins[t.id];
+    delete anchors[t.id];
+  }
+  commit(next);
+}
+
+/** Takes a new layout: saves it if it changed, and shows it. */
+function commit(next: ClientLayout, show = true): void {
+  if (JSON.stringify(next) !== JSON.stringify(layout) && space) {
+    layout = next;
+    saved[space.id] = next;
+    layoutApi.save(space.id, next);
+  }
+  if (show) apply();
+}
+
+/** Places the visible tiles where the engine says, hides folded ones, redraws the strip, and moves keyboard focus if the layout's focus moved. */
+function apply(): void {
+  const s = screen();
+  const lt = layoutTiles();
+  const g = s && space ? arrange(layout, lt, s) : { columns: [], overflow: false };
+  const placed = new Set<string>();
+  for (const col of g.columns) {
+    for (const p of col.tiles) {
+      const t = tiles.get(p.id);
+      if (!t) continue;
+      placed.add(p.id);
+      Object.assign(t.el.style, { display: "", left: `${col.x}px`, top: `${p.y}px`, width: `${col.width}px`, height: `${p.height}px` });
+    }
+  }
+  for (const [id, t] of tiles) {
+    t.el.dataset.visible = String(placed.has(id));
+    t.el.classList.toggle("focused", layout.focus === id);
+    if (!placed.has(id)) t.el.style.display = "none";
+  }
+  main.dataset.overflow = String(g.overflow);
+  renderDividers(g.columns);
+  renderStrip();
+  if (layout.focus !== appliedFocus) {
+    appliedFocus = layout.focus;
+    const t = layout.focus ? tiles.get(layout.focus) : undefined;
+    if (t && !t.el.contains(document.activeElement)) {
+      // Moving the keyboard there is the window's doing, not a use of the tile.
+      focusingFromCode = true;
+      t.term.focus();
+      focusingFromCode = false;
+    }
+  }
+}
+
+/** Handles between columns: dragging one sets your preferred width for the column on its left. */
+function renderDividers(columns: { x: number; width: number; tiles: { id: string }[] }[]): void {
+  for (const d of main.querySelectorAll(".divider")) d.remove();
+  columns.slice(0, -1).forEach((col) => {
+    const d = el("div", { class: "divider", "data-testid": "divider" });
+    Object.assign(d.style, { left: `${col.x + col.width}px`, width: `${GAP_PX}px` });
+    const top = col.tiles[0]!.id;
+    d.onpointerdown = (e) => {
+      e.preventDefault();
+      d.setPointerCapture(e.pointerId);
+      const [x0, w0] = [e.clientX, col.width];
+      d.onpointermove = (m) => commit(setWidth(layout, top, w0 + m.clientX - x0));
+      d.onpointerup = () => {
+        d.onpointermove = null;
+        d.onpointerup = null;
+      };
+    };
+    main.append(d);
+  });
+}
+
+/** Every tile of the space in row order: visible ones highlighted, folded ones dimmed, badged ones marked. */
+function renderStrip(): void {
+  const items = (space?.tiles ?? []).map((tile) => {
+    const shown = isVisible(layout, tile.id);
+    const badged = layout.badged.includes(tile.id);
+    const b = el(
+      "button",
+      {
+        class: `item ${shown ? "visible" : "folded"}${layout.focus === tile.id ? " focused" : ""}${badged ? " badged" : ""}`,
+        "data-testid": "strip-tile",
+        "data-tile-id": tile.id,
+        "data-state": shown ? "visible" : "folded",
+        "data-badged": String(badged),
+        title: shown ? "Visible" : "Folded: click to unfold",
+      },
+      `${tile.type} ${tile.terminal}${tile.pinned ? " ·pinned" : ""}`,
+    );
+    if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
+    b.onclick = () => userUnfold(tile.id);
+    return b;
+  });
+  strip.replaceChildren(...items);
+}
+
+// --- Your actions: the only things that count as use (rule 4) -----------------------------------
+
+/** Clicking a folded tile in the strip unfolds it next to the focused tile (which may auto-fold others); a visible one is focused. */
+function userUnfold(id: string): void {
+  const s = screen();
+  if (!s) return;
+  appliedFocus = null; // the click took the keyboard to the strip: give it back to the focused tile
+  commit(unfold(layout, layoutTiles(), s, id, Date.now()));
+}
+
+/** You fold a tile (its header's fold button; keys are ticket 06). */
+function userFold(id: string): void {
+  commit(fold(layout, id));
+}
+
+function userFocus(id: string): void {
+  if (layout.focus === id) return userTouch(id);
+  appliedFocus = id; // the click or focus already put the keyboard there
+  commit(focus(layout, id, Date.now()));
+}
+
+const lastTouch = new Map<string, number>();
+/** Typing, clicks, scrolling: noted at most once a second per tile, which is all LRU needs. */
+function userTouch(id: string): void {
+  const now = Date.now();
+  if (now - (lastTouch.get(id) ?? 0) < 1000) return;
+  lastTouch.set(id, now);
+  commit(touch(layout, id, now), false);
 }
 
 function renderBar(space: SpaceView | null): void {
   if (space) {
     const add = el("button", { "data-testid": "add-shell" }, "+ shell");
-    add.onclick = () => void api.addShell(space.id).catch(report);
+    add.onclick = () => {
+      const id = crypto.randomUUID().slice(0, 8);
+      origins[id] = "user";
+      // Rule 2: next to the focused tile, in the shared row too.
+      void api.addShell(space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
+        delete origins[id];
+        report(e);
+      });
+    };
     bar.replaceChildren(el("strong", {}, space.project), el("span", {}, `${space.agent} · ${space.dir}`), add);
     return;
   }
@@ -101,12 +324,14 @@ function renderBar(space: SpaceView | null): void {
 function mount(tile: TileView): TileUi {
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
+  const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
   const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
   const termEl = el("div", { class: "term" });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, status, close), termEl);
-  row.append(root);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, status, foldBtn, close), termEl);
+  root.style.display = "none"; // until the layout places it
+  main.append(root);
 
   const term = new Terminal({ scrollback: 10_000, fontFamily: "monospace", fontSize: 14, allowProposedApi: true });
   const fit = new FitAddon();
@@ -124,6 +349,15 @@ function mount(tile: TileView): TileUi {
   term.onResize(({ cols, rows }) => tileApi.resize(tile.id, { cols, rows }));
   new ResizeObserver(() => fit.fit()).observe(termEl);
   close.onclick = () => void closeTile(tile.id);
+  foldBtn.onclick = () => userFold(tile.id);
+  // Your own input is use (rule 4); terminal output never reaches these handlers.
+  root.addEventListener("pointerdown", () => userFocus(tile.id));
+  root.addEventListener("focusin", () => {
+    if (!focusingFromCode) userFocus(tile.id);
+  });
+  root.addEventListener("keydown", () => userTouch(tile.id), true);
+  root.addEventListener("paste", () => userTouch(tile.id), true);
+  root.addEventListener("wheel", () => userTouch(tile.id), { capture: true, passive: true });
 
   const t: TileUi = { el: root, label, status, overlay, term, fit, attached: false, ended: false };
   tiles.set(tile.id, t);
@@ -139,9 +373,7 @@ function update(tile: TileView, t: TileUi): void {
   if (tile.status.state === "live" && !t.attached && !t.ended) {
     t.attached = true;
     tileApi.attach(tile.id, { cols: t.term.cols, rows: t.term.rows }).then(
-      () => {
-        if (document.activeElement === document.body) t.term.focus();
-      },
+      () => {},
       () => {
         // Finished or gone between the state and the attach: the next state shows it.
         t.attached = false;

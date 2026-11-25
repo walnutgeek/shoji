@@ -67,12 +67,28 @@ export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
   return { ...doc, spaces: [...doc.spaces, space] };
 }
 
-/** Adds a tile at the end of the space's row. */
-export function addTile(doc: ShojiDoc, spaceId: string, tile: Omit<Tile, "order">): ShojiDoc {
+/**
+ * Adds a tile right after the tile `after` in the space's row (the tiles behind it move along),
+ * or at the end of the row when `after` is not given or not in the space.
+ */
+export function addTile(doc: ShojiDoc, spaceId: string, tile: Omit<Tile, "order">, after?: string): ShojiDoc {
   return mapSpace(doc, spaceId, (s) => {
-    const order = s.tiles.reduce((max, t) => Math.max(max, t.order + 1), 0);
-    return { ...s, tiles: [...s.tiles, { ...tile, order }] };
+    const prev = after === undefined ? undefined : s.tiles.find((t) => t.id === after);
+    if (!prev) {
+      const order = s.tiles.reduce((max, t) => Math.max(max, t.order + 1), 0);
+      return { ...s, tiles: [...s.tiles, { ...tile, order }] };
+    }
+    const order = prev.order + 1;
+    const moved = s.tiles.map((t) => (t.order >= order ? { ...t, order: t.order + 1 } : t));
+    return { ...s, tiles: [...moved, { ...tile, order }].sort((a, b) => a.order - b.order) };
   });
+}
+
+/** Pins or unpins a tile (pinned tiles are never folded automatically). */
+export function setPinned(doc: ShojiDoc, spaceId: string, tileId: string, pinned: boolean): ShojiDoc {
+  return mapSpace(doc, spaceId, (s) =>
+    s.tiles.some((t) => t.id === tileId && t.pinned !== pinned) ? { ...s, tiles: s.tiles.map((t) => (t.id === tileId ? { ...t, pinned } : t)) } : s,
+  );
 }
 
 export function removeTile(doc: ShojiDoc, spaceId: string, tileId: string): ShojiDoc {

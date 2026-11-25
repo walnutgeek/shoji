@@ -4,6 +4,7 @@
 //   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on
 //                  quit unless SHOJI_HC_KEEP=1
 //   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
+//   SHOJI_CONFIG_DIR  where this client keeps its own layout per box (default ~/.config/shoji)
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -14,6 +15,8 @@ import type { Attachment, BoxRuntime, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import type { BoxState } from "../shared/api";
+import { configDir, loadClientState, saveClientState, type ClientState } from "./client-state";
+import { parseLayout, type ClientLayout } from "../layout/engine";
 
 const box = process.env.SHOJI_BOX || "local";
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
@@ -28,6 +31,21 @@ let spaces: Promise<BoxSpaces> | null = null;
 /** Attached terminal tiles, by tile id. */
 const attachments = new Map<string, Attachment>();
 const watchers = new Set<WebContents>();
+/** This client's layouts of the box's spaces, saved to `<config>/<box>.json` shortly after each change. */
+const configBase = configDir(process.env);
+let clientState: ClientState | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function saveLayouts(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!clientState) return;
+  try {
+    saveClientState(configBase, box, clientState);
+  } catch (e) {
+    console.error(`cannot save the layout to ${configBase}:`, e);
+  }
+}
 
 function parseAgents(json: string | undefined): SpacesOptions["agents"] {
   if (!json) return undefined;
@@ -91,8 +109,15 @@ ipcMain.handle("spaces:state", async (e) => {
 ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind; size?: Size }) => {
   await (await boxSpaces()).createSpace(opts);
 });
-ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, size?: Size) => {
-  await (await boxSpaces()).addShell(spaceId, { size });
+ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
+  await (await boxSpaces()).addShell(spaceId, opts);
+});
+
+ipcMain.handle("layout:load", () => (clientState ??= loadClientState(configBase, box)));
+ipcMain.on("layout:save", (_e, spaceId: string, layout: ClientLayout) => {
+  clientState ??= loadClientState(configBase, box);
+  clientState[spaceId] = parseLayout(layout);
+  saveTimer ??= setTimeout(saveLayouts, 250);
 });
 
 ipcMain.handle("tile:attach", async (e, tileId: string, size: Size) => {
@@ -147,6 +172,7 @@ app.on("window-all-closed", () => app.quit());
 
 // Quitting ends nothing: hc keeps the terminals. Only a scratch hc is stopped, unless kept.
 app.on("will-quit", () => {
+  saveLayouts();
   void spaces?.then((s) => s.close(), () => {});
   void runtime?.then((rt) => rt.close(), () => {});
   if (scratchHome && box === "local" && process.env.SHOJI_HC_KEEP !== "1") {

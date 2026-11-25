@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, emptyDoc, parseDoc, removeTile, SCHEMA, type ShojiDoc } from "../src/space/doc";
+import { addSpace, addTile, emptyDoc, parseDoc, removeTile, SCHEMA, setPinned, type ShojiDoc } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -73,5 +73,25 @@ describe("the shoji doc", () => {
     expect(out.unplaced).toEqual(["t9"]);
     expect(out.spaces[0]).toMatchObject({ color: "red" });
     expect(out.spaces[0]!.tiles[0]).toMatchObject({ badge: 2 });
+  });
+
+  test("a tile added after another goes right after it in the row; the rest move along", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = addTile(doc, "s1", { id: "b", type: "shell", terminal: "t2", pinned: false });
+    doc = addTile(doc, "s1", { id: "n", type: "shell", terminal: "t3", pinned: false }, "a");
+    expect(doc.spaces[0]!.tiles.map((t) => [t.id, t.order])).toEqual([["a", 0], ["n", 1], ["b", 2]]);
+    // After a tile that is gone (closed meanwhile by another client): at the end.
+    doc = addTile(doc, "s1", { id: "m", type: "shell", terminal: "t4", pinned: false }, "gone");
+    expect(doc.spaces[0]!.tiles.map((t) => t.id)).toEqual(["a", "n", "b", "m"]);
+  });
+
+  test("pinning and unpinning a tile", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "b", type: "shell", terminal: "t2", pinned: false });
+    doc = setPinned(doc, "s1", "b", true);
+    expect(doc.spaces[0]!.tiles[0]!.pinned).toBe(true);
+    expect(setPinned(doc, "s1", "b", true)).toBe(doc);
+    expect(setPinned(doc, "s1", "b", false).spaces[0]!.tiles[0]!.pinned).toBe(false);
   });
 });

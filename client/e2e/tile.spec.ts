@@ -5,9 +5,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
 import { findHc, relay, shortTempDir } from "../test/hc";
+import { launchApp, resize, screen as screenOf, typeInto as typeIn } from "./app";
 
 const hc = findHc();
 
@@ -21,25 +22,8 @@ let projectDir: string;
 let line: ReturnType<typeof relay>;
 
 async function launch(): Promise<void> {
-  const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, "electron")}`];
-  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=headless");
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HERDR_") && !k.startsWith("HC_")) env[k] = v;
-  app = await electron.launch({
-    args,
-    env: {
-      ...env,
-      SHOJI_BOX: "local",
-      SHOJI_HC: line.transport.command,
-      SHOJI_HC_HOME: join(dir, "hc"),
-      // Keep the scratch hc across the restart test; afterAll stops it.
-      SHOJI_HC_KEEP: "1",
-      SHOJI_AGENTS: JSON.stringify({ claude: ["sh", "-c", "echo stand-in-agent-in-$(pwd); exec sleep 600"] }),
-    },
-  });
-  page = await app.firstWindow();
-  // Headless ozone starts the window at 1x1 until it is sized.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1200, 700));
+  // Wide enough for the agent and a shell side by side, tall enough for two shells stacked.
+  ({ app, page } = await launchApp(dir, line.transport.command, { width: 1600, height: 900 }));
 }
 
 test.beforeAll(async () => {
@@ -66,26 +50,8 @@ test.afterAll(async () => {
 const tiles = () => page.getByTestId("tile");
 const tileOf = (type: string, n = 0) => page.locator(`[data-testid=tile][data-type=${type}]`).nth(n);
 
-/** A tile's whole xterm buffer, scrollback included, with soft-wrapped rows joined into their lines. */
-async function screen(tile: ReturnType<typeof tileOf>): Promise<string> {
-  const id = await tile.getAttribute("data-tile-id");
-  return page.evaluate((id) => {
-    const b = window.shojiTerms[id!]!.buffer.active;
-    const lines: string[] = [];
-    for (let i = 0; i < b.length; i++) {
-      const row = b.getLine(i);
-      const text = row?.translateToString(true) ?? "";
-      if (row?.isWrapped && lines.length) lines[lines.length - 1] += text;
-      else lines.push(text);
-    }
-    return lines.join("\n");
-  }, id);
-}
-
-async function typeInto(tile: ReturnType<typeof tileOf>, text: string): Promise<void> {
-  await tile.locator(".term").click();
-  await page.keyboard.type(text);
-}
+const screen = (tile: ReturnType<typeof tileOf>) => screenOf(page, tile);
+const typeInto = (tile: ReturnType<typeof tileOf>, text: string) => typeIn(page, tile, text);
 
 test("creating a space starts its agent as a pinned tile; a shell tile takes typing and its size", async () => {
   await page.getByTestId("space-dir").fill(projectDir);
@@ -105,14 +71,18 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   await expect.poll(() => screen(shell)).toMatch(/^tile-42$/m);
   expect(await screen(shell)).toContain(`\n${projectDir}\n`);
 
-  // Two tiles share the row; shrinking the window shrinks them, and the shell follows.
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(900, 500));
+  // Two tiles side by side. A narrower window can fold neither (the agent is pinned, the shell
+  // focused), so both are squeezed, and the shell follows its new size.
   const id = await shell.getAttribute("data-tile-id");
-  await expect.poll(() => page.evaluate((id) => window.shojiTerms[id!]!.cols, id)).toBeLessThan(60);
+  const cols = await page.evaluate((id) => window.shojiTerms[id!]!.cols, id);
+  await resize(app, 1300, 800);
+  await expect.poll(() => page.evaluate((id) => window.shojiTerms[id!]!.cols, id)).toBeLessThan(cols);
+  await expect(tiles().filter({ visible: true })).toHaveCount(2);
   const size = await page.evaluate((id) => `${window.shojiTerms[id!]!.rows} ${window.shojiTerms[id!]!.cols}`, id);
   await typeInto(shell, "stty size\n");
   await expect.poll(() => screen(shell)).toContain(`\n${size}\n`);
   if (process.env.SHOJI_E2E_SHOT) await page.screenshot({ path: process.env.SHOJI_E2E_SHOT });
+  await resize(app, 1600, 900);
 });
 
 test("a dropped line shows tiles as reconnecting, then reattaches with the screen restored", async () => {

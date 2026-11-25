@@ -101,6 +101,16 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     ]);
   });
 
+  test("a shell tile added after the focused tile takes the id it is given and goes right after it", async () => {
+    const box = await spaces();
+    const space = await box.createSpace({ dir: project("after"), agent: "pi" });
+    const last = await box.addShell(space.id);
+    const agentId = space.tiles[0]!.id;
+    const added = await box.addShell(space.id, { id: "mine-1", after: agentId });
+    expect(added.id).toBe("mine-1");
+    expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agentId, "mine-1", last.id]);
+  });
+
   test("a second client on the box sees spaces and tiles change live", async () => {
     const a = await spaces();
     const b = await spaces();
