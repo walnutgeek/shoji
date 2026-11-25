@@ -1,0 +1,280 @@
+// The viewer tile in the built client (ticket 12), and the spec's smoke test: open a space, type
+// into a shell tile, `show card --review` from it, click a pick in the viewer tile, and the command
+// prints the answer. The gateway is this repo's `shoji gateway --supervise`, run by the client as
+// `shoji-gateway` on the scratch hc, with a temp SHOJI_HOME and a free port (never 7717). `show`
+// in the shell is this repo's CLI too, found first on the terminals' PATH. Then: the viewer tile
+// keeps Ctrl+Space working while it has the keyboard, follows the layout (fold, unfold, a new
+// tile, a resize, a space switch), and each viewer tile has its own session.
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { freeLocalPort, scratchHcEnv } from "../src/runtime/connect";
+import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
+import type { Rect } from "../src/viewer/view";
+import { findHc, shortTempDir } from "../test/hc";
+import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
+
+const hc = findHc();
+const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
+const bun = (() => {
+  try {
+    return execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+})();
+
+test.skip("missing" in hc || !bun, "missing" in hc ? hc.missing : "no bun to run the gateway and show with");
+test.describe.configure({ mode: "serial" });
+
+type ViewInfo = { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean };
+
+let app: ElectronApplication;
+let page: Page;
+let dir: string;
+let port: number;
+let gatewayHome: string;
+let projectDir: string;
+const ids = { agent: "", viewer: "", shell: "", viewer2: "" };
+const VIEWER_MIN = MIN_WIDTH.viewer.px + VIEWER_CHROME.x;
+
+test.beforeAll(async () => {
+  dir = shortTempDir("shoji-vw-");
+  port = await freeLocalPort();
+  gatewayHome = join(dir, "gateway-home");
+  // `show` for the terminals: this repo's CLI, ahead of anything else on PATH.
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "show"), `#!/bin/sh\nexec "${bun}" "${CLI}" show "$@"\n`);
+  chmodSync(join(bin, "show"), 0o755);
+  // Not in a git repo, so its project is the directory's name, for `show` and the space alike.
+  projectDir = join(realpathSync(dir), "viewer-demo");
+  mkdirSync(projectDir);
+  writeFileSync(join(projectDir, "card.json"), JSON.stringify({ title: "Pick a queue", options: [{ key: "A", label: "SQLite" }, { key: "B", label: "Postgres" }], recommend: "B" }));
+  ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", {
+    gateway: { argv: [bun, CLI, "gateway", "--supervise", "--port", String(port)], port },
+    viewer: true,
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      // The gateway's store, and the port `show` would start one on if none answered: never the real ones.
+      SHOJI_HOME: gatewayHome,
+      SHOJI_PORT: String(port),
+      // Nothing here may reach a herdr (HERDR_* is stripped too).
+      SHOJI_HERDR: "/bin/false",
+    },
+  }));
+});
+
+test.afterAll(async () => {
+  await app?.close();
+  if (!dir) return;
+  const pidFile = join(gatewayHome, "gateway.pid");
+  const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
+  try {
+    // Ends every terminal: the supervisor and its gateway go with theirs.
+    execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
+  } catch {}
+  // In case the gateway outlived its terminal: only if the pid is still this repo's gateway.
+  try {
+    if (pid && execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(`${CLI} gateway`)) process.kill(pid, "SIGKILL");
+  } catch {}
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
+const views = () => app.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, ViewInfo> }).shojiViewers());
+const view = async (id: string) => (await views())[id];
+/** Runs `code` in a viewer tile's page (the viewer shell, not the artifact frame). */
+const inViewer = (id: string, code: string) =>
+  app.evaluate(({}, [id, code]) => (globalThis as unknown as { shojiViewerContents: (id: string) => Electron.WebContents }).shojiViewerContents(id!).executeJavaScript(code!), [id, code] as const);
+/** A viewer tile's body as this page lays it out, in window px (the view's bounds should match). */
+async function bodyRect(id: string): Promise<Rect> {
+  const zoom = await page.evaluate(() => window.devicePixelRatio);
+  const r = await tile(id).getByTestId("viewer-body").evaluate((e) => e.getBoundingClientRect().toJSON() as Rect);
+  const x = Math.round(r.x * zoom);
+  const y = Math.round(r.y * zoom);
+  return { x, y, width: Math.round((r.x + r.width) * zoom) - x, height: Math.round((r.y + r.height) * zoom) - y };
+}
+async function expectOnBody(id: string): Promise<void> {
+  await expect.poll(async () => (await view(id))?.visible).toBe(true);
+  const want = await bodyRect(id);
+  await expect.poll(async () => (await view(id))?.bounds).toEqual(want);
+}
+/** A key as typed into the view's page: through the window's real input path, so `before-input-event` sees it. */
+async function keyInViewer(id: string, keyCode: string, modifiers: string[] = []): Promise<void> {
+  await app.evaluate(
+    ({}, [id, keyCode, modifiers]) => {
+      const wc = (globalThis as unknown as { shojiViewerContents: (id: string) => Electron.WebContents }).shojiViewerContents(id as string);
+      const mods = modifiers as Electron.InputEvent["modifiers"];
+      wc.sendInputEvent({ type: "keyDown", keyCode: keyCode as string, modifiers: mods });
+      if ((keyCode as string).length === 1) wc.sendInputEvent({ type: "char", keyCode: keyCode as string, modifiers: mods });
+      wc.sendInputEvent({ type: "keyUp", keyCode: keyCode as string, modifiers: mods });
+    },
+    [id, keyCode, modifiers] as const,
+  );
+}
+/** A real left click at a point of the view's page (CSS px of that page). */
+async function clickInViewer(id: string, x: number, y: number): Promise<void> {
+  await app.evaluate(
+    ({}, [id, x, y]) => {
+      const wc = (globalThis as unknown as { shojiViewerContents: (id: string) => Electron.WebContents }).shojiViewerContents(id as string);
+      const z = wc.getZoomFactor();
+      const at = { x: Math.round((x as number) * z), y: Math.round((y as number) * z) };
+      wc.sendInputEvent({ type: "mouseMove", ...at });
+      wc.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...at });
+      wc.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...at });
+    },
+    [id, x, y] as const,
+  );
+}
+test("smoke: a card shown from a shell tile is answered by a click in the space's viewer tile", async () => {
+  // The agent with the shell stacked under it, and the viewer beside them: exactly the minimums.
+  const est = await minimums(page);
+  await zoomToFit(app, page, Math.ceil((est.agent + GAP_PX + VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
+
+  // A new space opens its agent and a viewer tile.
+  await page.getByTestId("space-dir").fill(projectDir);
+  await page.getByTestId("create-space").click();
+  await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
+  const shown = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => [e.getAttribute("data-type"), e.getAttribute("data-tile-id")]));
+  expect(shown.map(([type]) => type)).toEqual(["agent", "viewer"]);
+  ids.agent = shown[0]![1]!;
+  ids.viewer = shown[1]![1]!;
+  const m = await minimums(page);
+  await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2 + GAP_PX + 2));
+  await expect(tile(ids.viewer)).toContainText("viewer · viewer-demo");
+
+  // Its page: the viewer for this space's project, through the gateway's port, once the gateway is up.
+  await expect.poll(async () => (await view(ids.viewer))?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=viewer-demo`);
+  await expect.poll(() => inViewer(ids.viewer, `document.getElementById("status")?.textContent`), { timeout: 30_000 }).toBe("live");
+  await expectOnBody(ids.viewer);
+  expect((await view(ids.viewer))!.bounds.width).toBeGreaterThanOrEqual(Math.floor(MIN_WIDTH.viewer.px * (await page.evaluate(() => window.devicePixelRatio))) - 1);
+
+  // A shell, stacked under the agent (focused): the viewer stays.
+  await page.getByTestId("add-shell").click();
+  await expect(page.locator(SHOWN_TILES)).toHaveCount(3);
+  ids.shell = (await page.locator(`${SHOWN_TILES}[data-type=shell]`).getAttribute("data-tile-id"))!;
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().columns)).toEqual([[ids.agent, ids.shell], [ids.viewer]]);
+  await expectOnBody(ids.viewer);
+
+  // Type into the shell: show the card as a review, which waits for the answer.
+  const shell = tile(ids.shell);
+  await shell.locator(".term").click();
+  await page.keyboard.type("echo typed-$((6*7)); show card --review < card.json\n");
+  await expect.poll(() => screen(page, shell)).toContain("typed-42");
+
+  // The viewer follows to the new review; a real click on its pick answers it.
+  await expect.poll(() => inViewer(ids.viewer, `document.getElementById("frame").getAttribute("src") || ""`), { timeout: 15_000 }).toContain("/a/viewer-demo/");
+  await expect.poll(() => inViewer(ids.viewer, `document.getElementById("pending").textContent`)).toContain("Pick a queue");
+  // Its page as Playwright sees it: the view's own page (the window's is the renderer). The card
+  // runs in the viewer's sandboxed frame, a process of its own: the click goes to that frame.
+  const viewerPage = app.windows().find((w) => w.url() === `http://127.0.0.1:${port}/?project=viewer-demo`)!;
+  expect(viewerPage).toBeTruthy();
+  await viewerPage.frameLocator("#frame").locator('button.pick[data-key="B"]').click();
+
+  // The command prints the answer in the shell tile.
+  await expect.poll(() => screen(page, shell), { timeout: 15_000 }).toMatch(/r\d+ answered: B \(Postgres\)/);
+  await expect.poll(() => inViewer(ids.viewer, `document.getElementById("pending").textContent`)).toBe("none");
+  // The click was a use of the viewer tile, which took the focus.
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
+  // The window's page doesn't show the views over it: their pages are captured on their own.
+  await page.screenshot({ path: test.info().outputPath("answered-window.png") });
+  await viewerPage.screenshot({ path: test.info().outputPath("answered-viewer.png") });
+});
+
+test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its page; other keys do", async () => {
+  await inViewer(ids.viewer, `window.__keys = []; addEventListener("keydown", (e) => __keys.push(e.key), true); 0`);
+  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(true);
+
+  // Ctrl+Space ? shows the help over the tiles: the view steps aside; Esc (here) closes it.
+  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await expect(page.getByTestId("keys")).toBeVisible();
+  await keyInViewer(ids.viewer, "?", ["shift"]);
+  await expect(page.getByTestId("help")).toBeVisible();
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("help")).toBeHidden();
+  await expectOnBody(ids.viewer);
+  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(true);
+
+  // A key that is no command goes to the page; the prefix and its key never do.
+  await keyInViewer(ids.viewer, "q");
+  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "h", ["control"]);
+  // Ctrl+Space h: focus to the tile on the left (the shell, used last), and the keyboard with it.
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.shell);
+  await expect.poll(async () => (await view(ids.viewer))?.focused).toBe(false);
+  expect(await inViewer(ids.viewer, `__keys`)).toEqual(["q"]);
+  await page.keyboard.type("echo back-in-shell\n");
+  await expect.poll(() => screen(page, tile(ids.shell))).toContain("back-in-shell");
+});
+
+test("the viewer folds and unfolds like any tile, follows a resize, and a second viewer has its own session", async () => {
+  // Focus it with a click in its page, then fold it with its keys: the view is hidden.
+  await clickInViewer(ids.viewer, 300, 10);
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
+  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "f");
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([ids.viewer]);
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  await expect(tile(ids.viewer)).toBeHidden();
+
+  // Unfolding it from the strip: placed (and shown) again, on its body.
+  await page.locator(`[data-testid=strip-tile][data-tile-id="${ids.viewer}"]`).click();
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([]);
+  await expectOnBody(ids.viewer);
+
+  // A taller window: the view follows its body.
+  const m = await minimums(page);
+  await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2.4));
+  await expectOnBody(ids.viewer);
+
+  // Ctrl+Space v, from the viewer: a second viewer tile, stacked under it (no room beside).
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
+  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "v");
+  await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(2);
+  ids.viewer2 = (await page.locator(`${SHOWN_TILES}[data-type=viewer]`).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).find((i) => i !== ids.viewer)!;
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().columns)).toEqual([[ids.agent, ids.shell], [ids.viewer, ids.viewer2]]);
+  await expect.poll(() => inViewer(ids.viewer2, `document.getElementById("status")?.textContent`), { timeout: 15_000 }).toBe("live");
+  await expectOnBody(ids.viewer);
+  await expectOnBody(ids.viewer2);
+  // The same page and origin, but separate sessions: what one stores, the other doesn't see.
+  const [a, b] = [(await view(ids.viewer))!, (await view(ids.viewer2))!];
+  expect(a.url).toBe(b.url);
+  expect(a.partition).not.toBe(b.partition);
+  await inViewer(ids.viewer, `localStorage.setItem("probe", "first"); document.cookie = "probe=first"; 0`);
+  expect(await inViewer(ids.viewer, `localStorage.getItem("probe")`)).toBe("first");
+  expect(await inViewer(ids.viewer2, `[localStorage.getItem("probe"), document.cookie]`)).toEqual([null, ""]);
+  expect(
+    await app.evaluate(({ session }, [x, y]) => {
+      const c = (globalThis as unknown as { shojiViewerContents: (id: string) => Electron.WebContents }).shojiViewerContents;
+      return [c(x!).session !== c(y!).session, c(x!).session !== session.defaultSession, c(x!).session.isPersistent()];
+    }, [ids.viewer, ids.viewer2] as const),
+  ).toEqual([true, true, false]);
+});
+
+test("another space's viewer is hidden while that space isn't shown; closing a viewer tile ends its view", async () => {
+  const other = join(realpathSync(dir), "other-proj");
+  mkdirSync(other);
+  await page.getByTestId("space-dir").fill(other);
+  await page.getByTestId("create-space").click();
+  await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(1);
+  const otherViewer = (await page.locator(`${SHOWN_TILES}[data-type=viewer]`).getAttribute("data-tile-id"))!;
+  await expect.poll(async () => (await view(otherViewer))?.url, { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/?project=other-proj`);
+  await expectOnBody(otherViewer);
+  await expect.poll(async () => [(await view(ids.viewer))?.visible, (await view(ids.viewer2))?.visible]).toEqual([false, false]);
+
+  // Back to the first space: its viewers come back where they were; the other's goes.
+  await page.locator(`[data-testid=space]`).first().click();
+  await expectOnBody(ids.viewer);
+  await expectOnBody(ids.viewer2);
+  await expect.poll(async () => (await view(otherViewer))?.visible).toBe(false);
+
+  // Closing one (its header's ×): no question asked, and its view is gone.
+  await tile(ids.viewer2).getByTestId("close").click();
+  await expect(tile(ids.viewer2)).toHaveCount(0);
+  await expect.poll(async () => Object.keys(await views()).includes(ids.viewer2)).toBe(false);
+  await expectOnBody(ids.viewer);
+});

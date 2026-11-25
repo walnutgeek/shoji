@@ -8,6 +8,9 @@
 // A tile an agent started (`hc run` from its terminal) is placed next to that agent by rules 6 and
 // 7: visible if it fits, else folded with a badge, never folding anything or taking focus. The
 // sidebar lists the box's unplaced terminals, which you add to the shown space from there.
+// A viewer tile is a header here and, over its body, a view of its own that the main process
+// keeps on the rect this page reports (`window.shoji.viewer`): the gateway's viewer page for the
+// space's project. Keys typed in it come back through the same key map.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -33,12 +36,16 @@ declare global {
   }
 }
 
-interface TileUi {
+interface TileParts {
   el: HTMLElement;
   label: HTMLElement;
   status: HTMLElement;
   /** The agent's status (OSC 7501), as this screen shows it. */
   agent: HTMLElement;
+}
+
+interface TermUi extends TileParts {
+  kind: "terminal";
   overlay: HTMLElement;
   term: Terminal;
   fit: FitAddon;
@@ -48,7 +55,17 @@ interface TileUi {
   ended: boolean;
 }
 
-const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
+/** A viewer tile: its view covers `body`, which shows a note only while there is no page over it. */
+interface ViewerUi extends TileParts {
+  kind: "viewer";
+  body: HTMLElement;
+  /** The rect last sent for its view (JSON), so it is sent only when it moves. */
+  placed: string;
+}
+
+type TileUi = TermUi | ViewerUi;
+
+const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi } = window.shoji;
 const bar = document.getElementById("bar")!;
 const spaceList = document.getElementById("space-list")!;
 const main = document.getElementById("main")!;
@@ -89,14 +106,20 @@ const anchors: Record<string, string> = {};
 window.shojiLayout = () => layout;
 window.shojiCell = () => cell();
 
+/** A terminal tile's ui, if `id` is one. */
+function termUi(id: string | null | undefined): TermUi | undefined {
+  const t = id ? tiles.get(id) : undefined;
+  return t?.kind === "terminal" ? t : undefined;
+}
+
 tileApi.onData((id, bytes) => {
-  const t = tiles.get(id);
+  const t = termUi(id);
   // Acknowledge output once xterm has written it: that is hc's credit flow control.
   if (t) t.term.write(bytes, () => tileApi.consumed(id, bytes.byteLength));
   else tileApi.consumed(id, bytes.byteLength);
 });
 tileApi.onEnd((id, ended) => {
-  const t = tiles.get(id);
+  const t = termUi(id);
   if (!t) return;
   t.attached = false;
   if (ended.reason === "detached" || ended.reason === "closed") return;
@@ -105,14 +128,19 @@ tileApi.onEnd((id, ended) => {
 });
 // While the line is down the screen stays as it was, dimmed under a "reconnecting" overlay;
 // hc's first paint after reattaching brings it up to date.
-tileApi.onLink((id, state) => tiles.get(id)?.overlay.classList.toggle("shown", state === "reconnecting"));
+tileApi.onLink((id, state) => termUi(id)?.overlay.classList.toggle("shown", state === "reconnecting"));
 
 // The box's line: while it is down (also when the box couldn't be reached at startup, which is
 // retried like a drop), a banner says so; tiles show their own overlay as well.
 const linkBanner = document.getElementById("link")!;
+/** The box's line as last reported; viewer tiles need its gateway port. */
+let boxLink: BoxLink | null = null;
 function showLink(l: BoxLink): void {
+  boxLink = l;
   linkBanner.hidden = l.link !== "reconnecting";
   linkBanner.textContent = `Reconnecting to ${l.box}…${l.problem ? ` (${l.problem})` : ""}`;
+  for (const t of tiles.values()) if (t.kind === "viewer") viewerNote(t);
+  placeViewers();
 }
 boxApi.onLink(showLink);
 void boxApi.link().then(showLink, () => {});
@@ -184,15 +212,18 @@ function showSpace(shown: SpaceView | null, kept: SpaceView[]): void {
       continue;
     }
     tiles.delete(id);
-    delete window.shojiTerms[id];
-    if (t.attached) void tileApi.detach(id);
-    t.term.dispose();
+    if (t.kind === "viewer") viewerApi.drop(id);
+    else {
+      delete window.shojiTerms[id];
+      if (t.attached) void tileApi.detach(id);
+      t.term.dispose();
+    }
     t.el.remove();
   }
   for (const tile of want) {
     // Placement is absolute, from the layout: a tile is never moved in the DOM (that would take
     // the keyboard focus away from it).
-    update(tile, tiles.get(tile.id) ?? mount(tile));
+    update(tile, tiles.get(tile.id) ?? (tile.type === "viewer" ? mountViewer(tile) : mount(tile)));
   }
   relayout();
 }
@@ -211,6 +242,7 @@ let measured: Cell | null = null;
  */
 function cell(): Cell {
   for (const t of tiles.values()) {
+    if (t.kind !== "terminal") continue;
     try {
       const c = (t.term as unknown as { _core: { _renderService: { dimensions: { css: { cell: Cell } } } } })._core._renderService.dimensions.css.cell;
       if (c.width > 0 && c.height > 0) return { width: c.width, height: c.height };
@@ -287,7 +319,7 @@ function apply(): void {
     }
   }
   for (const tile of space?.tiles ?? []) {
-    const t = tiles.get(tile.id);
+    const t = termUi(tile.id);
     if (t && placed.has(tile.id)) activate(tile, t);
   }
   for (const [id, t] of tiles) {
@@ -298,6 +330,7 @@ function apply(): void {
     if (!placed.has(id)) t.el.style.display = "none";
   }
   main.dataset.overflow = String(g.overflow);
+  placeViewers();
   renderDividers(g.columns);
   // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
   if (layout.focus && document.hasFocus()) attention.look(layout.focus);
@@ -306,12 +339,47 @@ function apply(): void {
   if (layout.focus !== appliedFocus) {
     appliedFocus = layout.focus;
     const t = layout.focus ? tiles.get(layout.focus) : undefined;
-    if (t && !t.el.contains(document.activeElement)) {
-      // Moving the keyboard there is the window's doing, not a use of the tile.
-      focusingFromCode = true;
-      t.term.focus();
-      focusingFromCode = false;
+    if (t) giveKeyboard(t);
+  }
+}
+
+/** While a viewer's view has the keyboard: this page's own focus is then not where you type. */
+let viewerKeyboard = false;
+window.addEventListener("focus", () => (viewerKeyboard = false));
+
+/** Puts the keyboard in a tile: a terminal's xterm, or a viewer's view. The window's doing, not a use of the tile. */
+function giveKeyboard(t: TileUi): void {
+  if (t.kind === "viewer") {
+    viewerKeyboard = true;
+    viewerApi.focus(t.el.dataset.tileId!);
+    return;
+  }
+  if (!viewerKeyboard && t.el.contains(document.activeElement)) return;
+  if (viewerKeyboard) viewerApi.focus(null);
+  viewerKeyboard = false;
+  focusingFromCode = true;
+  t.term.focus();
+  focusingFromCode = false;
+}
+
+/**
+ * Keeps each viewer tile's view over its body: shown only while the tile is visible in the shown
+ * space and nothing of this page's is over it (the help).
+ */
+function placeViewers(): void {
+  for (const [id, t] of tiles) {
+    if (t.kind !== "viewer") continue;
+    const shown = t.el.dataset.visible === "true" && t.el.dataset.shown === "true" && help.hidden && boxLink?.gatewayPort != null;
+    let rect: { x: number; y: number; width: number; height: number } | null = null;
+    if (shown) {
+      const r = t.body.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) rect = { x: r.x, y: r.y, width: r.width, height: r.height };
     }
+    // The page's zoom too: the view's bounds are in window px, so a new zoom moves it.
+    const key = JSON.stringify(rect && { ...rect, zoom: window.devicePixelRatio });
+    if (key === t.placed) continue;
+    t.placed = key;
+    viewerApi.place(id, rect);
   }
 }
 
@@ -354,7 +422,7 @@ function renderStrip(): void {
         title: (shown ? "Visible" : "Folded: click to unfold") + (status ? ` · ${statusTitle(tile, status)}` : ""),
       },
       el("span", { class: "sdot", "data-status": status ?? "" }),
-      `${tile.parent ? "↳ " : ""}${tile.type} ${tile.terminal}${tile.pinned ? " ·pinned" : ""}`,
+      `${tile.parent ? "↳ " : ""}${tile.type}${tile.terminal ? ` ${tile.terminal}` : ""}${tile.pinned ? " ·pinned" : ""}`,
     );
     if (tile.parent) b.dataset.parent = tile.parent;
     if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
@@ -394,13 +462,13 @@ function userTouch(id: string): void {
   commit(touch(layout, id, now), false);
 }
 
-/** A new terminal tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the shared row too. */
-function newTile(type: "agent" | "shell"): void {
+/** A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the shared row too. */
+function newTile(type: "agent" | "shell" | "viewer"): void {
   if (!space) return hint("No space yet: create one first");
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
   const opts = { id, after: layout.focus ?? undefined };
-  void (type === "agent" ? api.addAgent(space.id, opts) : api.addShell(space.id, opts)).catch((e: Error) => {
+  void (type === "agent" ? api.addAgent(space.id, opts) : type === "viewer" ? api.addViewer(space.id, opts) : api.addShell(space.id, opts)).catch((e: Error) => {
     delete origins[id];
     report(e);
   });
@@ -679,7 +747,7 @@ function commonPrefix(xs: string[]): string {
   return p;
 }
 
-function mount(tile: TileView): TileUi {
+function mount(tile: TileView): TermUi {
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
@@ -720,14 +788,62 @@ function mount(tile: TileView): TileUi {
   root.addEventListener("paste", () => userTouch(tile.id), true);
   root.addEventListener("wheel", () => userTouch(tile.id), { capture: true, passive: true });
 
-  const t: TileUi = { el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
+  const t: TermUi = { kind: "terminal", el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
   tiles.set(tile.id, t);
   window.shojiTerms[tile.id] = term;
   return t;
 }
 
+/** A viewer tile: a header like a terminal's, and a body its view (made by the main process) covers. */
+function mountViewer(tile: TileView): ViewerUi {
+  const label = el("span", {});
+  const status = el("span", { class: "status", "data-testid": "status" });
+  const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
+  const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
+  const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
+  const body = el("div", { class: "viewer-body", "data-testid": "viewer-body" });
+  const root = el("section", { class: "tile viewer", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), body);
+  root.style.display = "none"; // until the layout places it
+  main.append(root);
+  close.onclick = () => void closeTile(tile.id);
+  foldBtn.onclick = () => userFold(tile.id);
+  root.addEventListener("pointerdown", () => userFocus(tile.id));
+  // The body is resized by the layout, and moved with the main area: the view follows it.
+  new ResizeObserver(() => placeViewers()).observe(body);
+  const t: ViewerUi = { kind: "viewer", el: root, label, status, agent, body, placed: "null" };
+  tiles.set(tile.id, t);
+  viewerNote(t);
+  return t;
+}
+
+/** What a viewer tile's body says where no page is over it. */
+function viewerNote(t: ViewerUi): void {
+  const port = boxLink?.gatewayPort;
+  t.body.textContent = boxLink === null ? "" : port == null ? "No gateway for this box." : `Loading the viewer from 127.0.0.1:${port}…`;
+}
+
+// A view's keys, focus and typing, as this page's would be for a terminal tile.
+viewerApi.onKey((_id, outcome) => {
+  if (outcome.type === "armed" || outcome.type === "waiting") keys = { armed: true };
+  else keys = idle();
+  showOutcome(outcome);
+  if (outcome.type === "command") runCommand(outcome.command);
+});
+viewerApi.onFocused((id) => {
+  viewerKeyboard = true;
+  if (!space?.tiles.some((t) => t.id === id) || layout.focus === id) return;
+  userFocus(id);
+});
+viewerApi.onUsed((id) => userTouch(id));
+
 function update(tile: TileView, t: TileUi): void {
   const parent = tile.parent ? latest?.spaces.flatMap((s) => s.tiles).find((x) => x.id === tile.parent) : undefined;
+  if (t.kind === "viewer") {
+    const project = latest?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id))?.project;
+    t.label.textContent = "viewer" + (project ? ` · ${project}` : "") + (tile.pinned ? " · pinned" : "");
+    t.el.dataset.state = "live";
+    return;
+  }
   t.label.textContent = tile.type + (tile.pinned ? " · pinned" : "") + (parent ? ` · from ${parent.terminal}` : "");
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
@@ -741,7 +857,7 @@ function update(tile: TileView, t: TileUi): void {
  * the tile is still hidden: its xterm has no size then (80x24 by default), and hc would paint the
  * screen at that size, hard-wrapping long lines. A tile folded later stays attached.
  */
-function activate(tile: TileView, t: TileUi): void {
+function activate(tile: TileView, t: TermUi): void {
   if (tile.status.state === "live" && !t.attached && !t.ended) {
     t.fit.fit();
     t.attached = true;
@@ -814,7 +930,7 @@ function showOutcome(o: Outcome): void {
 /** Runs a key command. Each counts as your use of the tile it acts on (rule 4). */
 function runCommand(c: Command): void {
   const id = layout.focus;
-  const t = id ? tiles.get(id) : undefined;
+  const t = termUi(id);
   switch (c.type) {
     case "focus": {
       const to = id ? neighbour(layout, id, c.dir) : null;
@@ -822,7 +938,6 @@ function runCommand(c: Command): void {
       return;
     }
     case "new":
-      if (c.tile === "viewer") return hint("Viewer tiles aren't built yet (ticket 12)");
       return newTile(c.tile);
     case "fold":
       if (id) userFold(id);
@@ -849,6 +964,7 @@ function runCommand(c: Command): void {
     }
     case "search":
       if (t) openFind(id!, t);
+      else if (id) hint("Search is for terminal tiles");
       return;
     case "help":
       return help.hidden ? openHelp() : closeHelp();
@@ -861,7 +977,7 @@ function runCommand(c: Command): void {
 }
 
 /** The find bar in a terminal tile: Enter finds the next match, Shift+Enter the previous, Escape closes. */
-function openFind(id: string, t: TileUi): void {
+function openFind(id: string, t: TermUi): void {
   let bar = t.el.querySelector<HTMLElement>(".find");
   if (!bar) {
     const input = el("input", { "data-testid": "find", placeholder: "Find", spellcheck: "false" }) as HTMLInputElement;
@@ -909,12 +1025,19 @@ function openHelp(): void {
   const rows = BINDINGS.map((b) => el("tr", {}, el("td", { class: "keys" }, b.keys.length > 2 ? `${b.keys[0]}–${b.keys[b.keys.length - 1]}` : b.keys.join("  ")), el("td", {}, b.help)));
   help.replaceChildren(el("h2", {}, "Ctrl+Space, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
   help.hidden = false;
+  // The help is shown over the tiles: viewer views (over this page) step aside, and the keyboard comes here for Esc.
+  placeViewers();
+  if (viewerKeyboard) {
+    viewerKeyboard = false;
+    viewerApi.focus(null);
+  }
 }
 
 function closeHelp(): void {
   help.hidden = true;
+  placeViewers();
   const t = layout.focus ? tiles.get(layout.focus) : undefined;
-  t?.term.focus();
+  if (t) giveKeyboard(t);
 }
 
 /** Closes at once, or first asks in the tile while a program other than the shell runs in it. */
@@ -925,7 +1048,7 @@ async function closeTile(id: string): Promise<void> {
     const check = await tileApi.closeCheck(id);
     // A closing tile neither reattaches nor reads its screen when its terminal ends.
     const close = () => {
-      t.ended = true;
+      if (t.kind === "terminal") t.ended = true;
       return tileApi.close(id);
     };
     if (!check.ask) return await close();
@@ -938,7 +1061,7 @@ async function closeTile(id: string): Promise<void> {
     };
     no.onclick = () => {
       ask.remove();
-      t.term.focus();
+      giveKeyboard(t);
     };
     t.el.querySelector("header")!.after(ask);
     yes.focus();

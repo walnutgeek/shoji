@@ -1,6 +1,8 @@
 // The viewer shell: sidebar of pending reviews and recent artifacts, sandboxed main frame.
 // Only this page talks to the answer API; artifacts run in an opaque-origin iframe and
 // can only postMessage. Answers are accepted solely from the frame showing the matching review.
+// `/?project=<p>` shows (and follows) only that project's artifacts and reviews: a Shoji space's
+// viewer tile opens it so for the space's project.
 export const SHELL_HTML = /* html */ `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shoji</title>
@@ -13,7 +15,7 @@ html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); f
 body { display: grid; grid-template-columns: 290px 1fr; }
 aside { background: var(--side); border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }
 .top { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--side); }
-.top b { flex: 1; letter-spacing: .04em; }
+.top b { flex: 1; letter-spacing: .04em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; }
 .top button.on { border-color: var(--accent); color: var(--accent); }
 h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 14px 12px 4px; }
@@ -50,6 +52,10 @@ iframe { border: 0; width: 100%; height: 100%; display: block; background: var(-
 <script>
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
+const project = new URLSearchParams(location.search).get("project");
+const mine = (x) => project === null || x.project === project;
+const scoped = (path) => project === null ? path : path + (path.includes("?") ? "&" : "?") + "project=" + encodeURIComponent(project);
+if (project !== null) { document.title = "Shoji · " + project; document.querySelector(".top b").textContent = "SHOJI · " + project; }
 let artifacts = [], pending = [];
 const reviews = {};            // rid -> review (state, answer)
 let current = null;            // { id, version, rid, url }
@@ -153,6 +159,7 @@ function setStatus() {
 }
 
 function onArtifact(a) {
+  if (!mine(a)) return;
   const prev = byId(a.id);
   artifacts = [a, ...artifacts.filter((x) => x.id !== a.id)];
   if (current && current.id === a.id && prev && a.versions > prev.versions) { show(a, { push: false, keepScroll: true }); return; }
@@ -160,6 +167,7 @@ function onArtifact(a) {
   if (follow && !busy) show(a); else { unseen.add(a.id); render(); }
 }
 function onReview(r) {
+  if (!mine(r)) return;
   reviews[r.rid] = { ...reviews[r.rid], ...r };
   pending = pending.filter((x) => x.rid !== r.rid);
   if (r.state === "pending") pending.push(r);
@@ -169,8 +177,8 @@ function onReview(r) {
 }
 
 async function load() {
-  artifacts = await (await fetch("/api/artifacts")).json();
-  const all = await (await fetch("/api/reviews")).json();
+  artifacts = await (await fetch(scoped("/api/artifacts"))).json();
+  const all = await (await fetch(scoped("/api/reviews"))).json();
   for (const r of all) reviews[r.rid] = r;
   pending = all.filter((r) => r.state === "pending");
   render();

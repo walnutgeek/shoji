@@ -15,6 +15,7 @@ const api: ShojiApi = {
     remove: (spaceId) => ipcRenderer.invoke("spaces:remove", spaceId),
     addShell: (spaceId, opts) => ipcRenderer.invoke("spaces:add-shell", spaceId, opts),
     addAgent: (spaceId, opts) => ipcRenderer.invoke("spaces:add-agent", spaceId, opts),
+    addViewer: (spaceId, opts) => ipcRenderer.invoke("spaces:add-viewer", spaceId, opts),
     setPinned: (tileId, pinned) => ipcRenderer.invoke("spaces:pin", tileId, pinned),
     place: (terminal, spaceId, opts) => ipcRenderer.invoke("spaces:place", terminal, spaceId, opts),
   },
@@ -34,6 +35,14 @@ const api: ShojiApi = {
     input: (id, data) => ipcRenderer.send("tile:input", id, data),
     resize: (id, size) => ipcRenderer.send("tile:resize", id, size),
     consumed: (id, bytes) => ipcRenderer.send("tile:consumed", id, bytes),
+  },
+  viewer: {
+    place: (id, rect) => ipcRenderer.send("viewer:place", id, rect),
+    focus: (id) => ipcRenderer.send("viewer:focus", id),
+    drop: (id) => ipcRenderer.send("viewer:drop", id),
+    onKey: (cb) => void ipcRenderer.on("viewer:key", (_e, id: string, outcome) => cb(id, outcome)),
+    onFocused: (cb) => void ipcRenderer.on("viewer:focused", (_e, id: string) => cb(id)),
+    onUsed: (cb) => void ipcRenderer.on("viewer:used", (_e, id: string) => cb(id)),
   },
 };
 

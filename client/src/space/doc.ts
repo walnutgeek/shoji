@@ -5,7 +5,8 @@
 // Shape (JSON, schema 1):
 //   { schema: 1,
 //     spaces: [{ id, dir, project, agent: "claude" | "pi", name?,
-//                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }] }],
+//                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }
+//                      | { id, type: "viewer", order, pinned }] }],   // a viewer has no terminal
 //     unplaced: ["t9"] }        // live terminals in no space, with no parent in one (ticket 10)
 // `terminal` is the terminal's address on this box without the box prefix (`t7`, not `box/t7`):
 // the doc lives on the box, and each client may call the box by a different name.
@@ -18,17 +19,35 @@ export const SCHEMA = 1;
 
 export type AgentKind = "claude" | "pi";
 export const AGENT_KINDS: readonly AgentKind[] = ["claude", "pi"];
-export type TileType = "agent" | "shell";
+export type TerminalTileType = "agent" | "shell";
+export type TileType = TerminalTileType | "viewer";
 
-export interface Tile {
+interface TileBase {
   id: string;
-  type: TileType;
-  /** Box-relative terminal address (`t7`). */
-  terminal: string;
   /** Position in the space's row: ascending, not necessarily contiguous. */
   order: number;
   /** Never folded automatically. */
   pinned: boolean;
+}
+
+/** A tile showing an hc terminal on the box. */
+export interface TerminalTile extends TileBase {
+  type: TerminalTileType;
+  /** Box-relative terminal address (`t7`). */
+  terminal: string;
+}
+
+/** A tile showing the gateway's viewer page for the space's project (ticket 12): no terminal behind it. */
+export interface ViewerTile extends TileBase {
+  type: "viewer";
+}
+
+export type Tile = TerminalTile | ViewerTile;
+/** A tile as `addTile` takes it: `order` comes from where it goes. */
+export type NewTile = Omit<TerminalTile, "order"> | Omit<ViewerTile, "order">;
+
+export function isTerminalTile(t: Tile): t is TerminalTile {
+  return t.type !== "viewer";
 }
 
 export interface Space {
@@ -112,16 +131,16 @@ export function spaceName(space: Pick<Space, "name" | "project">): string {
  * Adds a tile right after the tile `after` in the space's row (the tiles behind it move along),
  * or at the end of the row when `after` is not given or not in the space.
  */
-export function addTile(doc: ShojiDoc, spaceId: string, tile: Omit<Tile, "order">, after?: string): ShojiDoc {
+export function addTile(doc: ShojiDoc, spaceId: string, tile: NewTile, after?: string): ShojiDoc {
   return mapSpace(doc, spaceId, (s) => {
     const prev = after === undefined ? undefined : s.tiles.find((t) => t.id === after);
     if (!prev) {
       const order = s.tiles.reduce((max, t) => Math.max(max, t.order + 1), 0);
-      return { ...s, tiles: [...s.tiles, { ...tile, order }] };
+      return { ...s, tiles: [...s.tiles, { ...tile, order } as Tile] };
     }
     const order = prev.order + 1;
     const moved = s.tiles.map((t) => (t.order >= order ? { ...t, order: t.order + 1 } : t));
-    return { ...s, tiles: [...moved, { ...tile, order }].sort((a, b) => a.order - b.order) };
+    return { ...s, tiles: [...moved, { ...tile, order } as Tile].sort((a, b) => a.order - b.order) };
   });
 }
 
@@ -137,7 +156,8 @@ export function removeTile(doc: ShojiDoc, spaceId: string, tileId: string): Shoj
 }
 
 /**
- * Brings the doc in line with the box's terminals (all of them, in any order):
+ * Brings the doc in line with the box's terminals (all of them, in any order). Only terminal tiles
+ * count; viewer tiles (no terminal) are left where they are:
  * - a terminal in no space whose parent is a tile's terminal joins that tile's space, unpinned,
  *   right after the parent and the parent's earlier children (an agent-started tile: a sub-agent, a
  *   dev server, a test watcher). Its children follow it, also in this same change;
@@ -154,16 +174,16 @@ export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: (
     return false;
   };
   let next = doc;
-  const where = () => new Map(next.spaces.flatMap((s) => s.tiles.map((t) => [t.terminal, { space: s, tile: t }] as const)));
+  const where = () => new Map(next.spaces.flatMap((s) => s.tiles.filter(isTerminalTile).map((t) => [t.terminal, { space: s, tile: t }] as const)));
   let placed = where();
   for (const t of byNumber) {
     if (placed.has(t.terminal) || !t.parent) continue;
     const parent = placed.get(t.parent);
     if (!parent) continue;
     // After the parent and the tiles right behind it that descend from it: siblings keep their order.
-    let after = parent.tile;
+    let after: Tile = parent.tile;
     for (const x of parent.space.tiles.slice(parent.space.tiles.indexOf(parent.tile) + 1)) {
-      if (!descends(x.terminal, t.parent)) break;
+      if (!isTerminalTile(x) || !descends(x.terminal, t.parent)) break;
       after = x;
     }
     next = addTile(next, parent.space.id, { id: newId(), type: t.agent ? "agent" : "shell", terminal: t.terminal, pinned: false }, after.id);
@@ -181,8 +201,8 @@ export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: (
  * You add an unplaced terminal to a space: as a tile right after `after` (the focused tile), and
  * out of the unplaced list. A terminal already in a space, or a space that isn't there, changes nothing.
  */
-export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, tile: { id: string; type: TileType }, after?: string): ShojiDoc {
-  if (!findSpace(doc, spaceId) || doc.spaces.some((s) => s.tiles.some((t) => t.terminal === terminal))) return doc;
+export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, tile: { id: string; type: TerminalTileType }, after?: string): ShojiDoc {
+  if (!findSpace(doc, spaceId) || doc.spaces.some((s) => s.tiles.some((t) => isTerminalTile(t) && t.terminal === terminal))) return doc;
   const next = addTile(doc, spaceId, { ...tile, terminal, pinned: false }, after);
   return { ...next, unplaced: next.unplaced.filter((x) => x !== terminal) };
 }
@@ -227,7 +247,14 @@ function mapSpace(doc: ShojiDoc, spaceId: string, f: (s: Space) => Space): Shoji
 function parseSpace(s: Record<string, unknown> & Omit<Space, "tiles">): Space {
   const tiles = Array.isArray(s.tiles) ? s.tiles.filter(isTile) : [];
   const { name, ...rest } = s;
-  return { ...rest, ...(typeof name === "string" && name ? { name } : {}), tiles: tiles.map((t) => ({ ...t })).sort((a, b) => a.order - b.order) };
+  return { ...rest, ...(typeof name === "string" && name ? { name } : {}), tiles: tiles.map(parseTile).sort((a, b) => a.order - b.order) };
+}
+
+/** A copy of a stored tile; a viewer that names a terminal (it has none) reads without one. */
+function parseTile(t: Tile): Tile {
+  if (t.type !== "viewer") return { ...t };
+  const { terminal: _none, ...rest } = t as ViewerTile & { terminal?: unknown };
+  return rest;
 }
 
 function isSpace(v: unknown): v is Record<string, unknown> & Omit<Space, "tiles"> {
@@ -244,8 +271,7 @@ function isTile(v: unknown): v is Tile {
   return (
     isRecord(v) &&
     typeof v.id === "string" &&
-    (v.type === "agent" || v.type === "shell") &&
-    typeof v.terminal === "string" &&
+    (((v.type === "agent" || v.type === "shell") && typeof v.terminal === "string") || v.type === "viewer") &&
     typeof v.order === "number" &&
     typeof v.pinned === "boolean"
   );

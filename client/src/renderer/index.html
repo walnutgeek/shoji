@@ -74,6 +74,8 @@
       .tile .confirm button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; }
       .tile .term { flex: 1; min-height: 0; position: relative; }
       .tile .term > .xterm { position: absolute; inset: 2px; }
+      /* A viewer tile's body: its view (over this page) covers it; the note shows only without one. */
+      .tile .viewer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box; color: #888; text-align: center; }
       .divider { position: absolute; top: 0; bottom: 0; cursor: col-resize; }
       .divider:hover { background: #4e7bbf55; }
       #strip { display: flex; gap: 4px; align-items: center; padding: 3px 8px; background: #252526; border-top: 1px solid #333; min-height: 22px; overflow-x: auto; }

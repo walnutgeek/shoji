@@ -56,7 +56,8 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
   }
 
   async function spaces(rt?: BoxRuntime, opts: SpacesOptions = {}): Promise<BoxSpaces> {
-    const s = await BoxSpaces.open(rt ?? (await client()), { agents, ...opts });
+    // No viewer tile with each new space, unless a test asks: most count the agent's tiles.
+    const s = await BoxSpaces.open(rt ?? (await client()), { agents, viewer: false, ...opts });
     open.push(s);
     return s;
   }
@@ -77,7 +78,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(space.tiles).toEqual([expect.objectContaining({ type: "agent", pinned: true, order: 0, terminal: expect.stringMatching(/^t\d+$/) })]);
     const tile = space.tiles[0]!;
     expect(tile.address).toBe(`local/${tile.terminal}`);
-    await expect.poll(() => rt.read(tile.address)).toContain(`agent-in-${dir}`);
+    await expect.poll(() => rt.read(tile.address!)).toContain(`agent-in-${dir}`);
     expect(box.spaces()).toEqual([space]);
   });
 
@@ -148,7 +149,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const added = await box.addAgent(space.id, { id: "agent-2", after: agentId });
     expect(added).toMatchObject({ id: "agent-2", type: "agent", pinned: false, status: { state: "live" } });
     expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agentId, "agent-2", shell.id]);
-    await expect.poll(() => rt.read(added.address)).toContain(`second-agent-in-${dir}`);
+    await expect.poll(() => rt.read(added.address!)).toContain(`second-agent-in-${dir}`);
     // It closes like the space's own agent: it asks first.
     expect(await box.closeCheck("agent-2")).toMatchObject({ ask: true });
   });
@@ -177,6 +178,39 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await expect.poll(() => a.spaces()[0]?.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id]);
   });
 
+  test("a new space opens a viewer tile after its agent; viewer tiles are added, closed and removed with no terminal", async () => {
+    const rt = await client();
+    const box = await spaces(rt, { viewer: true });
+    const other = await spaces();
+    const space = await box.createSpace({ dir: project("viewer"), agent: "claude" });
+    const [agent, viewer] = space.tiles;
+    expect(space.tiles).toHaveLength(2);
+    expect(viewer).toEqual({ id: expect.any(String), type: "viewer", terminal: null, order: 1, pinned: false, address: null, status: { state: "live" }, agentStatus: null, parent: null });
+    // A viewer of its own, next to the shell: nothing runs on the box for it.
+    const shell = await box.addShell(space.id, { after: agent!.id });
+    const before = box.spaces()[0]!.tiles.length;
+    const mine = await other.addViewer(space.id, { id: "v-2", after: shell.id });
+    expect(mine).toMatchObject({ id: "v-2", type: "viewer", terminal: null });
+    await expect.poll(() => box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agent!.id, shell.id, "v-2", viewer!.id]);
+    expect(before).toBe(3);
+    // Placing the box's terminals (every client, every change) keeps both viewers, once each.
+    await new Promise((r) => setTimeout(r, 200));
+    const stored = parseDoc((await rt.getDoc(DOC_NAME)).value).spaces[0]!.tiles;
+    expect(stored.map((t) => [t.id, t.type])).toEqual([[agent!.id, "agent"], [shell.id, "shell"], ["v-2", "viewer"], [viewer!.id, "viewer"]]);
+    expect(stored[2]).not.toHaveProperty("terminal");
+    expect(box.unplaced()).toEqual([]);
+
+    expect(await box.closeCheck("v-2")).toEqual({ ask: false });
+    await box.closeTile("v-2");
+    await expect.poll(() => other.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agent!.id, shell.id, viewer!.id]);
+    expect(await rt.get(shell.address!)).toMatchObject({ state: "live" });
+    await expect(box.addViewer("nope")).rejects.toThrow(/no space/);
+
+    await box.removeSpace(space.id);
+    expect(box.spaces()).toEqual([]);
+    expect(await rt.get(agent!.address!)).toBeNull();
+  });
+
   test("renaming a space is shared; removing one ends its terminals and drops it for every client", async () => {
     const rt = await client();
     const a = await spaces(rt);
@@ -184,7 +218,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const keep = await a.createSpace({ dir: project("keep-me"), agent: "claude" });
     const gone = await a.createSpace({ dir: project("remove-me"), agent: "claude" });
     const shell = await a.addShell(gone.id);
-    const sleeping = await rt.attach(shell.address, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
+    const sleeping = await rt.attach(shell.address!, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
     sleeping.input("sleep 300\r");
 
     await b.renameSpace(keep.id, "Kept one");
@@ -193,10 +227,10 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await b.removeSpace(gone.id);
     expect(b.spaces().map((s) => s.id)).toEqual([keep.id]);
     await expect.poll(() => a.spaces().map((s) => s.id)).toEqual([keep.id]);
-    expect(await rt.get(gone.tiles[0]!.address)).toBeNull();
-    expect(await rt.get(shell.address)).toBeNull();
+    expect(await rt.get(gone.tiles[0]!.address!)).toBeNull();
+    expect(await rt.get(shell.address!)).toBeNull();
     // The other space's terminals are untouched.
-    expect(await rt.get(keep.tiles[0]!.address)).toMatchObject({ state: "live" });
+    expect(await rt.get(keep.tiles[0]!.address!)).toMatchObject({ state: "live" });
     await expect(b.removeSpace("nope")).rejects.toThrow(/no space/);
   });
 
@@ -247,16 +281,16 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const box = await spaces(rt);
     const space = await box.createSpace({ dir: project("zeta"), agent: "claude" });
     const shell = await box.addShell(space.id);
-    await expect.poll(async () => (await rt.get(shell.address))?.foreground?.name).toBeTruthy();
+    await expect.poll(async () => (await rt.get(shell.address!))?.foreground?.name).toBeTruthy();
     expect(await box.closeCheck(shell.id)).toEqual({ ask: false });
     expect(await box.closeCheck(space.tiles[0]!.id)).toEqual({ ask: true, program: "sleep" });
 
-    const a = await rt.attach(shell.address, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
+    const a = await rt.attach(shell.address!, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
     a.input("sleep 300\r");
     await expect.poll(() => box.closeCheck(shell.id)).toEqual({ ask: true, program: "sleep" });
 
     await box.closeTile(shell.id);
-    expect(await rt.get(shell.address)).toBeNull();
+    expect(await rt.get(shell.address!)).toBeNull();
     expect(box.spaces()[0]!.tiles.map((t) => t.id)).toEqual([space.tiles[0]!.id]);
   });
 
@@ -272,7 +306,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(await again.closeCheck(id)).toEqual({ ask: false });
     await again.closeTile(id);
     expect(again.spaces()[0]!.tiles).toEqual([]);
-    expect(await rt.get(space.tiles[0]!.address)).toBeNull();
+    expect(await rt.get(space.tiles[0]!.address!)).toBeNull();
   });
 
   test("a program that ends before the box answers `run` still shows as finished", async () => {
@@ -302,7 +336,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
 
     let changes = 0;
     box.onChange(() => changes++);
-    const a = await rt.attach(agent().address, { cols: 80, rows: 24 }, { onData: () => {}, onEnd: () => {} });
+    const a = await rt.attach(agent().address!, { cols: 80, rows: 24 }, { onData: () => {}, onEnd: () => {} });
     a.input("working\r");
     await expect.poll(() => agent().agentStatus?.state).toBe("working");
     expect(changes).toBeGreaterThan(0);
@@ -346,8 +380,8 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       const box = await spaces(rt, { agents: { claude: RUNNER }, ...opts });
       const space = await box.createSpace({ dir: project(name), agent: "claude" });
       const agent = space.tiles[0]!;
-      await expect.poll(() => rt.read(agent.address)).toContain("runner-ready");
-      const line = await rt.attach(agent.address, { cols: 120, rows: 30 }, { onData() {}, onEnd() {} });
+      await expect.poll(() => rt.read(agent.address!)).toContain("runner-ready");
+      const line = await rt.attach(agent.address!, { cols: 120, rows: 30 }, { onData() {}, onEnd() {} });
       return { rt, box, space, agent, type: (cmd: string) => line.input(`${cmd}\r`) };
     }
     const tilesOf = (box: BoxSpaces, spaceId: string) => box.spaces().find((s) => s.id === spaceId)!.tiles;
@@ -361,7 +395,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       const [first, child, last] = tilesOf(box, space.id);
       expect([first!.id, last!.id]).toEqual([agent.id, shell.id]);
       expect(child).toMatchObject({ type: "shell", pinned: false, parent: agent.id, status: { state: "live" } });
-      await expect.poll(() => rt.read(child!.address)).toContain("dev-server-up");
+      await expect.poll(() => rt.read(child!.address!)).toContain("dev-server-up");
       // Its program runs directly, not under a shell: closing it asks first.
       await expect.poll(() => box.closeCheck(child!.id), { timeout: 5000 }).toMatchObject({ ask: true });
       await expect.poll(() => tilesOf(other, space.id).map((t) => t.id)).toEqual([agent.id, child!.id, shell.id]);

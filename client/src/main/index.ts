@@ -10,6 +10,7 @@
 //                  (default: the installed `shoji gateway --supervise`), or "off"
 //   SHOJI_GATEWAY_PORT        the gateway's port on the box (default 7717)
 //   SHOJI_GATEWAY_LOCAL_PORT  the local end of its forward on the ssh line (default: a free port)
+//   SHOJI_SPACE_VIEWER  "off": a new space opens its agent tile only, no viewer tile (tests)
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -23,6 +24,8 @@ import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway
 import type { BoxLink, BoxState } from "../shared/api";
 import { configDir, loadClientState, saveClientState, type ClientState } from "./client-state";
 import { parseLayout, type ClientLayout } from "../layout/engine";
+import { viewerUrl, type Rect } from "../viewer/view";
+import { Viewers } from "./viewers";
 
 const box = process.env.SHOJI_BOX || "local";
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
@@ -52,6 +55,15 @@ let spaces: Promise<BoxSpaces> | null = null;
 /** Attached terminal tiles, by tile id. */
 const attachments = new Map<string, Attachment>();
 const watchers = new Set<WebContents>();
+/** Each window's viewer tiles (`WebContentsView`s), by the window's renderer. */
+const viewers = new Map<WebContents, Viewers>();
+/** The latest placement asked for each viewer tile: an older one still looking up its page is dropped. */
+const placing = new Map<string, number>();
+// For the e2e tests: each window's viewer views, and a view's page by its tile id.
+Object.assign(globalThis as object, {
+  shojiViewers: () => Object.assign({}, ...[...viewers.values()].map((v) => v.info())),
+  shojiViewerContents: (tileId: string) => [...viewers.values()].map((v) => v.contents(tileId)).find(Boolean),
+});
 // For the e2e tests: which tiles this window holds an attachment for.
 (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached = () => [...attachments.keys()];
 /** This client's layouts of the box's spaces, saved to `<config>/<box>.json` shortly after each change. */
@@ -111,10 +123,13 @@ function boxRuntime(): Promise<BoxRuntime> {
 function boxSpaces(): Promise<BoxSpaces> {
   const rtP = boxRuntime();
   spaces ??= rtP.then(async (rt) => {
-    const s = await BoxSpaces.open(rt, { agents });
+    const s = await BoxSpaces.open(rt, { agents, viewer: process.env.SHOJI_SPACE_VIEWER !== "off" });
     s.onChange(() => {
       const state = stateOf(s);
       for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+      // A closed viewer tile (here or by another client) takes its view with it.
+      const ids = new Set(state.spaces.flatMap((x) => x.tiles.filter((t) => t.type === "viewer").map((t) => t.id)));
+      for (const v of viewers.values()) v.keep(ids);
     });
     return s;
   });
@@ -130,8 +145,12 @@ function stateOf(s: BoxSpaces): BoxState {
   return { box, spaces: s.spaces(), unplaced: s.unplaced() };
 }
 
+/** A terminal tile's view (a viewer tile has no terminal to attach or read). */
 function tileOf(s: BoxSpaces, tileId: string) {
-  for (const space of s.spaces()) for (const t of space.tiles) if (t.id === tileId) return t;
+  for (const space of s.spaces()) for (const t of space.tiles) if (t.id === tileId) {
+    if (!t.address) throw new Error(`tile ${tileId} has no terminal`);
+    return { ...t, address: t.address };
+  }
   throw new Error(`no tile ${tileId}`);
 }
 
@@ -143,12 +162,49 @@ function createWindow(): BrowserWindow {
     backgroundColor: "#1e1e1e",
     webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), sandbox: true, contextIsolation: true },
   });
+  const renderer = win.webContents;
+  const send = (channel: string, ...args: unknown[]) => {
+    if (!renderer.isDestroyed()) renderer.send(channel, ...args);
+  };
+  viewers.set(renderer, new Viewers(win, {
+    key: (tileId, outcome) => send("viewer:key", tileId, outcome),
+    focused: (tileId) => send("viewer:focused", tileId),
+    used: (tileId) => send("viewer:used", tileId),
+  }));
+  win.on("closed", () => viewers.delete(renderer));
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(join(import.meta.dirname, "../renderer/index.html"));
   return win;
 }
 
 ipcMain.handle("box:link", async () => linkOf(await boxRuntime()));
+
+/** The page a viewer tile shows: the viewer for its space's project, through the gateway's local port. Null without a gateway. */
+async function viewerTarget(tileId: string): Promise<{ url: string; port: number } | null> {
+  const s = await boxSpaces();
+  const space = s.spaces().find((x) => x.tiles.some((t) => t.id === tileId && t.type === "viewer"));
+  const port = (await boxRuntime()).gatewayPort;
+  return space && port ? { url: viewerUrl(port, space.project), port } : null;
+}
+
+ipcMain.on("viewer:place", (e, tileId: string, rect: Rect | null) => {
+  const v = viewers.get(e.sender);
+  if (!v) return;
+  const n = (placing.get(tileId) ?? 0) + 1;
+  placing.set(tileId, n);
+  if (!rect) return v.place(tileId, null, null);
+  void viewerTarget(tileId).then(
+    (target) => {
+      if (placing.get(tileId) === n) v.place(tileId, rect, target);
+    },
+    () => {},
+  );
+});
+ipcMain.on("viewer:focus", (e, tileId: string | null) => viewers.get(e.sender)?.focus(tileId));
+ipcMain.on("viewer:drop", (e, tileId: string) => {
+  placing.delete(tileId);
+  viewers.get(e.sender)?.drop(tileId);
+});
 ipcMain.handle("spaces:state", async (e) => {
   const s = await boxSpaces();
   const sender = e.sender;
@@ -178,6 +234,9 @@ ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, opts: { size?: Si
 });
 ipcMain.handle("spaces:add-agent", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
   await (await boxSpaces()).addAgent(spaceId, opts);
+});
+ipcMain.handle("spaces:add-viewer", async (_e, spaceId: string, opts: { id?: string; after?: string } = {}) => {
+  await (await boxSpaces()).addViewer(spaceId, opts);
 });
 ipcMain.handle("spaces:pin", async (_e, tileId: string, pinned: boolean) => {
   await (await boxSpaces()).setPinned(tileId, pinned);

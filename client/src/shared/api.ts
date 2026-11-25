@@ -4,8 +4,10 @@ import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
+import type { Outcome } from "../keys/keymap";
+import type { Rect } from "../viewer/view";
 
-export type { AgentKind, ClientLayout, CloseCheck, SpaceView, UnplacedView };
+export type { AgentKind, ClientLayout, CloseCheck, Outcome, Rect, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -53,6 +55,8 @@ export interface SpacesApi {
   addShell(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
   /** Another of the space's agent as a new tile (unpinned), placed like `addShell`. */
   addAgent(spaceId: string, opts?: { size?: Size; id?: string; after?: string }): Promise<void>;
+  /** A viewer tile (the gateway's viewer page for the space's project), placed like `addShell`. */
+  addViewer(spaceId: string, opts?: { id?: string; after?: string }): Promise<void>;
   /** Pins or unpins a tile in the shared doc. */
   setPinned(tileId: string, pinned: boolean): Promise<void>;
   /** Adds an unplaced terminal (`t9`) to a space as a tile, with `id` and `after` as for `addShell`. */
@@ -86,9 +90,29 @@ export interface TileApi {
   consumed(tileId: string, bytes: number): void;
 }
 
+/**
+ * Viewer tiles: each shows its page in a view of its own over the window, which the main process
+ * keeps where the renderer says the tile's body is. Its key presses come back through the key map.
+ */
+export interface ViewerApi {
+  /** Puts the tile's view over `rect` (CSS px in this window), loading its page the first time; null hides it. */
+  place(tileId: string, rect: Rect | null): void;
+  /** Gives the keyboard to the tile's view, or (null) back to this window's page. */
+  focus(tileId: string | null): void;
+  /** Ends the tile's view. */
+  drop(tileId: string): void;
+  /** A key press in a view that the key map took: show it and run its command, as for a key typed here. */
+  onKey(cb: (tileId: string, outcome: Outcome) => void): void;
+  /** A view took the keyboard (you clicked in it). */
+  onFocused(cb: (tileId: string) => void): void;
+  /** You typed in a view. */
+  onUsed(cb: (tileId: string) => void): void;
+}
+
 export interface ShojiApi {
   box: BoxApi;
   spaces: SpacesApi;
   tile: TileApi;
   layout: LayoutApi;
+  viewer: ViewerApi;
 }

@@ -1,0 +1,191 @@
+// Viewer tiles in the window: one `WebContentsView` per viewer tile, each with its own in-memory
+// session partition, loading the gateway's viewer page for the space's project. The renderer lays
+// tiles out and tells this where each viewer tile's body is (or that it is hidden: folded, another
+// space, the help shown over it); this keeps the view on that rect.
+//
+// Key presses in a view go to its page, not to the renderer, so each goes through Shoji's key map
+// here first (`before-input-event`): the Ctrl+Space prefix and the key after it never reach the
+// page, and their outcome is sent to the renderer, which runs the command as for any tile.
+import { BrowserWindow, shell, WebContentsView, type WebContents } from "electron";
+import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
+import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
+
+/** What the renderer is told about its viewer tiles. */
+export interface ViewerEvents {
+  /** A key press the key map took (the prefix, a command, ...): the renderer shows and runs it. */
+  key(tileId: string, outcome: Outcome): void;
+  /** You clicked in the view, which took the keyboard: it is now the focused tile. */
+  focused(tileId: string): void;
+  /** You typed or clicked in the view: a use of the tile (rule 4). */
+  used(tileId: string): void;
+}
+
+interface Viewer {
+  view: WebContentsView;
+  url: string;
+  port: number;
+  retry: ReturnType<typeof setTimeout> | null;
+}
+
+/** A page that couldn't load (the gateway not up yet, the line down) is tried again this often. */
+const RETRY_MS = 1000;
+
+export class Viewers {
+  private views = new Map<string, Viewer>();
+  /** One keyboard: the prefix armed in one view carries to the next key in any. */
+  private keys: KeyState = idle();
+  /**
+   * Where the keyboard should be: a viewer tile's view, or (null) the renderer. Only your click in
+   * a view, or the renderer asking, moves it there: a view that takes focus by itself (a page
+   * loading) gives it back, so it never takes the keyboard from the tile you were typing in.
+   */
+  private keyboard: string | null = null;
+  private closed = false;
+
+  constructor(
+    private readonly win: BrowserWindow,
+    private readonly events: ViewerEvents,
+  ) {
+    // The renderer reloading: its viewer tiles are placed again once it is back.
+    win.webContents.on("did-start-loading", () => {
+      for (const v of this.views.values()) v.view.setVisible(false);
+    });
+    win.on("closed", () => this.close());
+    win.webContents.on("focus", () => (this.keyboard = null));
+  }
+
+  /** Shows the tile's view at `rect` (renderer CSS px), loading `url`; a null rect hides it. */
+  place(tileId: string, rect: Rect | null, target: { url: string; port: number } | null): void {
+    if (this.closed) return;
+    let v = this.views.get(tileId);
+    if (!rect || !target) {
+      v?.view.setVisible(false);
+      return;
+    }
+    if (!v) v = this.make(tileId, target);
+    else if (v.url !== target.url) {
+      v.url = target.url;
+      v.port = target.port;
+      this.load(v);
+    }
+    const zoom = this.win.webContents.getZoomFactor();
+    // The page sees the same CSS px as the renderer, so the viewer's 640 px minimum holds at any zoom.
+    if (v.view.webContents.getZoomFactor() !== zoom) v.view.webContents.setZoomFactor(zoom);
+    v.view.setBounds(viewBounds(rect, zoom));
+    v.view.setVisible(true);
+  }
+
+  /** Gives the keyboard to the tile's view, or (null) back to the renderer. */
+  focus(tileId: string | null): void {
+    if (this.closed) return;
+    const v = tileId ? this.views.get(tileId) : undefined;
+    this.keyboard = v ? tileId : null;
+    if (v) v.view.webContents.focus();
+    else this.win.webContents.focus();
+  }
+
+  /** Ends the tile's view (the tile was closed, or the renderer let it go). */
+  drop(tileId: string): void {
+    const v = this.views.get(tileId);
+    if (!v) return;
+    this.views.delete(tileId);
+    if (v.retry) clearTimeout(v.retry);
+    if (!this.win.isDestroyed()) this.win.contentView.removeChildView(v.view);
+    if (!v.view.webContents.isDestroyed()) v.view.webContents.close();
+  }
+
+  /** Ends the views of tiles no longer in any space. */
+  keep(tileIds: ReadonlySet<string>): void {
+    for (const id of [...this.views.keys()]) if (!tileIds.has(id)) this.drop(id);
+  }
+
+  /** For the e2e tests: each view, by tile id. */
+  info(): Record<string, { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean }> {
+    return Object.fromEntries(
+      [...this.views].map(([id, v]) => [
+        id,
+        { url: v.view.webContents.getURL(), visible: v.view.getVisible(), bounds: v.view.getBounds(), partition: partitionOf(id), zoom: v.view.webContents.getZoomFactor(), focused: v.view.webContents.isFocused() },
+      ]),
+    );
+  }
+
+  /** The view's page, for the e2e tests. */
+  contents(tileId: string): WebContents | undefined {
+    return this.views.get(tileId)?.view.webContents;
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const id of [...this.views.keys()]) this.drop(id);
+  }
+
+  private make(tileId: string, target: { url: string; port: number }): Viewer {
+    const view = new WebContentsView({
+      webPreferences: { partition: partitionOf(tileId), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    view.setBackgroundColor("#1e1e1e");
+    view.setVisible(false);
+    const v: Viewer = { view, url: target.url, port: target.port, retry: null };
+    const wc = view.webContents;
+    // The page stays on the gateway; links elsewhere open in the everyday browser, never in here.
+    wc.on("will-navigate", (e, url) => {
+      if (onGateway(url, v.port)) return;
+      e.preventDefault();
+      openOutside(url);
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+      openOutside(url);
+      return { action: "deny" };
+    });
+    wc.on("did-fail-load", (_e, code, _desc, _url, isMainFrame) => {
+      // -3: aborted (a newer navigation took over), not a failure.
+      if (!isMainFrame || code === -3 || this.closed) return;
+      if (v.retry) clearTimeout(v.retry);
+      v.retry = setTimeout(() => {
+        v.retry = null;
+        if (this.views.get(tileId) === v) this.load(v);
+      }, RETRY_MS);
+    });
+    wc.on("before-input-event", (e, input) => {
+      const k = keyPressOf(input);
+      if (!k) return;
+      const r = press(this.keys, k);
+      this.keys = r.state;
+      if (r.outcome.consume) {
+        e.preventDefault();
+        this.events.key(tileId, r.outcome);
+      } else this.events.used(tileId);
+    });
+    wc.on("before-mouse-event", (_e, mouse) => {
+      if (mouse.type !== "mouseDown") return;
+      if (this.keyboard !== tileId) {
+        this.keyboard = tileId;
+        this.events.focused(tileId);
+      } else this.events.used(tileId);
+    });
+    wc.on("focus", () => {
+      if (this.keyboard === tileId) return;
+      const back = this.keyboard ? this.views.get(this.keyboard) : undefined;
+      if (back) back.view.webContents.focus();
+      else this.win.webContents.focus();
+    });
+    // The keyboard leaving the view cancels an armed prefix, as leaving the window does.
+    wc.on("blur", () => {
+      if (!this.keys.armed) return;
+      this.keys = cancel(this.keys);
+      this.events.key(tileId, { type: "cancelled", consume: true });
+    });
+    this.win.contentView.addChildView(view);
+    this.views.set(tileId, v);
+    this.load(v);
+    return v;
+  }
+
+  private load(v: Viewer): void {
+    v.view.webContents.loadURL(v.url).catch(() => {}); // a failure comes through did-fail-load
+  }
+}
+
+function openOutside(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
+}

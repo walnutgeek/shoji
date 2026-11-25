@@ -70,6 +70,13 @@ The terminal runtime is herdr-core (`hc`), behind the runtime adapter ([ADR 0001
 - **Viewer tile**:
   - A `WebContentsView` with its own session partition, loading the step 1 viewer page with `?project=<space project>` through the forwarded gateway port.
   - The page keeps its sidebar, follow mode and history in step 2. Moving that chrome into the strip and badges is step 3.
+  - **How** (built in ticket 12):
+    - **In the doc** a viewer tile is `{id, type: "viewer", order, pinned}`, with no terminal. Placement (`placeTerminals`) only looks at terminal tiles, so it never moves, drops or duplicates a viewer. Creating a space adds one right after the pinned agent. `Ctrl+Space v` adds one next to the focused tile, and closing one asks nothing and ends nothing on the box.
+    - **The page:** `?project=<p>` makes the viewer list and follow only that project's artifacts and reviews (`GET /api/artifacts?project=`, `/api/reviews?project=`). Its title becomes `SHOJI · <p>`.
+    - **The view** (`client/src/main/viewers.ts`): the main process makes one per viewer tile, with an in-memory partition `shoji-viewer-<tile id>` (nothing on disk, and nothing shared with the browser or with another viewer tile). The view stays on the gateway's origin: other links open in the everyday browser. A page that fails to load, because the gateway isn't up yet or the line is down, is retried every second. Once it has loaded, the page reconnects its own feed.
+    - **Layout:** the renderer reports the rect of each viewer tile's body, or null when the tile is folded, in another space, or under the help. The view follows that rect at the window's zoom, and the page gets the same zoom, so its 640 CSS px minimum holds.
+    - **Keys:** a view's key presses go through the same key map in the main process (`before-input-event`). The prefix and the key after it are stopped there and run in the renderer; every other key reaches the page.
+    - **Focus:** clicking in a view focuses its tile. A view that takes the keyboard by itself (a page loading) gives it straight back, so it never takes the keyboard from the tile you were typing in.
 - **Close** removes the tile and ends its hc terminal. If a program other than the shell is still running, it asks first.
 - **Fold** hides a tile without ending it.
 - **A finished terminal** (its program exited) stays as a tile showing the exit status until you close it.

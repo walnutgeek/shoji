@@ -154,11 +154,20 @@ test("prefix + / searches the focused terminal: the find bar selects the match, 
   expect((await screen(ids.s2)).split("needle-42").length).toBe(before);
 });
 
-test("prefix + v says viewer tiles aren't there yet, and adds nothing; prefix + ? lists the keys", async () => {
+test("prefix + v makes a viewer tile next to the focused one, which prefix + x closes at once; prefix + ? lists the keys", async () => {
   const n = (await tileIds()).length;
-  await prefix("v");
-  await expect(page.getByTestId("keys")).toContainText(/viewer/i);
+  const viewer = await added("v");
+  await expect(tile(viewer)).toHaveAttribute("data-type", "viewer");
+  await expect.poll(focused).toBe(viewer);
+  // Its page's view (this spec runs no gateway, so the page itself doesn't load); closing ends it.
+  const views = () => app.evaluate(() => Object.keys((globalThis as unknown as { shojiViewers: () => object }).shojiViewers()));
+  await expect.poll(views).toEqual([viewer]);
+  await prefix("x");
+  await expect(tile(viewer)).toHaveCount(0);
+  await expect.poll(views).toEqual([]);
   expect((await tileIds()).length).toBe(n);
+  await expect.poll(focused).toBe(ids.s2);
+  await expect.poll(keyboardIn).toBe(ids.s2);
   await prefix("?");
   const help = page.getByTestId("help");
   await expect(help).toBeVisible();
@@ -194,7 +203,7 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   const rt = await connectBox("local", { kind: "local", command: (hc as { path: string }).path, env: scratchHcEnv(process.env, join(dir, "hc")) });
   const other = join(realpathSync(dir), "other-project");
   mkdirSync(other);
-  const spaces = await BoxSpaces.open(rt, { agents: { claude: ["sh", "-c", "echo second-space; exec sleep 600"] } });
+  const spaces = await BoxSpaces.open(rt, { agents: { claude: ["sh", "-c", "echo second-space; exec sleep 600"] }, viewer: false });
   try {
     await spaces.createSpace({ dir: other, agent: "claude" });
   } finally {

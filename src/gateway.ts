@@ -181,10 +181,13 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       // `home` tells a gateway starting up whether the one already on its port shares its store.
       if (p === "/api/health") return json({ ok: true, home: opts.home });
       if (p === "/api/artifacts" && req.method === "POST") return create(await req.json().catch(() => null) as CreateBody);
-      if (p === "/api/artifacts") return json(store.list().map((m) => ({ ...m, url: urlOf(m) })));
+      // `?project=` lists one project's only: a space's viewer tile shows its own project.
+      const project = url.searchParams.get("project");
+      const ofProject = (x: { project: string }) => project === null || x.project === project;
+      if (p === "/api/artifacts") return json(store.list().filter(ofProject).map((m) => ({ ...m, url: urlOf(m) })));
       if (p === "/api/reviews") {
         const state = url.searchParams.get("state") as Review["state"] | null;
-        return json(store.reviews(state ?? undefined).map(({ options, ...r }) => r));
+        return json(store.reviews(state ?? undefined).filter(ofProject).map(({ options, ...r }) => r));
       }
       let m = /^\/api\/reviews\/(r\d+)\/answer$/.exec(p);
       if (m && req.method === "POST") return answer(m[1]!, await req.json().catch(() => null));

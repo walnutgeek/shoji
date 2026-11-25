@@ -209,3 +209,16 @@ test("a request cannot choose the program the gateway runs", async () => {
   const { Store } = await import("../src/store");
   expect(new Store(home).review(json.rid)!.herdr).toEqual(target);
 });
+
+test("artifacts and reviews can be listed for one project (a space's viewer tile)", async () => {
+  const a = await post("/api/artifacts", { kind: "card", project: "api", slug: "storage", review: true, payload: card });
+  const b = await post("/api/artifacts", { kind: "card", project: "web", slug: "theme", review: true, payload: card });
+  const arts = async (q: string) => ((await (await fetch(`${base}/api/artifacts${q}`)).json()) as any[]).map((x) => x.id).sort();
+  const revs = async (q: string) => ((await (await fetch(`${base}/api/reviews${q}`)).json()) as any[]).map((x) => x.rid).sort();
+  expect(await arts("")).toEqual(["api/storage", "web/theme"]);
+  expect(await arts("?project=api")).toEqual(["api/storage"]);
+  expect(await arts("?project=nothing")).toEqual([]);
+  expect(await revs("?project=web")).toEqual([b.json.rid]);
+  expect(await revs("?state=pending&project=api")).toEqual([a.json.rid]);
+  expect(await revs("?state=answered&project=api")).toEqual([]);
+});

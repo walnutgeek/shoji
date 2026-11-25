@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type BoxTerminal, type ShojiDoc } from "../src/space/doc";
+import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -125,6 +125,39 @@ describe("the shoji doc", () => {
   });
 });
 
+describe("viewer tiles", () => {
+  test("a viewer tile has no terminal, and round-trips through JSON", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = addTile(doc, "s1", { id: "v", type: "viewer", pinned: false });
+    expect(doc.spaces[0]!.tiles[1]).toEqual({ id: "v", type: "viewer", order: 1, pinned: false });
+    expect(parseDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+  });
+
+  test("a viewer tile that names a terminal reads without it; an unknown tile type is dropped", () => {
+    const doc = parseDoc({
+      schema: 1,
+      spaces: [{ id: "s1", dir: "/d", project: "d", agent: "pi", tiles: [{ id: "v", type: "viewer", terminal: "t1", order: 0, pinned: false }, { id: "z", type: "zork", order: 1, pinned: false }] }],
+    });
+    expect(doc.spaces[0]!.tiles).toEqual([{ id: "v", type: "viewer", order: 0, pinned: false }]);
+  });
+
+  test("placing terminals never drops, duplicates or moves a viewer tile, and a child goes after its parent past it", () => {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = addTile(doc, "s1", { id: "v", type: "viewer", pinned: false });
+    doc = addTile(doc, "s1", { id: "w", type: "viewer", pinned: false });
+    const terms: BoxTerminal[] = [{ terminal: "t1", parent: null, live: true, agent: true }];
+    expect(placeTerminals(doc, terms, () => "x")).toBe(doc);
+    let n = 0;
+    const out = placeTerminals(doc, [...terms, { terminal: "t2", parent: "t1", live: true, agent: false }, { terminal: "t3", parent: "t1", live: true, agent: false }, { terminal: "t4", parent: null, live: true, agent: false }], () => `n${++n}`);
+    expect(out.spaces[0]!.tiles.map((t) => t.id)).toEqual(["a", "n1", "n2", "v", "w"]);
+    expect(out.unplaced).toEqual(["t4"]);
+    expect(placeTerminals(out, [...terms, { terminal: "t2", parent: "t1", live: true, agent: false }, { terminal: "t3", parent: "t1", live: true, agent: false }, { terminal: "t4", parent: null, live: true, agent: false }], () => "y")).toBe(out);
+    expect(placeUnplaced(out, "t4", "s1", { id: "m", type: "shell" }, "w").spaces[0]!.tiles.map((t) => t.id)).toEqual(["a", "n1", "n2", "v", "w", "m"]);
+  });
+});
+
 describe("terminals agents start, and the unplaced list", () => {
   /** Space s1 with the agent a on t1 and a shell b on t2; s2 with its agent on t3. */
   function box(): ShojiDoc {
@@ -138,7 +171,7 @@ describe("terminals agents start, and the unplaced list", () => {
   const known = [term("t1"), term("t2"), term("t3")];
   let n = 0;
   const newId = () => `n${++n}`;
-  const row = (doc: ShojiDoc, s = "s1") => doc.spaces.find((x) => x.id === s)!.tiles.map((t) => [t.terminal, t.order]);
+  const row = (doc: ShojiDoc, s = "s1") => doc.spaces.find((x) => x.id === s)!.tiles.map((t) => [(t as TerminalTile).terminal, t.order]);
 
   test("a terminal started from a tile's terminal joins that tile's space right after it, unpinned", () => {
     const doc = placeTerminals(box(), [...known, term("t5", "t1")], newId);
@@ -150,7 +183,7 @@ describe("terminals agents start, and the unplaced list", () => {
 
   test("one that runs an agent's program is an agent tile", () => {
     const doc = placeTerminals(box(), [...known, term("t5", "t3", { agent: true })], newId);
-    expect(doc.spaces[1]!.tiles.map((t) => [t.terminal, t.type, t.pinned])).toEqual([["t3", "agent", true], ["t5", "agent", false]]);
+    expect(doc.spaces[1]!.tiles.map((t) => [(t as TerminalTile).terminal, t.type, t.pinned])).toEqual([["t3", "agent", true], ["t5", "agent", false]]);
   });
 
   test("siblings keep the order they started in; a child of a child goes right after its parent", () => {
@@ -198,7 +231,7 @@ describe("terminals agents start, and the unplaced list", () => {
   test("adding an unplaced terminal to a space by hand: after the given tile, and out of the list", () => {
     const doc = { ...box(), unplaced: ["t8", "t9"] };
     const out = placeUnplaced(doc, "t9", "s1", { id: "mine", type: "shell" }, "a");
-    expect(out.spaces[0]!.tiles.map((t) => [t.id, t.terminal, t.pinned])).toEqual([["a", "t1", true], ["mine", "t9", false], ["b", "t2", false]]);
+    expect(out.spaces[0]!.tiles.map((t) => [t.id, (t as TerminalTile).terminal, t.pinned])).toEqual([["a", "t1", true], ["mine", "t9", false], ["b", "t2", false]]);
     expect(out.unplaced).toEqual(["t8"]);
     // Already in a space (another client was first), or no such space: nothing changes.
     expect(placeUnplaced(out, "t9", "s2", { id: "again", type: "shell" })).toBe(out);

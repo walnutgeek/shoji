@@ -128,3 +128,27 @@ test.skipIf(!enabled)("after an outage the main area reloads instead of keeping 
   const frame = await artifactFrame("/outage/");
   await frame.waitForFunction(() => document.body.textContent?.includes("Pick a queue"), { timeout: 10_000 });
 }, 30_000);
+
+test.skipIf(!enabled)("?project= shows only that project's artifacts and reviews, and follows only its new ones", async () => {
+  const web = await browser.newPage();
+  try {
+    await post({ kind: "card", project: "web", slug: "old-web", payload: card });
+    await web.goto(base + "/?project=web");
+    await web.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+    // Only web's, from the start: api's earlier artifacts and pending reviews aren't listed.
+    await web.waitForFunction(() => !!document.querySelector('#recent .item[data-id="web/old-web"]'));
+    expect(await web.$$eval("#recent .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id))).toEqual(["web/old-web"]);
+    expect(await web.$eval("#pending", (e) => e.textContent)).toBe("none");
+    expect(await web.title()).toBe("Shoji · web");
+
+    // Another project's new review neither shows nor is followed; this project's is.
+    await post({ kind: "card", project: "api", slug: "elsewhere", review: true, payload: card });
+    const { rid } = await post({ kind: "card", project: "web", slug: "mine", review: true, payload: card });
+    await web.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/web/mine/"));
+    await web.waitForFunction((rid) => document.getElementById("pending")?.textContent?.includes(rid), {}, rid);
+    expect(await web.$$eval("#pending .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id))).toEqual(["web/mine"]);
+    expect(await web.$$eval("#recent .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id).sort())).toEqual(["web/mine", "web/old-web"]);
+  } finally {
+    await web.close();
+  }
+}, 15_000);

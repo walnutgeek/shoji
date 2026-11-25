@@ -65,7 +65,7 @@ async function report(tileId: string, state: string, message = ""): Promise<void
   const t = (await spaces()).flatMap((s) => s.tiles).find((x) => x.id === tileId)!;
   let a = lines.get(tileId);
   if (!a) {
-    a = await rt.attach(t.address, { cols: 120, rows: 30 }, { onData: () => {}, onEnd: () => {} });
+    a = await rt.attach(t.address!, { cols: 120, rows: 30 }, { onData: () => {}, onEnd: () => {} });
     lines.set(tileId, a);
   }
   a.input(`${state}${message ? ` ${message}` : ""}\r`);

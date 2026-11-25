@@ -7,16 +7,23 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type Tile } from "./doc";
+import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { completeDir, resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
 export type TileStatus = { state: "live" } | { state: "finished"; reason: string | null; exitCode: number | null } | { state: "missing" };
 
-export interface TileView extends Tile {
-  /** The box-qualified terminal address (`box/t7`), for attaching. */
-  address: TerminalAddress;
+export interface TileView {
+  id: string;
+  type: TileType;
+  /** Box-relative terminal address (`t7`); null for a viewer tile, which has no terminal. */
+  terminal: string | null;
+  order: number;
+  pinned: boolean;
+  /** The box-qualified terminal address (`box/t7`), for attaching; null for a viewer tile. */
+  address: TerminalAddress | null;
+  /** A viewer tile is always live. */
   status: TileStatus;
   /**
    * What the program in the tile reports about itself (OSC 7501): an agent's status. Null for a
@@ -54,6 +61,8 @@ export interface SpacesOptions {
    * client that started it may be about to add it as a tile, between `run` and its doc write.
    */
   settleMs?: number;
+  /** Whether a new space opens a viewer tile after its agent (default true, as the spec says). */
+  viewer?: boolean;
 }
 
 export type CloseCheck = { ask: false } | { ask: true; program: string };
@@ -78,6 +87,7 @@ export class BoxSpaces {
   private readonly agents: Record<AgentKind, string[]>;
   private readonly newId: () => string;
   private readonly settleMs: number;
+  private readonly withViewer: boolean;
   /** Terminals that just started, kept out of the unplaced list until they settle. */
   private settling = new Map<TerminalAddress, ReturnType<typeof setTimeout>>();
   private placeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -91,6 +101,7 @@ export class BoxSpaces {
     this.agents = { ...DEFAULT_AGENTS, ...options.agents };
     this.newId = options.newId ?? (() => randomUUID().slice(0, 8));
     this.settleMs = options.settleMs ?? 3000;
+    this.withViewer = options.viewer ?? true;
   }
 
   /** Follows the box's doc and terminals; resolves once both are read. */
@@ -145,7 +156,7 @@ export class BoxSpaces {
 
   /** Every space on the box, tiles in row order with their terminals' status. */
   spaces(): SpaceView[] {
-    const byTerminal = new Map(this.doc.spaces.flatMap((s) => s.tiles.map((t) => [this.address(t), t.id] as const)));
+    const byTerminal = this.tilesByTerminal();
     return this.doc.spaces.map((s) => ({ ...s, tiles: s.tiles.map((t) => this.view(t, byTerminal)) }));
   }
 
@@ -198,7 +209,7 @@ export class BoxSpaces {
     return completeDir(this.rt, typed);
   }
 
-  /** Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile. */
+  /** Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile, and a viewer tile after it. */
   async createSpace(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<SpaceView> {
     const { dir, project } = await resolveProject(this.rt, opts.dir);
     const t = await this.rt.run({ argv: this.agents[opts.agent], cwd: dir, size: opts.size });
@@ -208,7 +219,10 @@ export class BoxSpaces {
       dir,
       project,
       agent: opts.agent,
-      tiles: [{ id: this.newId(), type: "agent", terminal: this.relative(t.address), order: 0, pinned: true }],
+      tiles: [
+        { id: this.newId(), type: "agent", terminal: this.relative(t.address), order: 0, pinned: true },
+        ...(this.withViewer ? [{ id: this.newId(), type: "viewer" as const, order: 1, pinned: false }] : []),
+      ],
     };
     try {
       await this.update((doc) => addSpace(doc, space));
@@ -236,6 +250,19 @@ export class BoxSpaces {
     return this.addTerminal(spaceId, "agent", opts);
   }
 
+  /**
+   * A viewer tile (the gateway's viewer page for the space's project), placed like `addShell`.
+   * Nothing runs on the box for it: the client shows the page.
+   */
+  async addViewer(spaceId: string, opts: { id?: string; after?: string } = {}): Promise<TileView> {
+    if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
+    const id = opts.id ?? this.newId();
+    const doc = await this.update((d) => addTile(d, spaceId, { id, type: "viewer", pinned: false }, opts.after));
+    const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
+    if (!tile) throw new Error(`no space ${spaceId}`);
+    return this.view(tile);
+  }
+
   /** Pins or unpins a tile, for every client of the box. */
   async setPinned(tileId: string, pinned: boolean): Promise<void> {
     this.tile(tileId);
@@ -258,7 +285,7 @@ export class BoxSpaces {
   async removeSpace(spaceId: string): Promise<void> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
-    await Promise.all(space.tiles.map((t) => this.end(this.address(t))));
+    await Promise.all(space.tiles.filter(isTerminalTile).map((t) => this.end(this.address(t))));
     await this.update((doc) => removeSpace(doc, spaceId));
   }
 
@@ -286,6 +313,7 @@ export class BoxSpaces {
    */
   async closeCheck(tileId: string): Promise<CloseCheck> {
     const tile = this.tile(tileId);
+    if (!isTerminalTile(tile)) return { ask: false };
     const t = await this.rt.get(this.address(tile));
     if (!t || t.state === "finished") return { ask: false };
     // A shell at its prompt is its own foreground. A tile an agent started may run its program
@@ -295,10 +323,10 @@ export class BoxSpaces {
     return { ask: true, program: t.foreground?.name ?? tile.type };
   }
 
-  /** Ends the tile's terminal and removes the tile. Doesn't ask: see `closeCheck`. */
+  /** Ends the tile's terminal (a viewer tile has none) and removes the tile. Doesn't ask: see `closeCheck`. */
   async closeTile(tileId: string): Promise<void> {
     const tile = this.tile(tileId);
-    await this.end(this.address(tile));
+    if (isTerminalTile(tile)) await this.end(this.address(tile));
     await this.update((doc) => {
       const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
       return s ? removeTile(doc, s.id, tileId) : doc;
@@ -439,13 +467,19 @@ export class BoxSpaces {
   }
 
   private view(tile: Tile, byTerminal?: Map<TerminalAddress, string>): TileView {
+    if (!isTerminalTile(tile)) return { ...tile, terminal: null, address: null, status: { state: "live" }, agentStatus: null, parent: null };
     const address = this.address(tile);
     const t = this.terminals.get(address);
-    const tiles = byTerminal ?? new Map(this.doc.spaces.flatMap((s) => s.tiles.map((x) => [this.address(x), x.id] as const)));
+    const tiles = byTerminal ?? this.tilesByTerminal();
     return { ...tile, address, status: statusOf(t), agentStatus: t?.status ?? null, parent: (t?.parent && tiles.get(t.parent)) || null };
   }
 
-  private address(tile: Tile): TerminalAddress {
+  /** Each terminal tile's id, by its terminal's address. */
+  private tilesByTerminal(): Map<TerminalAddress, string> {
+    return new Map(this.doc.spaces.flatMap((s) => s.tiles.filter(isTerminalTile).map((t) => [this.address(t), t.id] as const)));
+  }
+
+  private address(tile: TerminalTile): TerminalAddress {
     return `${this.rt.box}/${tile.terminal}`;
   }
 

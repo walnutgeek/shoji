@@ -101,7 +101,7 @@ show list [--project P]                          # recent artifacts and pending 
 - HTTP API (called only by the viewer shell and `show`):
   - `GET /` viewer shell
   - `GET /api/feed` (server-sent events): new artifacts and versions, reviews opened and answered
-  - `GET /api/artifacts`, `GET /api/reviews?state=pending`
+  - `GET /api/artifacts`, `GET /api/reviews?state=pending` (both also take `?project=`, added in step 2 for a space's viewer tile)
   - `POST /api/artifacts` (from `show`), `POST /api/reviews/:rid/answer` (from the shell)
   - `GET /api/reviews/:rid/wait?timeout=` (long poll, used by `show --await`)
   - `GET /a/<project>/<slug>/v<N>/...` artifact content

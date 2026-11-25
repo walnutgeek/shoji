@@ -23,6 +23,10 @@ export interface LaunchOptions {
   gateway?: { argv: string[]; port: number };
   /** Don't wait for the box's state to be shown (a box that can't be reached yet). */
   noWait?: boolean;
+  /** A new space opens a viewer tile too, as it does outside tests. Off by default: most specs count terminal tiles. */
+  viewer?: boolean;
+  /** More environment for the app, and so for the scratch hc and the terminals it runs. */
+  env?: Record<string, string>;
 }
 
 export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = "", opts: LaunchOptions = {}): Promise<Launched> {
@@ -39,6 +43,7 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
       SHOJI_GATEWAY: opts.gateway ? JSON.stringify(opts.gateway.argv) : "off",
       // Never the default 7717, which a real gateway on this machine may be using.
       SHOJI_GATEWAY_PORT: String(opts.gateway?.port ?? 1),
+      SHOJI_SPACE_VIEWER: opts.viewer ? "on" : "off",
       SHOJI_HC: hc,
       SHOJI_HC_HOME: join(dir, "hc"),
       SHOJI_CONFIG_DIR: join(dir, `config${client}`),
@@ -50,6 +55,7 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
         pi: ["sh", "-c", "echo stand-in-pi-in-$(pwd); exec sleep 600"],
         ...opts.agents,
       }),
+      ...opts.env,
     },
   });
   const page = await app.firstWindow();

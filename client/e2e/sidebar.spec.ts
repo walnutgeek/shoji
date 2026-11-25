@@ -164,8 +164,8 @@ test("only the shown space and the one used just before it stay attached; switch
   const ids = (s: SpaceView) => s.tiles.map((t) => t.id);
   await expect.poll(attached).toEqual([...ids(beta), ...ids(gamma)].sort());
   // hc agrees: alpha's terminals have no viewer, so they are at hc's headless size.
-  for (const t of alpha.tiles) await expect.poll(() => sizeOf(t.address)).toEqual(HEADLESS);
-  for (const t of [...beta.tiles, ...gamma.tiles]) expect(await sizeOf(t.address)).not.toEqual(HEADLESS);
+  for (const t of alpha.tiles) await expect.poll(() => sizeOf(t.address!)).toEqual(HEADLESS);
+  for (const t of [...beta.tiles, ...gamma.tiles]) expect(await sizeOf(t.address!)).not.toEqual(HEADLESS);
   if (process.env.SHOJI_E2E_SHOT) await page.screenshot({ path: process.env.SHOJI_E2E_SHOT.replace(/(\.png)?$/, "-sidebar.png") });
 
   // Back to alpha: a new xterm, filled by hc's first paint, history included.
@@ -177,10 +177,10 @@ test("only the shown space and the one used just before it stay attached; switch
   expect(text).toMatch(/^row-150$/m);
   expect(text.indexOf("row-1\n")).toBeLessThan(text.indexOf("row-150"));
   await expect.poll(attached).toEqual([...ids(alpha), ...ids(gamma)].sort());
-  for (const t of beta.tiles) await expect.poll(() => sizeOf(t.address)).toEqual(HEADLESS);
+  for (const t of beta.tiles) await expect.poll(() => sizeOf(t.address!)).toEqual(HEADLESS);
   // Its terminals are back at their tiles' sizes.
   const cols = await page.evaluate((id) => window.shojiTerms[id]!.cols, shell.id);
-  await expect.poll(() => sizeOf(shell.address)).toEqual({ cols, rows });
+  await expect.poll(() => sizeOf(shell.address!)).toEqual({ cols, rows });
 });
 
 test("a second client of the box lists the same spaces, and sees one created, renamed or removed live", async () => {
@@ -217,7 +217,7 @@ test("a second client of the box lists the same spaces, and sees one created, re
     await p2.getByTestId("confirm-remove-space").getByRole("button", { name: /remove/i }).click();
     await expect(entries()).toHaveCount(3);
     await expect(entries(p2)).toHaveCount(3);
-    expect(await rt.get(delta.tiles[0]!.address)).toBeNull();
+    expect(await rt.get(delta.tiles[0]!.address!)).toBeNull();
     // The first client was showing delta: it falls back to the box's first space.
     await expect(selected()).toContainText("alpha-project");
   } finally {
