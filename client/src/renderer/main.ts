@@ -14,6 +14,7 @@ import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyState
 import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
 import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
+import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { AGENT_KINDS, spaceName } from "../space/doc";
 import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView } from "../shared/api";
 
@@ -33,6 +34,8 @@ interface TileUi {
   el: HTMLElement;
   label: HTMLElement;
   status: HTMLElement;
+  /** The agent's status (OSC 7501), as this screen shows it. */
+  agent: HTMLElement;
   overlay: HTMLElement;
   term: Terminal;
   fit: FitAddon;
@@ -73,6 +76,12 @@ let focusingFromCode = false;
  * parent tile as its anchor.
  */
 const origins: Record<string, Origin> = {};
+/**
+ * What each tile's agent status shows here: as reported, except that a turn that ended while you
+ * weren't looking shows `done` until you look (src/space/attention.ts). Fed from every state the
+ * main process pushes (hc's status events, for every space, attached or not): nothing is polled.
+ */
+const attention = new Attention();
 const anchors: Record<string, string> = {};
 window.shojiLayout = () => layout;
 window.shojiCell = () => cell();
@@ -113,12 +122,17 @@ void Promise.all([layoutApi.load(), api.state()]).then(
     bar.replaceChildren(el("span", { class: "error" }, `cannot reach the box: ${e.message}`));
   },
 );
+// Coming back to the window is looking at its focused tile again.
+window.addEventListener("focus", () => apply());
 // A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
 new ResizeObserver(() => relayout()).observe(main);
 
 let barFor = "";
 function render(state: BoxState): void {
   const space = state.spaces.find((s) => s.id === chosenSpace) ?? state.spaces[0] ?? null;
+  const focused = space && space.id === shownSpace ? layout.focus : null;
+  for (const s of state.spaces) for (const t of s.tiles) attention.observe(t.id, t.agentStatus?.state ?? null, t.id === focused && document.hasFocus());
+  attention.keep(state.spaces.flatMap((s) => s.tiles.map((t) => t.id)));
   document.title = space ? `Shoji — ${state.box} · ${space.project}` : `Shoji — ${state.box}`;
   const barKey = space ? `${space.id}\n${space.name ?? ""}` : "";
   if (barKey !== barFor || !bar.hasChildNodes()) renderBar(space);
@@ -247,6 +261,9 @@ function apply(): void {
   }
   main.dataset.overflow = String(g.overflow);
   renderDividers(g.columns);
+  // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
+  if (layout.focus && document.hasFocus()) attention.look(layout.focus);
+  renderAttention();
   renderStrip();
   if (layout.focus !== appliedFocus) {
     appliedFocus = layout.focus;
@@ -286,6 +303,7 @@ function renderStrip(): void {
   const items = (space?.tiles ?? []).map((tile) => {
     const shown = isVisible(layout, tile.id);
     const badged = layout.badged.includes(tile.id);
+    const status = attention.of(tile.id);
     const b = el(
       "button",
       {
@@ -294,8 +312,10 @@ function renderStrip(): void {
         "data-tile-id": tile.id,
         "data-state": shown ? "visible" : "folded",
         "data-badged": String(badged),
-        title: shown ? "Visible" : "Folded: click to unfold",
+        "data-status": status ?? "",
+        title: (shown ? "Visible" : "Folded: click to unfold") + (status ? ` · ${statusTitle(tile, status)}` : ""),
       },
+      el("span", { class: "sdot", "data-status": status ?? "" }),
       `${tile.type} ${tile.terminal}${tile.pinned ? " ·pinned" : ""}`,
     );
     if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
@@ -363,6 +383,7 @@ function renderBar(space: SpaceView | null): void {
 interface EntryUi {
   li: HTMLElement;
   root: HTMLElement;
+  dot: HTMLElement;
   name: HTMLElement;
   num: HTMLElement;
   sub: HTMLElement;
@@ -381,6 +402,7 @@ function renderSidebar(state: BoxState): void {
     if (renaming !== s.id) e.name.textContent = spaceName(s);
     e.sub.textContent = s.name ? `${s.agent} · ${s.project}` : s.agent;
     e.root.title = s.dir;
+    renderSpaceStatus(s, e);
     e.root.dataset.selected = String(s.id === shownSpace);
     if (s.id === shownSpace) e.root.setAttribute("aria-current", "true");
     else e.root.removeAttribute("aria-current");
@@ -403,8 +425,8 @@ function makeEntry(id: string): EntryUi {
   const num = el("span", { class: "num", title: "Ctrl+Space and this number" });
   const remove = el("button", { class: "remove", "data-testid": "space-remove", title: "Remove space", type: "button" }, "×");
   const sub = el("span", { class: "sub" });
-  // The space's agent status (ticket 08) goes in the dot.
-  const dot = el("span", { class: "dot", "data-testid": "space-status" });
+  // The space's most urgent agent status.
+  const dot = el("span", { class: "dot", "data-testid": "space-status", "data-status": "" });
   const root = el("div", { class: "space", "data-testid": "space", "data-space-id": id, role: "button", tabindex: "0" }, dot, name, num, remove, sub);
   root.onclick = () => selectSpace(id);
   root.onkeydown = (e) => {
@@ -423,7 +445,7 @@ function makeEntry(id: string): EntryUi {
     if (latest) renderSidebar(latest);
     entries.get(id)?.root.querySelector<HTMLElement>("[data-testid=cancel-remove-space]")?.focus();
   };
-  const e: EntryUi = { li: el("li", {}, root), root, name, num, sub };
+  const e: EntryUi = { li: el("li", {}, root), root, dot, name, num, sub };
   entries.set(id, e);
   return e;
 }
@@ -581,12 +603,13 @@ function commonPrefix(xs: string[]): string {
 function mount(tile: TileView): TileUi {
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
+  const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
   const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
   const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
   const termEl = el("div", { class: "term" });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, status, foldBtn, close), termEl);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), termEl);
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
@@ -618,7 +641,7 @@ function mount(tile: TileView): TileUi {
   root.addEventListener("paste", () => userTouch(tile.id), true);
   root.addEventListener("wheel", () => userTouch(tile.id), { capture: true, passive: true });
 
-  const t: TileUi = { el: root, label, status, overlay, term, fit, search, attached: false, ended: false };
+  const t: TileUi = { el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
   tiles.set(tile.id, t);
   window.shojiTerms[tile.id] = term;
   return t;
@@ -629,6 +652,7 @@ function update(tile: TileView, t: TileUi): void {
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
+  renderTileStatus(tile, t);
   if (t.el.style.display !== "none") activate(tile, t);
 }
 
@@ -841,6 +865,44 @@ async function closeTile(id: string): Promise<void> {
   } catch (e) {
     report(e as Error);
   }
+}
+
+// --- Agent status: on each tile, in the strip, and per space in the sidebar ----------------------
+
+/** Every indicator again, from `attention` (after a state, or after you looked at a tile). */
+function renderAttention(): void {
+  if (!latest) return;
+  for (const s of latest.spaces) {
+    const e = entries.get(s.id);
+    if (e) renderSpaceStatus(s, e);
+    for (const tile of s.tiles) {
+      const t = tiles.get(tile.id);
+      if (t) renderTileStatus(tile, t);
+    }
+  }
+}
+
+function renderTileStatus(tile: TileView, t: TileUi): void {
+  const shown = attention.of(tile.id);
+  t.agent.dataset.status = shown ?? "";
+  t.agent.textContent = shown ?? "";
+  t.agent.title = shown ? statusTitle(tile, shown) : "";
+}
+
+/**
+ * A space shows the most urgent status of its tiles. Every tile whose program reports counts, a
+ * shell tile too: only an agent reports, and hc clears a shell's status when its prompt is back.
+ */
+function renderSpaceStatus(s: SpaceView, e: EntryUi): void {
+  const shown = mostUrgent(s.tiles.map((t) => attention.of(t.id)));
+  e.dot.dataset.status = shown ?? "";
+  e.dot.title = shown ? `${shown}${shown === "done" ? " (finished while you weren't looking)" : ""}` : "";
+}
+
+function statusTitle(tile: TileView, shown: Shown): string {
+  const said = tile.agentStatus;
+  const what = shown === "done" ? "done: finished while you weren't looking" : shown;
+  return [what, said?.kind, said?.message].filter(Boolean).join(" · ");
 }
 
 function statusText(s: TileStatus): string {

@@ -281,6 +281,34 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(space.tiles[0]!.status).toEqual({ state: "finished", reason: "exited", exitCode: 5 });
   });
 
+  test("each tile carries its agent's own status report, live and for a client opened later; none once it ends", async () => {
+    // A stand-in agent: says idle, then reports each state typed into it (one per line).
+    const reporter = ["sh", "-c", `stty -echo; printf '\\033]7501;state=idle:app=claude-code\\033\\\\'; while read -r s; do [ "$s" = quit ] && exit 0; printf '\\033]7501;state=%s:app=claude-code\\033\\\\' "$s"; done`];
+    const rt = await client();
+    const box = await spaces(rt, { agents: { claude: reporter } });
+    const space = await box.createSpace({ dir: project("kappa"), agent: "claude" });
+    const shell = await box.addShell(space.id);
+    const agent = () => box.spaces()[0]!.tiles[0]!;
+    await expect.poll(() => agent().agentStatus).toEqual({ state: "idle", app: "claude-code", kind: null, message: null });
+    expect(box.spaces()[0]!.tiles[1]).toMatchObject({ id: shell.id, agentStatus: null });
+
+    let changes = 0;
+    box.onChange(() => changes++);
+    const a = await rt.attach(agent().address, { cols: 80, rows: 24 }, { onData: () => {}, onEnd: () => {} });
+    a.input("working\r");
+    await expect.poll(() => agent().agentStatus?.state).toBe("working");
+    expect(changes).toBeGreaterThan(0);
+    a.input("blocked\r");
+    await expect.poll(() => agent().agentStatus?.state).toBe("blocked");
+
+    const later = await spaces();
+    expect(later.spaces()[0]!.tiles[0]!.agentStatus?.state).toBe("blocked");
+    a.input("quit\r");
+    await expect.poll(() => agent().status.state).toBe("finished");
+    await expect.poll(() => later.spaces()[0]!.tiles[0]!.agentStatus).toBeNull();
+    expect(agent().agentStatus).toBeNull();
+  });
+
   test("quitting a client ends no terminal, and the next one restores the space", async () => {
     const first = await client();
     const box = await spaces(first);

@@ -89,5 +89,5 @@ The per-machine service that serves artifacts, runs live artifacts, and collects
 _Avoid_: Artifact server, proxy, bridge
 
 **Agent status**:
-What an agent reports about itself: idle, working, blocked, done, or error.
+What an agent reports about itself: idle, working, blocked, done, or error. As shown, done means the agent finished while you weren't looking at it, and becomes idle once you look.
 _Avoid_: State, activity

@@ -25,6 +25,21 @@ export interface Foreground {
   name: string;
 }
 
+/**
+ * What the program in a terminal last said about itself through OSC 7501 (hc's Program Status
+ * Protocol), in its own words: `state` is idle, working, blocked, done or error (other words are
+ * kept as said). Nothing is inferred from the screen (ADR 0004).
+ */
+export interface ProgramStatus {
+  state: string;
+  /** Who said it, e.g. `claude-code`, `pi`; null when unsaid. */
+  app: string | null;
+  /** For blocked: permission, question or auth, when said. */
+  kind: string | null;
+  /** A line about it, e.g. "approve Bash: rm x"; null when unsaid. */
+  message: string | null;
+}
+
 export interface TerminalInfo {
   address: TerminalAddress;
   name: string | null;
@@ -40,6 +55,8 @@ export interface TerminalInfo {
   /** Set once finished: `exited`, `killed`, `server_stop`, ... */
   reason: string | null;
   exitCode: number | null;
+  /** Its program's own status report; null if it never said, cleared it, or has exited. */
+  status: ProgramStatus | null;
 }
 
 /** A doc's value (opaque JSON, null when never written or deleted) and its version (0 when never written). */
@@ -130,8 +147,8 @@ export type BoxEvent =
   | { type: "removed"; address: TerminalAddress }
   | { type: "size"; address: TerminalAddress; size: Size }
   | { type: "title"; address: TerminalAddress; title: string }
-  /** The status the program reported (OSC 7501), or null when cleared. */
-  | { type: "status"; address: TerminalAddress; status: string | null }
+  /** The program reported a new status (OSC 7501), or null: cleared, or its program ended. */
+  | { type: "status"; address: TerminalAddress; status: ProgramStatus | null }
   /** A doc changed: read it again. */
   | { type: "doc"; name: string; version: number };
 

@@ -1,7 +1,7 @@
 // The runtime adapter against a real hc at the pinned version.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
-import type { Attachment, BoxRuntime, Ended, Size } from "../src/runtime/runtime";
+import type { Attachment, BoxEvent, BoxRuntime, Ended, Size, TerminalInfo } from "../src/runtime/runtime";
 import { findHc, scratchHc } from "./hc";
 
 const hc = findHc();
@@ -28,6 +28,39 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     expect(await box.get(t.address)).toMatchObject({ address: t.address, name: "first" });
     expect(await box.get("first")).toMatchObject({ address: t.address });
     expect(await box.get("nope")).toBeNull();
+  });
+
+  test("a program's own status report (OSC 7501) comes through get, the watch snapshot and status events", async () => {
+    const events: BoxEvent[] = [];
+    const snaps: TerminalInfo[][] = [];
+    const stop = box.watch({ onSnapshot: (ts) => snaps.push(ts), onEvent: (e) => events.push(e) });
+    await expect.poll(() => snaps.length).toBe(1);
+    const msg = Buffer.from("approve Bash: ls").toString("base64");
+    // Reports go out one per line typed, so the test decides when each one happens.
+    const t = await box.run({ argv: ["sh", "-c", `stty -echo; printf '\\033]7501;state=working:app=claude-code\\033\\\\'; while read -r l; do printf "$l"; done`] });
+    const mine = () => events.filter((e) => e.type === "status" && e.address === t.address);
+    await expect.poll(mine).toEqual([{ type: "status", address: t.address, status: { state: "working", app: "claude-code", kind: null, message: null } }]);
+    expect((await box.get(t.address))?.status).toEqual({ state: "working", app: "claude-code", kind: null, message: null });
+
+    const a = await watch(t.address);
+    a.attachment.input(`\\033]7501;state=blocked:kind=permission:app=claude-code:msg=${msg}\\033\\\\\r`);
+    await expect.poll(() => mine().length).toBe(2);
+    expect(mine()[1]).toMatchObject({ status: { state: "blocked", kind: "permission", message: "approve Bash: ls" } });
+    a.attachment.input("\\033]7501;state=clear\\033\\\\\r");
+    await expect.poll(() => mine().length).toBe(3);
+    expect(mine()[2]).toMatchObject({ status: null });
+    stop();
+
+    // A fresh snapshot carries the status too (as after a reconnect or `missed`).
+    a.attachment.input("\\033]7501;state=done:app=claude-code\\033\\\\\r");
+    await expect.poll(async () => (await box.get(t.address))?.status?.state).toBe("done");
+    const fresh: TerminalInfo[][] = [];
+    const stop2 = box.watch({ onSnapshot: (ts) => fresh.push(ts), onEvent: () => {} });
+    await expect.poll(() => fresh.length).toBe(1);
+    expect(fresh[0]!.find((x) => x.address === t.address)?.status).toEqual({ state: "done", app: "claude-code", kind: null, message: null });
+    stop2();
+    // A program that never reported has no status.
+    expect((await box.run({ argv: ["sleep", "30"] })).status).toBeNull();
   });
 
   test("attach paints the current screen first, then carries input and output", async () => {

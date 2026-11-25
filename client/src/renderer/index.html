@@ -16,8 +16,22 @@
       #space-list .space:hover { background: #2d2d2d; }
       #space-list .space[data-selected=true] { background: #37507a; border-color: #4e7bbf; color: #fff; }
       #space-list .space:focus-visible { outline: 1px solid #9cc2ff; }
-      /* The space's agent status goes here (ticket 08). */
+      /* Agent status: the space's most urgent one in its dot, each tile's in its header and strip item. */
       #space-list .dot { width: 8px; height: 8px; border-radius: 50%; }
+      #space-list .dot[data-status=blocked], #strip .sdot[data-status=blocked] { background: #f14c4c; }
+      #space-list .dot[data-status=error], #strip .sdot[data-status=error] { background: #ff9e3d; }
+      #space-list .dot[data-status=done], #strip .sdot[data-status=done] { background: #4fa3ff; }
+      #space-list .dot[data-status=working], #strip .sdot[data-status=working] { background: #d7ba7d; }
+      #space-list .dot[data-status=idle], #strip .sdot[data-status=idle] { background: none; box-shadow: inset 0 0 0 1px #8a8a8a; }
+      #strip .sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+      #strip .sdot[data-status=""] { display: none; }
+      .tile header .agent-status { font-size: 11px; padding: 0 6px; border-radius: 3px; line-height: 16px; }
+      .tile header .agent-status[data-status=""] { display: none; }
+      .tile header .agent-status[data-status=blocked] { background: #f14c4c; color: #fff; }
+      .tile header .agent-status[data-status=error] { background: #ff9e3d; color: #222; }
+      .tile header .agent-status[data-status=done] { background: #4fa3ff; color: #fff; }
+      .tile header .agent-status[data-status=working] { background: #4a4030; color: #d7ba7d; }
+      .tile header .agent-status[data-status=idle] { color: #999; box-shadow: inset 0 0 0 1px #555; }
       #space-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
       #space-list .name input { font: inherit; width: 100%; box-sizing: border-box; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
       #space-list .num { color: #888; font-size: 11px; }

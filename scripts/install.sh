@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), the pinned hc beside it
-# (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi.
+# (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi, and claude's
+# status hooks (merged into ~/.claude/settings.json beside the hooks already there; see
+# src/claude-hooks.ts).
 # Usage: scripts/install.sh <ssh-host|local>
 set -euo pipefail
 host="${1:?usage: scripts/install.sh <ssh-host|local>}"
@@ -38,6 +40,8 @@ if [[ "$os" == Darwin ]]; then
 fi
 put skills/shoji-kit/SKILL.md '~/.claude/skills/shoji-kit/SKILL.md'
 put skills/shoji-kit/SKILL.md '~/.agents/skills/shoji-kit/SKILL.md'
+# Writes ~/.local/share/shoji/claude-status.sh; a rerun doesn't duplicate the hooks.
+run '~/.local/bin/shoji install-claude-hooks'
 hc_version=$(sed -n 's/^HC_VERSION = "\(.*\)"/\1/p' mise.toml)
 if [[ "$host" == local ]]; then sh scripts/install-hc.sh "$hc_version"; else ssh "$host" "sh -s -- $hc_version" < scripts/install-hc.sh; fi
 

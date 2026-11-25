@@ -3,7 +3,7 @@
 // Built on the runtime adapter only. Every client of the box shares the doc: writes are
 // version-checked, and a write that loses a race re-reads the doc, reapplies its change, retries.
 import { randomUUID } from "node:crypto";
-import type { BoxRuntime, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
+import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
 import { addSpace, addTile, DOC_NAME, emptyDoc, findSpace, parseDoc, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type ShojiDoc, type Space, type Tile } from "./doc";
 import { completeDir, resolveProject } from "./project";
@@ -15,6 +15,12 @@ export interface TileView extends Tile {
   /** The box-qualified terminal address (`box/t7`), for attaching. */
   address: TerminalAddress;
   status: TileStatus;
+  /**
+   * What the program in the tile reports about itself (OSC 7501): an agent's status. Null for a
+   * program that doesn't report (a plain shell), and once it ends. Kept for every space's tiles,
+   * attached or not.
+   */
+  agentStatus: ProgramStatus | null;
 }
 
 export interface SpaceView extends Omit<Space, "tiles"> {
@@ -84,7 +90,11 @@ export class BoxSpaces {
           if (e.type === "created" || e.type === "restarted") s.terminals.set(e.terminal.address, e.terminal);
           else if (e.type === "finished") {
             const t = s.terminals.get(e.address);
-            if (t) s.terminals.set(e.address, { ...t, state: "finished", reason: e.reason, exitCode: e.exitCode, foreground: null });
+            if (t) s.terminals.set(e.address, { ...t, state: "finished", reason: e.reason, exitCode: e.exitCode, foreground: null, status: null });
+          } else if (e.type === "status") {
+            const t = s.terminals.get(e.address);
+            if (!t) return;
+            s.terminals.set(e.address, { ...t, status: e.status });
           } else if (e.type === "removed") s.terminals.delete(e.address);
           else return;
           s.changed();
@@ -317,7 +327,7 @@ export class BoxSpaces {
     const address = this.address(tile);
     const t = this.terminals.get(address);
     const status: TileStatus = !t ? { state: "missing" } : t.state === "live" ? { state: "live" } : { state: "finished", reason: t.reason, exitCode: t.exitCode };
-    return { ...tile, address, status };
+    return { ...tile, address, status, agentStatus: t?.status ?? null };
   }
 
   private address(tile: Tile): TerminalAddress {

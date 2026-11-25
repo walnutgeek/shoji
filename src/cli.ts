@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-// shoji: gateway | show | view. Invoked as `show` (symlink), it behaves as `shoji show`.
+// shoji: gateway | show | view | install-claude-hooks. Invoked as `show` (symlink), it behaves as `shoji show`.
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { startGateway } from "./gateway";
 import { slugify } from "./store";
 import { herdrTargetFromEnv } from "./nudge";
+import { installClaudeHooks } from "./claude-hooks";
 // @ts-ignore -- text import, bundled into the binary
 import HELP from "./help.md" with { type: "text" };
 
@@ -19,7 +20,8 @@ const USAGE = `usage:
   show list
   show help                                         (full manual)
   shoji gateway [--ensure]
-  shoji view <box|local>`;
+  shoji view <box|local>
+  shoji install-claude-hooks                        (claude status hooks, for hc terminals)`;
 
 class Exit extends Error {
   constructor(readonly code: number, msg = "") { super(msg); }
@@ -323,6 +325,10 @@ async function main() {
   if (cmd === "show") return showCmd(pos, flags);
   if (cmd === "gateway") return gatewayCmd(flags);
   if (cmd === "view") return viewCmd(pos);
+  if (cmd === "install-claude-hooks") {
+    try { console.log(installClaudeHooks({ shojiHome: HOME })); } catch (e) { throw new Exit(1, (e as Error).message); }
+    return;
+  }
   throw new Exit(cmd ? 1 : 0, USAGE);
 }
 

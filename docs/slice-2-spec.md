@@ -105,22 +105,33 @@ Nothing in this set reaches the terminal.
 
 Status emitters move into this step from step 3, because herdr shows status today and losing it would be a regression.
 
-- **claude**: hooks in `~/.claude/settings.json` emit OSC 7501:
+- **claude**: hooks in `~/.claude/settings.json` emit OSC 7501 (`src/hooks/claude-status.sh`):
 
   | Hook | Status |
   |---|---|
-  | `SessionStart` | idle |
+  | `SessionStart` (startup, resume, clear; not compact, which can happen mid-turn) | idle |
   | `UserPromptSubmit` | working |
-  | `Notification` (permission prompt) | blocked |
+  | `PostToolUse` (back to working after a permission is granted) | working |
+  | `Notification` with `notification_type: permission_prompt` | blocked (`kind=permission`) |
   | `Stop` | done |
 
+  Other notifications (`idle_prompt`: "waiting for your input", after a minute idle) are not blocked: matched out in the settings and checked again in the script.
+  Each report is `ESC ] 7501 ; state=<s>[:kind=permission]:app=claude-code:msg=<base64 "shoji-hook"> ESC \`. `claude-code` is the `app` herdr-app matches to Claude Code.
+
 - **pi**: an extension in `~/.pi/agent/extensions/` that emits the same states.
-- **Where they write:**
-  - The sequence goes to the agent's terminal (`/dev/tty`).
-  - Whether a claude hook process can reach the TUI's terminal that way is checked first in milestone 3. If it can't, the hooks set status through hc's API instead.
+- **Where they write** (checked 2026-11-25 with claude 2.1.326 in a scratch hc 0.1.21 terminal, `-p` and the interactive TUI):
+  - **`/dev/tty` does not work.** Claude starts each hook in a session of its own (`sid == pid`, tty `?`), stdin a socket, so opening `/dev/tty` fails with ENXIO. `HC_TERMINAL_ID` is inherited.
+  - **hc has no API to set a terminal's status** from outside (0.1.21: none in `hc.openrpc.json`; status is only what the program writes).
+  - **What works:** the hook writes the sequence to the tty of its nearest parent process that has one, which is claude's, the hc terminal's pty (`ps -o tty=`, Linux and macOS). hc took every report.
+  - **Claude reports status itself.** Claude 2.1.326 asks the terminal `OSC 7501;?` and, since hc answers, reports in the TUI on its own: `blocked` with `kind=permission` and a `msg` (also for the folder-trust prompt), `working`, `idle`, `done`. It doesn't in `-p`. It is also more complete than hooks can be: an Esc or a denied permission fires no `Stop`, and only claude's own `idle` ends that turn; the `permission_prompt` notification comes about 7 s after claude's own `blocked`.
+  - **So the hooks stand down** once claude speaks for itself: before writing, the hook asks hc (`herdr-core get $HC_TERMINAL_ID`, about 3 ms) and stays quiet when the terminal holds a report without its `msg` marker. They remain for claude versions that don't report and for `-p` runs, and never contradict a claude that does.
   - Outside an hc terminal (`HC_TERMINAL_ID` unset) the emitters do nothing, so herdr panes are unaffected.
-- `scripts/install.sh` installs both, next to the kit skill.
-- **Sidebar:** each space shows the most urgent status of its agents, in the order blocked > done > working > idle. A tile's status also appears on it and in the strip.
+- `scripts/install.sh` installs both, next to the kit skill. For claude it runs `shoji install-claude-hooks` on the box, which writes the script to `~/.local/share/shoji/claude-status.sh` and merges the hooks into `$CLAUDE_CONFIG_DIR` or `~/.claude/settings.json`: beside the hooks already there (herdr's own included), replacing an earlier install of ours, so a rerun changes nothing. Settings that aren't plain JSON are left alone with a message.
+- **What the client shows** (`client/src/space/attention.ts`, per client like folding):
+  - **On each tile** (its header), **in the strip**, and **per space in the sidebar**: the most urgent of its tiles, in the order blocked > error > done > working > idle. `error` ranks just under blocked: it needs you, but asks nothing.
+  - **Every tile whose program reports counts** for its space, a shell tile too: only an agent reports, and hc clears a shell's status once its prompt is back.
+  - **`done` means herdr's "finished while you weren't looking":** a turn that ends (working, blocked or error, then anything quieter) while you aren't looking at the tile shows `done` until you do, then `idle`. A turn that ends while you look shows `idle`. Looking is the tile having the focus in the shown space while the window has focus. A `done` already there when the window opens counts as unseen.
+  - Status comes from hc's `status` events through the adapter, for every space, attached or not. Nothing is polled.
 
 ## Nudge over hc
 

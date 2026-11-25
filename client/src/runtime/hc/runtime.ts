@@ -12,6 +12,7 @@ import type {
   Doc,
   ExecResult,
   LinkState,
+  ProgramStatus,
   RunOptions,
   Size,
   SnapshotReason,
@@ -34,6 +35,7 @@ interface HcTerminal {
   foreground?: { pid: number; name: string } | null;
   reason?: string | null;
   exit_code?: number | null;
+  status?: unknown;
 }
 
 interface SubscribeResult {
@@ -183,6 +185,7 @@ export class HcBoxRuntime implements BoxRuntime {
       foreground: t.foreground && typeof t.foreground.pid === "number" ? { pid: t.foreground.pid, name: String(t.foreground.name) } : null,
       reason: typeof t.reason === "string" ? t.reason : null,
       exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
+      status: programStatus(t.status),
     };
   }
 
@@ -404,11 +407,8 @@ class Watcher {
         return typeof data.cols === "number" && typeof data.rows === "number" ? { type: "size", address, size: { cols: data.cols, rows: data.rows } } : null;
       case "title":
         return typeof data.title === "string" ? { type: "title", address, title: data.title } : null;
-      case "status": {
-        const s = data.status;
-        const word = isRecord(s) && typeof s.state === "string" ? s.state : typeof s === "string" ? s : null;
-        return { type: "status", address, status: word };
-      }
+      case "status":
+        return { type: "status", address, status: programStatus(data.status) };
       default:
         return null;
     }
@@ -451,6 +451,13 @@ async function openEvents(conn: HcConnection, onMessage: (msg: unknown) => void)
     if (owed > 0) conn.send(channel, Kind.CREDIT, u32(owed));
   }
   return result;
+}
+
+/** hc's 7501 root record (`{state, app?, kind?, msg?, ...}`), or null. */
+function programStatus(s: unknown): ProgramStatus | null {
+  if (!isRecord(s) || typeof s.state !== "string") return null;
+  const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  return { state: s.state, app: text(s.app), kind: text(s.kind), message: text(s.msg) };
 }
 
 function base64Text(b64: string): string {

@@ -14,7 +14,7 @@ export interface Launched {
  * relay) the app connects with. `client`: a name for a second client of the same box, which gets
  * its own Electron profile and layout config but the same hc.
  */
-export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = ""): Promise<Launched> {
+export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = "", opts: { agents?: Record<string, string[]> } = {}): Promise<Launched> {
   const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, `electron${client}`)}`];
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=headless");
   const env: Record<string, string> = {};
@@ -33,6 +33,7 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
       SHOJI_AGENTS: JSON.stringify({
         claude: ["sh", "-c", "echo stand-in-agent-in-$(pwd); exec sleep 600"],
         pi: ["sh", "-c", "echo stand-in-pi-in-$(pwd); exec sleep 600"],
+        ...opts.agents,
       }),
     },
   });
