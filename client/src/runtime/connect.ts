@@ -1,10 +1,10 @@
 // The one place that picks the runtime implementation: today, hc.
 import { HcLink, type LinkOptions } from "./hc/link";
 import { HcBoxRuntime } from "./hc/runtime";
-import type { Transport } from "./hc/transport";
+import { gatewayLocalPort, type Transport } from "./hc/transport";
 import type { BoxRuntime } from "./runtime";
 
-export { isolatedEnv, scratchHcEnv, type Transport } from "./hc/transport";
+export { freeLocalPort, gatewayLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "./hc/transport";
 
 /**
  * Timings for keeping the line up; tests shorten them.
@@ -13,7 +13,11 @@ export { isolatedEnv, scratchHcEnv, type Transport } from "./hc/transport";
  */
 export type ConnectOptions = LinkOptions;
 
-/** Connects to the box; rejects if the first connection fails. After that, drops are repaired by themselves. */
+/**
+ * Connects to the box. Resolves after the first attempt, connected or not: a box that can't be
+ * reached yet starts out `reconnecting` and is retried with backoff, like a dropped line, and
+ * calls wait for it. The gateway forward (`transport.gateway`) rides the same line.
+ */
 export async function connectBox(box: string, transport: Transport, options: ConnectOptions = {}): Promise<BoxRuntime> {
-  return new HcBoxRuntime(box, await HcLink.open(transport, options));
+  return new HcBoxRuntime(box, await HcLink.open(transport, options), gatewayLocalPort(transport));
 }

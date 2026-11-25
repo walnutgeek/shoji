@@ -109,3 +109,91 @@ export function relay(hc: string, env: NodeJS.ProcessEnv, dir: string) {
     },
   };
 }
+
+/**
+ * A stand-in for `ssh` (this machine can't ssh to itself): it takes ssh's command line, forwards
+ * each `-L lp:host:rp` with a real listener on lp, and runs the scratch hc's `connect` in place of
+ * the remote command, over pipes, so killing it ends both the line and the forward, as with ssh.
+ * With `-o ExitOnForwardFailure=yes`, a local port it can't listen on makes it exit 255, as ssh
+ * does. Each start is logged with its pid and arguments.
+ */
+export function fakeSsh(hc: string, env: NodeJS.ProcessEnv, dir: string) {
+  const script = join(dir, "fake-ssh.mjs");
+  const wrapper = join(dir, "ssh");
+  const calls = join(dir, "ssh.calls");
+  const down = join(dir, "ssh.down");
+  writeFileSync(
+    script,
+    `import { spawn } from "node:child_process";
+import { appendFileSync, existsSync } from "node:fs";
+import { createServer, connect } from "node:net";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ pid: process.pid, args }) + "\\n");
+if (existsSync(${JSON.stringify(down)})) { process.stderr.write("ssh: connect to host: Network is unreachable\\n"); process.exit(255); }
+const opts = [], forwards = [], rest = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "-o") opts.push(args[++i]);
+  else if (args[i] === "-L") forwards.push(args[++i]);
+  else rest.push(args[i]);
+}
+const [target, command] = rest;
+if (!target || !command || !command.endsWith(" connect")) { process.stderr.write("fake ssh: expected <target> '<hc> connect', got " + JSON.stringify(rest) + "\\n"); process.exit(255); }
+const exitOnFailure = opts.includes("ExitOnForwardFailure=yes");
+const servers = [];
+for (const f of forwards) {
+  const [lp, host, rp] = f.split(":");
+  const srv = createServer((sock) => { const up = connect(Number(rp), host); sock.pipe(up); up.pipe(sock); up.on("error", () => sock.destroy()); sock.on("error", () => up.destroy()); });
+  await new Promise((resolve) => {
+    srv.once("error", (e) => { process.stderr.write("bind [127.0.0.1]:" + lp + ": " + e.message + "\\n"); if (exitOnFailure) process.exit(255); resolve(); });
+    srv.listen(Number(lp), "127.0.0.1", resolve);
+  });
+  servers.push(srv);
+}
+// Every fd above stderr closed, as the client does for a local connect: the core it may start
+// must not hold whatever this process inherited.
+const close = 'for fd in $(ls /dev/fd); do [ "$fd" -gt 2 ] && eval "exec $fd>&-"; done 2>/dev/null; exec "$@"';
+const child = spawn("/bin/bash", ["-c", close, "bash", ${JSON.stringify(hc)}, "connect"], { env: ${JSON.stringify(env)}, stdio: ["pipe", "pipe", "pipe"] });
+process.stdin.pipe(child.stdin);
+child.stdout.pipe(process.stdout);
+child.stderr.pipe(process.stderr);
+child.stdin.on("error", () => {});
+process.stdout.on("error", () => {});
+child.on("exit", (code) => { for (const s of servers) s.close(); process.exit(code ?? 255); });
+process.on("SIGTERM", () => { child.kill(); process.exit(255); });
+`,
+  );
+  writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  const all = (): { pid: number; args: string[] }[] =>
+    existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const ours = (pid: number) => {
+    try {
+      return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(script);
+    } catch {
+      return false;
+    }
+  };
+  return {
+    /** The `ssh` program to give the client. */
+    path: wrapper,
+    /** Every start so far, with its arguments. */
+    calls: all,
+    /** Drops the line the way a dead ssh does: the newest one is killed outright. */
+    kill() {
+      const pid = all().at(-1)?.pid;
+      if (pid && ours(pid)) process.kill(pid, "SIGKILL");
+    },
+    /** New starts fail (or succeed again), like an unreachable box. */
+    setDown(isDown: boolean) {
+      if (isDown) writeFileSync(down, "");
+      else rmSync(down, { force: true });
+    },
+    cleanup() {
+      for (const { pid } of all()) {
+        try {
+          if (ours(pid)) process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    },
+  };
+}

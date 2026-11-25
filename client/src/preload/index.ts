@@ -2,6 +2,10 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ShojiApi } from "../shared/api";
 
 const api: ShojiApi = {
+  box: {
+    link: () => ipcRenderer.invoke("box:link"),
+    onLink: (cb) => void ipcRenderer.on("box:link", (_e, link) => cb(link)),
+  },
   spaces: {
     state: () => ipcRenderer.invoke("spaces:state"),
     onState: (cb) => void ipcRenderer.on("spaces:state", (_e, state) => cb(state)),

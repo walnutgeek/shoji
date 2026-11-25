@@ -41,7 +41,7 @@ async function post(path: string, body: unknown) {
 
 test("health endpoint reports ok", async () => {
   const res = await fetch(base + "/api/health");
-  expect(await res.json()).toEqual({ ok: true });
+  expect(await res.json()).toEqual({ ok: true, home });
 });
 
 test("a card review is pending until answered, then the waiter gets the answer", async () => {

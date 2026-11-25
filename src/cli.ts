@@ -20,7 +20,7 @@ const USAGE = `usage:
   show --await <rid> [--timeout SEC] [--json]
   show list
   show help                                         (full manual)
-  shoji gateway [--ensure]
+  shoji gateway [--ensure | --supervise] [--port P]   (--supervise: keep one up, restarting it)
   shoji view <box|local>
   shoji install-claude-hooks                        (claude status hooks, for hc terminals)
   shoji install-pi-extension                        (pi status extension, for hc terminals)`;
@@ -37,7 +37,7 @@ function parseArgs(argv: string[]) {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (["review", "json", "ensure"].includes(key) || next === undefined || next.startsWith("--")) flags[key] = true;
+      if (["review", "json", "ensure", "supervise"].includes(key) || next === undefined || next.startsWith("--")) flags[key] = true;
       else { flags[key] = next; i++; }
     } else pos.push(a);
   }
@@ -49,17 +49,29 @@ function parseArgs(argv: string[]) {
 const portFile = () => `${HOME}/gateway.port`;
 const pidFile = () => `${HOME}/gateway.pid`;
 
-async function healthy(port: number): Promise<boolean> {
+/** The gateway answering on `port`, with the store it serves; null when none answers. */
+async function health(port: number): Promise<{ home?: string } | null> {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) });
-    return r.ok;
-  } catch { return false; }
+    return r.ok ? ((await r.json()) as { home?: string }) : null;
+  } catch { return null; }
 }
 
+async function healthy(port: number): Promise<boolean> {
+  return (await health(port)) !== null;
+}
+
+/** Whether `port` answers as a gateway of this home (one from before `home` was reported counts). */
+async function ours(port: number): Promise<boolean> {
+  const h = await health(port);
+  return h !== null && (h.home === undefined || h.home === HOME);
+}
+
+/** The port of this home's running gateway, if one answers. */
 async function runningPort(): Promise<number | undefined> {
   if (!existsSync(portFile())) return undefined;
   const port = Number(readFileSync(portFile(), "utf8").trim());
-  return port && (await healthy(port)) ? port : undefined;
+  return port && (await ours(port)) ? port : undefined;
 }
 
 function selfCommand(): string[] {
@@ -82,28 +94,92 @@ async function ensureGateway(): Promise<number> {
   throw new Exit(1, `gateway did not start; see ${HOME}/gateway.log`);
 }
 
+function portFlag(flags: Record<string, string | true>): number | undefined {
+  if (flags.port === undefined) return undefined;
+  const port = Number(flags.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Exit(1, "--port must be a port number");
+  return port;
+}
+
 async function gatewayCmd(flags: Record<string, string | true>) {
+  if (flags.supervise) return superviseGateway(flags);
   if (flags.ensure) { console.log(await ensureGateway()); return; }
   const up = await runningPort();
   if (up) throw new Exit(1, `gateway already running on port ${up}`);
   mkdirSync(HOME, { recursive: true });
-  const want = Number(process.env.SHOJI_PORT ?? DEFAULT_PORT);
+  // `--port` means that port or none: a client forwards to it. Otherwise any free port will do.
+  const strict = portFlag(flags);
+  const want = strict ?? Number(process.env.SHOJI_PORT ?? DEFAULT_PORT);
   let gw;
   try { gw = startGateway({ home: HOME, port: want }); }
-  catch { gw = startGateway({ home: HOME, port: 0 }); }
+  catch (e) {
+    // Another gateway of this home took the port a moment ago (a start racing this one): it serves
+    // the same store, so this one steps aside rather than run a second gateway on another port.
+    if (await ours(want)) throw new Exit(1, `gateway already running on port ${want}`);
+    if (strict) throw new Exit(1, `port ${want} is taken: ${(e as Error).message}`);
+    gw = startGateway({ home: HOME, port: 0 });
+  }
   writeFileSync(portFile(), String(gw.port));
   writeFileSync(pidFile(), String(process.pid));
   const stop = () => {
     gw.stop();
     for (const f of [portFile(), pidFile()]) try {
-      if (f === pidFile() && readFileSync(f, "utf8").trim() !== String(process.pid)) continue;
+      if (readFileSync(f, "utf8").trim() !== (f === pidFile() ? String(process.pid) : String(gw.port))) continue;
       unlinkSync(f);
     } catch {}
     process.exit(0);
   };
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
+  // SIGHUP: hc hangs up a terminal it ends, and the supervised gateway runs in one.
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, stop);
   console.log(`shoji gateway on 127.0.0.1:${gw.port}, home ${HOME}`);
+}
+
+/** How often a supervisor checks on a gateway it didn't start. */
+const WATCH_MS = 1000;
+/** A gateway that ran this long before exiting is restarted after the shortest delay again. */
+const STEADY_MS = 30_000;
+
+/**
+ * `shoji gateway --supervise`: keeps a gateway of this home up on one fixed port, restarting it
+ * whenever it exits (hc, which runs this in its terminal `shoji-gateway`, doesn't restart programs).
+ * If a gateway of this home is already up (started by `show` outside Shoji, or left behind by an
+ * earlier supervisor), it watches that one instead of starting a second, and takes over once it's gone.
+ */
+async function superviseGateway(flags: Record<string, string | true>) {
+  const port = portFlag(flags) ?? Number(process.env.SHOJI_PORT ?? DEFAULT_PORT);
+  if (!Number.isInteger(port) || port < 1) throw new Exit(1, "--supervise needs a fixed port (--port or SHOJI_PORT)");
+  mkdirSync(HOME, { recursive: true });
+  const say = (m: string) => console.log(`${new Date().toISOString()} supervise: ${m}`);
+  let child: ReturnType<typeof Bun.spawn> | null = null;
+  let stopping = false;
+  let wake = () => {};
+  const nap = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); wake = () => { clearTimeout(t); r(); }; });
+  const stop = () => { stopping = true; child?.kill("SIGTERM"); wake(); };
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, stop);
+  say(`keeping a gateway on 127.0.0.1:${port}, home ${HOME}`);
+  let delay = 1000;
+  while (!stopping) {
+    const up = await runningPort();
+    if (up) {
+      say(`a gateway is already running on port ${up}${up === port ? "" : ` (not ${port}, so clients can't reach it until it stops)`}; watching it`);
+      while (!stopping && (await ours(up))) await nap(WATCH_MS);
+      if (!stopping) say(`the gateway on port ${up} is gone`);
+      continue;
+    }
+    const started = Date.now();
+    child = Bun.spawn([...selfCommand(), "gateway", "--port", String(port)], { stdio: ["ignore", "inherit", "inherit"], env: process.env });
+    say(`started gateway pid ${child.pid}`);
+    const code = await child.exited;
+    const signal = child.signalCode;
+    child = null;
+    if (stopping) break;
+    if (Date.now() - started >= STEADY_MS) delay = 1000;
+    say(`gateway exited (${signal ?? code}); restarting in ${delay / 1000} s`);
+    await nap(delay);
+    delay = Math.min(delay * 2, 10_000);
+  }
+  say("stopped");
+  process.exit(0);
 }
 
 // ---------------- show ----------------

@@ -15,6 +15,28 @@ export interface BoxState {
   unplaced: UnplacedView[];
 }
 
+/** The line to the box, as the window shows it. */
+export interface BoxLink {
+  box: string;
+  /** `reconnecting` also while a box that couldn't be reached at startup is being retried. */
+  link: LinkState;
+  /** While reconnecting: why the line is down. */
+  problem: string | null;
+  /**
+   * The port on this machine that reaches the box's gateway (forwarded on the same ssh as hc;
+   * the same after every reconnect), for the viewer tile: `http://127.0.0.1:<port>/`. Null when
+   * no gateway was asked for.
+   */
+  gatewayPort: number | null;
+}
+
+export interface BoxApi {
+  /** Resolves once the first attempt to reach the box is made, whether or not it got through. */
+  link(): Promise<BoxLink>;
+  /** Each change of the line's state. */
+  onLink(cb: (link: BoxLink) => void): void;
+}
+
 export interface SpacesApi {
   /** The box's spaces, once it answers (rejects if it cannot be reached). Later changes come through `onState`. */
   state(): Promise<BoxState>;
@@ -65,6 +87,7 @@ export interface TileApi {
 }
 
 export interface ShojiApi {
+  box: BoxApi;
   spaces: SpacesApi;
   tile: TileApi;
   layout: LayoutApi;

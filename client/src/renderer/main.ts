@@ -19,7 +19,7 @@ import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { AGENT_KINDS, spaceName } from "../space/doc";
-import type { AgentKind, BoxState, ShojiApi, SpaceView, TileStatus, TileView, UnplacedView } from "../shared/api";
+import type { AgentKind, BoxLink, BoxState, ShojiApi, SpaceView, TileStatus, TileView, UnplacedView } from "../shared/api";
 
 declare global {
   interface Window {
@@ -48,7 +48,7 @@ interface TileUi {
   ended: boolean;
 }
 
-const { spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
+const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi } = window.shoji;
 const bar = document.getElementById("bar")!;
 const spaceList = document.getElementById("space-list")!;
 const main = document.getElementById("main")!;
@@ -107,24 +107,40 @@ tileApi.onEnd((id, ended) => {
 // hc's first paint after reattaching brings it up to date.
 tileApi.onLink((id, state) => tiles.get(id)?.overlay.classList.toggle("shown", state === "reconnecting"));
 
+// The box's line: while it is down (also when the box couldn't be reached at startup, which is
+// retried like a drop), a banner says so; tiles show their own overlay as well.
+const linkBanner = document.getElementById("link")!;
+function showLink(l: BoxLink): void {
+  linkBanner.hidden = l.link !== "reconnecting";
+  linkBanner.textContent = `Reconnecting to ${l.box}…${l.problem ? ` (${l.problem})` : ""}`;
+}
+boxApi.onLink(showLink);
+void boxApi.link().then(showLink, () => {});
+
 let loaded = false;
 let latest: BoxState | null = null;
 api.onState((state) => {
   latest = state;
   if (loaded) render(state);
 });
-void Promise.all([layoutApi.load(), api.state()]).then(
-  ([layouts, state]) => {
-    saved = layouts;
-    loaded = true;
-    render(latest ?? state);
-    // Tests wait for this: the box's state is shown and every handler and test hook is in place.
-    document.documentElement.dataset.ready = "true";
-  },
-  (e: Error) => {
-    bar.replaceChildren(el("span", { class: "error" }, `cannot reach the box: ${e.message}`));
-  },
-);
+// The box's state arrives once it is reached (which may take retries). Reading it can still fail
+// (the line dropping mid-read): then it is asked for again.
+function load(): void {
+  void Promise.all([layoutApi.load(), api.state()]).then(
+    ([layouts, state]) => {
+      saved = layouts;
+      loaded = true;
+      render(latest ?? state);
+      // Tests wait for this: the box's state is shown and every handler and test hook is in place.
+      document.documentElement.dataset.ready = "true";
+    },
+    (e: Error) => {
+      bar.replaceChildren(el("span", { class: "error" }, `cannot read the box: ${e.message}; trying again`));
+      setTimeout(load, 2000);
+    },
+  );
+}
+load();
 // Coming back to the window is looking at its focused tile again.
 window.addEventListener("focus", () => apply());
 // A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.

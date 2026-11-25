@@ -99,6 +99,8 @@
       }
       .reconnecting.shown { display: flex; }
       .reconnecting span { padding: 6px 12px; border-radius: 4px; background: #333; }
+      #link { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); max-width: 70vw; padding: 4px 12px; border-radius: 4px; background: #5a4a1e; color: #fff; font-size: 12px; overflow-wrap: anywhere; pointer-events: none; z-index: 10; }
+      #link[hidden] { display: none; }
     </style>
   </head>
   <body>
@@ -120,6 +122,7 @@
       <div id="strip" data-testid="strip"></div>
     </div>
     <div id="keys" data-testid="keys" aria-live="polite" hidden></div>
+    <div id="link" data-testid="box-reconnecting" aria-live="polite" hidden></div>
     <div id="help" data-testid="help" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>

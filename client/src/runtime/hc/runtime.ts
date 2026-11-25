@@ -20,7 +20,7 @@ import type {
   TerminalInfo,
   WatchHandlers,
 } from "../runtime";
-import { DocConflict } from "../runtime";
+import { DocConflict, NameTaken } from "../runtime";
 import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
@@ -58,9 +58,10 @@ export class HcBoxRuntime implements BoxRuntime {
   constructor(
     readonly box: string,
     private readonly line: HcLink,
+    readonly gatewayPort: number | null = null,
   ) {
     // An event subscription of our own, so hc's heartbeats keep the silence watchdog fed.
-    this.keepalive(line.conn);
+    if (line.conn) this.keepalive(line.conn);
     line.onState((s) => {
       if (s === "reconnecting") for (const a of this.attachments) a.suspend();
       if (s === "closed") {
@@ -79,6 +80,10 @@ export class HcBoxRuntime implements BoxRuntime {
     return this.line.state;
   }
 
+  get linkProblem(): string | null {
+    return this.line.state === "reconnecting" ? this.line.problem : null;
+  }
+
   onLink(cb: (state: LinkState) => void): () => void {
     return this.line.onState(cb);
   }
@@ -86,7 +91,7 @@ export class HcBoxRuntime implements BoxRuntime {
   watch(handlers: WatchHandlers): () => void {
     const w = new Watcher(this, handlers);
     this.watchers.add(w);
-    if (this.line.state === "connected") void w.subscribe(this.line.conn, "subscribed");
+    if (this.line.state === "connected" && this.line.conn) void w.subscribe(this.line.conn, "subscribed");
     return () => {
       this.watchers.delete(w);
       w.stop();
@@ -100,7 +105,12 @@ export class HcBoxRuntime implements BoxRuntime {
     if (options.name) params.name = options.name;
     if (options.size) params.size = { cols: options.size.cols, rows: options.size.rows };
     const conn = await this.line.ready();
-    return this.info(await conn.call<HcTerminal>("terminal.run", params));
+    try {
+      return this.info(await conn.call<HcTerminal>("terminal.run", params));
+    } catch (e) {
+      if (e instanceof HcError && e.kind === "name_taken") throw new NameTaken(options.name ?? "", e.message);
+      throw e;
+    }
   }
 
   async get(terminal: string): Promise<TerminalInfo | null> {

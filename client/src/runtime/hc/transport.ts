@@ -1,11 +1,67 @@
 // How the client reaches a box's hc: `ssh box ~/.local/bin/herdr-core connect`, or the same
-// command run here for a local box. hc speaks its protocol over the child's stdio.
+// command run here for a local box. hc speaks its protocol over the child's stdio, and the same
+// ssh forwards a local port to the box's gateway (ADR 0003).
 // Node APIs only: this runs in Electron's main process.
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 
 export type Transport =
-  | { kind: "local"; command: string; env?: NodeJS.ProcessEnv }
-  | { kind: "ssh"; target: string; command?: string; env?: NodeJS.ProcessEnv };
+  | {
+      kind: "local";
+      command: string;
+      env?: NodeJS.ProcessEnv;
+      /** The gateway's port here: a local box's gateway needs no forward. */
+      gateway?: { port: number };
+    }
+  | {
+      kind: "ssh";
+      target: string;
+      command?: string;
+      env?: NodeJS.ProcessEnv;
+      /** The ssh program (default `ssh`); tests use a stand-in. */
+      ssh?: string;
+      /**
+       * `-L localPort:127.0.0.1:port` on the ssh that carries hc: the box's gateway, reached here
+       * on `localPort`. Every reconnect asks for the same local port.
+       */
+      gateway?: { port: number; localPort: number };
+    };
+
+/** The port here that reaches the box's gateway: forwarded for ssh, the gateway's own for a local box. */
+export function gatewayLocalPort(transport: Transport): number | null {
+  if (!transport.gateway) return null;
+  return transport.kind === "ssh" ? transport.gateway.localPort : transport.gateway.port;
+}
+
+/** Keepalives make a connection that died silently (laptop sleep, network change) fail within ~45 s. */
+const SSH_OPTS = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10"];
+
+/**
+ * The ssh command line for a box. With a gateway forward, ssh exits when it can't listen on the
+ * local port (`ExitOnForwardFailure`), so the line is retried rather than kept up without its forward.
+ */
+export function sshArgs(transport: Extract<Transport, { kind: "ssh" }>): string[] {
+  const forward = transport.gateway
+    ? ["-o", "ExitOnForwardFailure=yes", "-L", `${transport.gateway.localPort}:127.0.0.1:${transport.gateway.port}`]
+    : [];
+  return [...SSH_OPTS, ...forward, transport.target, `${transport.command ?? REMOTE_HC} connect`];
+}
+
+/** A port free on 127.0.0.1 now, for the gateway forward: `preferred` if it is free, else any. */
+export async function freeLocalPort(preferred = 0): Promise<number> {
+  const tryPort = (port: number) =>
+    new Promise<number | null>((resolve) => {
+      const srv = createServer();
+      srv.once("error", () => resolve(null));
+      srv.listen(port, "127.0.0.1", () => {
+        const got = (srv.address() as { port: number }).port;
+        srv.close(() => resolve(got));
+      });
+    });
+  const got = (preferred ? await tryPort(preferred) : null) ?? (await tryPort(0));
+  if (got === null) throw new Error("no free local port for the gateway forward");
+  return got;
+}
 
 /** A byte pipe to hc. */
 export interface Pipe {
@@ -60,10 +116,7 @@ export function openPipe(transport: Transport): Pipe {
   const [cmd, args] =
     transport.kind === "local"
       ? withoutInheritedFds([transport.command, "connect"])
-      : [
-          "ssh",
-          ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", transport.target, `${transport.command ?? REMOTE_HC} connect`],
-        ];
+      : [transport.ssh ?? "ssh", sshArgs(transport)];
   const child = spawn(cmd, args, {
     env: transport.env ?? isolatedEnv(process.env),
     stdio: ["pipe", "pipe", "pipe"],

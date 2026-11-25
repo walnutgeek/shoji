@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
 import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type Tile } from "./doc";
+import { GATEWAY_TERMINAL } from "./gateway";
 import { completeDir, resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
@@ -58,8 +59,8 @@ export interface SpacesOptions {
 export type CloseCheck = { ask: false } | { ask: true; program: string };
 
 const DEFAULT_AGENTS: Record<AgentKind, string[]> = { claude: ["claude"], pi: ["pi"] };
-/** Terminals Shoji runs for itself, never tiles nor unplaced (the gateway, ticket 11). */
-export const OWN_TERMINALS: ReadonlySet<string> = new Set(["shoji-gateway"]);
+/** Terminals Shoji runs for itself, never tiles nor unplaced: the gateway (`gateway.ts`). */
+export const OWN_TERMINALS: ReadonlySet<string> = new Set([GATEWAY_TERMINAL]);
 /** A shell sitting at its prompt: closing its tile needs no yes. */
 const SHELLS = new Set(["bash", "zsh", "sh", "dash", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh"]);
 /** A write retried this many times without winning gives up. */

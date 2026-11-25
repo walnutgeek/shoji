@@ -1,6 +1,7 @@
 // The line to one box's hc, kept up: when a connection ends (killed ssh, a silent line, a core
-// restart), open a new one with backoff, 1 s doubling up to 10 s, the way step 1's Tunnel does.
-// Whoever uses the line re-establishes its own state (subscriptions, attachments) in `onUp`.
+// restart), or the first one can't be made (offline at startup), open a new one with backoff, 1 s
+// doubling up to 10 s, the way step 1's Tunnel does. Whoever uses the line (re-)establishes its own
+// state (subscriptions, attachments) in `onUp`.
 import type { LinkState } from "../runtime";
 import { HcConnection, HcError } from "./connection";
 import type { Transport } from "./transport";
@@ -29,40 +30,55 @@ export function backoffDelay(previous: number | undefined, b: Backoff): number {
 }
 
 export class HcLink {
-  state: LinkState = "connected";
+  state: LinkState;
+  /** Why the line is down, while reconnecting: the last attempt's failure, or what ended the connection. */
+  problem: string | null = null;
   private upCbs: ((conn: HcConnection) => void)[] = [];
   private stateCbs: ((s: LinkState) => void)[] = [];
   private waiters: { resolve(c: HcConnection): void; reject(e: Error): void }[] = [];
   private retry: ReturnType<typeof setTimeout> | null = null;
 
+  private current: HcConnection | null = null;
+
   private constructor(
     private readonly transport: Transport,
     private readonly opts: Required<LinkOptions>,
-    private current: HcConnection,
+    first: HcConnection | null,
   ) {
-    this.adopt(current);
+    this.state = first ? "connected" : "reconnecting";
+    if (first) this.adopt(first);
   }
 
-  /** The first connection must succeed; only an established line is kept up. */
+  /**
+   * Makes the first attempt and resolves either way: connected, or reconnecting with the next
+   * attempt scheduled (`onUp` then fires for the first connection too).
+   */
   static async open(transport: Transport, opts: LinkOptions = {}): Promise<HcLink> {
     const full = { backoff: opts.backoff ?? DEFAULT_BACKOFF, silenceMs: opts.silenceMs ?? DEFAULT_SILENCE_MS };
-    const { conn } = await HcConnection.open(transport, { silenceMs: full.silenceMs });
-    return new HcLink(transport, full, conn);
+    try {
+      const { conn } = await HcConnection.open(transport, { silenceMs: full.silenceMs });
+      return new HcLink(transport, full, conn);
+    } catch (e) {
+      const link = new HcLink(transport, full, null);
+      link.problem = (e as Error).message;
+      link.schedule(undefined);
+      return link;
+    }
   }
 
   /** The live connection now, or the next one; rejects once the link is closed. */
   ready(): Promise<HcConnection> {
-    if (this.state === "connected") return Promise.resolve(this.current);
+    if (this.state === "connected") return Promise.resolve(this.current!);
     if (this.state === "closed") return Promise.reject(new HcError("closed", "the box's line is closed"));
     return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 
-  /** The connection now, whatever its state (for sends that may be dropped). */
-  get conn(): HcConnection {
+  /** The connection now, whatever its state (for sends that may be dropped); null before the first. */
+  get conn(): HcConnection | null {
     return this.current;
   }
 
-  /** Each new connection after a drop (not the first). */
+  /** Each new connection after a drop, and the first one if it came only after retrying. */
   onUp(cb: (conn: HcConnection) => void): void {
     this.upCbs.push(cb);
   }
@@ -79,13 +95,14 @@ export class HcLink {
     if (this.retry) clearTimeout(this.retry);
     this.setState("closed");
     for (const w of this.waiters.splice(0)) w.reject(new HcError("closed", "the box's line is closed"));
-    this.current.close();
+    this.current?.close();
   }
 
   private adopt(conn: HcConnection): void {
     this.current = conn;
-    conn.onEnd(() => {
+    conn.onEnd((why) => {
       if (this.state !== "connected" || conn !== this.current) return;
+      this.problem = why;
       this.setState("reconnecting");
       this.schedule(undefined);
     });
@@ -101,8 +118,10 @@ export class HcLink {
     let conn: HcConnection;
     try {
       ({ conn } = await HcConnection.open(this.transport, { silenceMs: this.opts.silenceMs }));
-    } catch {
-      if (this.state === "reconnecting") this.schedule(delay);
+    } catch (e) {
+      if (this.state !== "reconnecting") return;
+      this.problem = (e as Error).message;
+      this.schedule(delay);
       return;
     }
     if (this.state !== "reconnecting" || conn.ended) {
@@ -111,6 +130,7 @@ export class HcLink {
       return;
     }
     this.adopt(conn);
+    this.problem = null;
     this.setState("connected");
     for (const cb of this.upCbs) cb(conn);
     for (const w of this.waiters.splice(0)) w.resolve(conn);

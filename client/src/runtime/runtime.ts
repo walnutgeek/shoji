@@ -13,7 +13,7 @@ export interface RunOptions {
   /** Program and arguments; omitted means the box's own shell. */
   argv?: string[];
   cwd?: string;
-  /** Unique among the box's live terminals. */
+  /** Unique among the box's live terminals: `run` throws `NameTaken` otherwise. */
   name?: string;
   size?: Size;
 }
@@ -81,6 +81,17 @@ export class DocConflict extends Error {
   ) {
     super(message);
     this.name = "DocConflict";
+  }
+}
+
+/** `run` was given a name a live terminal on the box already has. */
+export class NameTaken extends Error {
+  constructor(
+    readonly terminalName: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "NameTaken";
   }
 }
 
@@ -173,7 +184,19 @@ export interface WatchHandlers {
 /** One box's terminals. One per window in step 2. */
 export interface BoxRuntime {
   readonly box: string;
+  /**
+   * The line's state. A box that can't be reached when connecting starts out `reconnecting`, and
+   * is retried with the same backoff as a dropped line.
+   */
   readonly link: LinkState;
+  /** While reconnecting: why the line is down (the last attempt's failure); null otherwise. */
+  readonly linkProblem: string | null;
+  /**
+   * The port on this machine that reaches the box's gateway: for ssh, forwarded on the same ssh
+   * that carries the line (so it is up exactly when the line is), the same port after every
+   * reconnect; for a local box, the gateway's own port. Null when no gateway was asked for.
+   */
+  readonly gatewayPort: number | null;
   /** Line state changes; returns an unsubscribe. */
   onLink(cb: (state: LinkState) => void): () => void;
   /** Follow the box's terminals: a snapshot, then events; kept across reconnects. Returns a stop. */

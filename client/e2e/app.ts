@@ -14,7 +14,18 @@ export interface Launched {
  * relay) the app connects with. `client`: a name for a second client of the same box, which gets
  * its own Electron profile and layout config but the same hc.
  */
-export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = "", opts: { agents?: Record<string, string[]> } = {}): Promise<Launched> {
+export interface LaunchOptions {
+  agents?: Record<string, string[]>;
+  /** A box reached over ssh (with `ssh`, a stand-in), instead of the local scratch hc. */
+  box?: string;
+  ssh?: string;
+  /** The gateway supervisor the client starts as `shoji-gateway`, and its port on the box. Off by default: no spec but the gateway's runs one. */
+  gateway?: { argv: string[]; port: number };
+  /** Don't wait for the box's state to be shown (a box that can't be reached yet). */
+  noWait?: boolean;
+}
+
+export async function launchApp(dir: string, hc: string, size: { width: number; height: number }, client = "", opts: LaunchOptions = {}): Promise<Launched> {
   const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, `electron${client}`)}`];
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=headless");
   const env: Record<string, string> = {};
@@ -23,7 +34,11 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
     args,
     env: {
       ...env,
-      SHOJI_BOX: "local",
+      SHOJI_BOX: opts.box ?? "local",
+      ...(opts.ssh ? { SHOJI_SSH: opts.ssh } : {}),
+      SHOJI_GATEWAY: opts.gateway ? JSON.stringify(opts.gateway.argv) : "off",
+      // Never the default 7717, which a real gateway on this machine may be using.
+      SHOJI_GATEWAY_PORT: String(opts.gateway?.port ?? 1),
       SHOJI_HC: hc,
       SHOJI_HC_HOME: join(dir, "hc"),
       SHOJI_CONFIG_DIR: join(dir, `config${client}`),
@@ -41,6 +56,7 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
   // Size the window before waiting for the renderer: headless ozone starts it at 1x1, and macOS at
   // Electron's default 1000x700, and tiles attach at the size they are first laid out at.
   await resize(app, size.width, size.height);
+  if (opts.noWait) return { app, page };
   await ready(page);
   console.log(`window: asked ${size.width}x${size.height}, got ${JSON.stringify(await windowInfo(app))}`);
   return { app, page };
@@ -50,7 +66,7 @@ export async function launchApp(dir: string, hc: string, size: { width: number; 
  * Waits for the renderer: its handlers and test hooks (window.shojiCell, …) exist only once its
  * script has run and the box answered, which a slow runner reaches well after the window opens.
  */
-function ready(page: Page): Promise<unknown> {
+export function ready(page: Page): Promise<unknown> {
   return page.waitForSelector("html[data-ready=true]", { state: "attached", timeout: 30_000 });
 }
 

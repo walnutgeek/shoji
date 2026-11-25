@@ -35,6 +35,12 @@ The terminal runtime is herdr-core (`hc`), behind the runtime adapter ([ADR 0001
   - hc doesn't restart programs that exit, so `--supervise` restarts the gateway in a loop.
   - The client starts that terminal when it connects, if it's missing.
   - `show` still auto-starts a gateway as a fallback, for use outside Shoji.
+- **How** (built in ticket 11):
+  - **The supervisor** (`shoji gateway --supervise --port P`) runs `shoji gateway --port P` and restarts it whenever it exits, after 1 s doubling to 10 s (back to 1 s after a 30 s run). `--port` is strict: that port or none, since the client forwards to it.
+  - **One gateway per home.** If a gateway of the same home (`SHOJI_HOME`) already answers, for example one `show` started, the supervisor watches it instead of starting a second, and starts its own once it stops. A gateway whose preferred port is held by a gateway of its own home steps aside rather than move to another port. `/api/health` reports `home` for this.
+  - **The terminal.** On every connect, the client runs `sh -c 'exec "$HOME/.local/bin/shoji" gateway --supervise --port 7717'` as `shoji-gateway`, with no caller, if no live terminal has that name. hc keeps names unique among live terminals, so two clients connecting at once start one. A finished one is removed first. Ending the terminal (hc hangs it up) ends the supervisor and its gateway.
+  - **The forward.** ssh gets `-o ExitOnForwardFailure=yes -L <lp>:127.0.0.1:7717`; `<lp>` is picked once per client run (a free port, or `SHOJI_GATEWAY_LOCAL_PORT`) and reused on every reconnect. `BoxRuntime.gatewayPort` and `window.shoji.box.link()` give it.
+  - **Startup.** A box that can't be reached when the client starts is retried with the same backoff, and the window shows "Reconnecting to <box>…" with the reason until it answers.
 
 ## Spaces and layout state
 

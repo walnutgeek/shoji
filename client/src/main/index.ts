@@ -5,16 +5,22 @@
 //                  quit unless SHOJI_HC_KEEP=1
 //   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
 //   SHOJI_CONFIG_DIR  where this client keeps its own layout per box (default ~/.config/shoji)
+//   SHOJI_SSH      the ssh program (default ssh)
+//   SHOJI_GATEWAY  JSON argv of the box's gateway supervisor, run as the hc terminal shoji-gateway
+//                  (default: the installed `shoji gateway --supervise`), or "off"
+//   SHOJI_GATEWAY_PORT        the gateway's port on the box (default 7717)
+//   SHOJI_GATEWAY_LOCAL_PORT  the local end of its forward on the ssh line (default: a free port)
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
-import { connectBox, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
+import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
-import type { BoxState } from "../shared/api";
+import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
+import type { BoxLink, BoxState } from "../shared/api";
 import { configDir, loadClientState, saveClientState, type ClientState } from "./client-state";
 import { parseLayout, type ClientLayout } from "../layout/engine";
 
@@ -23,8 +29,23 @@ const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-
 const scratchHome = process.env.SHOJI_HC_HOME;
 if (scratchHome) mkdirSync(scratchHome, { recursive: true });
 const hcEnv = scratchHome ? scratchHcEnv(process.env, scratchHome) : isolatedEnv(process.env);
-const transport: Transport = box === "local" ? { kind: "local", command: localHc, env: hcEnv } : { kind: "ssh", target: box };
+const gatewayPort = Number(process.env.SHOJI_GATEWAY_PORT || DEFAULT_GATEWAY_PORT);
+const gatewaySupervisor = parseGateway(process.env.SHOJI_GATEWAY);
 const agents = parseAgents(process.env.SHOJI_AGENTS);
+
+/**
+ * How to reach the box. Over ssh, the gateway's port is forwarded on the same ssh, to one local
+ * port picked once, so it stays the same across reconnects (ticket 12's viewer loads through it).
+ */
+let transport: Promise<Transport> | null = null;
+function transportOf(): Promise<Transport> {
+  transport ??= (async (): Promise<Transport> => {
+    if (box === "local") return { kind: "local", command: localHc, env: hcEnv, gateway: { port: gatewayPort } };
+    const localPort = await freeLocalPort(Number(process.env.SHOJI_GATEWAY_LOCAL_PORT || 0));
+    return { kind: "ssh", target: box, ssh: process.env.SHOJI_SSH || undefined, gateway: { port: gatewayPort, localPort } };
+  })();
+  return transport;
+}
 
 let runtime: Promise<BoxRuntime> | null = null;
 let spaces: Promise<BoxSpaces> | null = null;
@@ -58,9 +79,38 @@ function parseAgents(json: string | undefined): SpacesOptions["agents"] {
   return v;
 }
 
+function parseGateway(v: string | undefined): string[] | null {
+  if (v === "off") return null;
+  if (!v) return gatewayArgv(gatewayPort);
+  const argv = JSON.parse(v) as unknown;
+  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((a) => typeof a === "string")) throw new Error("SHOJI_GATEWAY: expected \"off\" or a non-empty array of strings");
+  return argv;
+}
+
+function linkOf(rt: BoxRuntime): BoxLink {
+  return { box, link: rt.link, problem: rt.linkProblem, gatewayPort: rt.gatewayPort };
+}
+
+/**
+ * The line to the box, made once. A box that can't be reached yet is retried with backoff, and
+ * the window shows it reconnecting. On every connect, the box's gateway terminal is started if missing.
+ */
+function boxRuntime(): Promise<BoxRuntime> {
+  runtime ??= transportOf().then(async (t) => {
+    const rt = await connectBox(box, t);
+    rt.onLink(() => {
+      const state = linkOf(rt);
+      for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send("box:link", state);
+    });
+    if (gatewaySupervisor) keepGateway(rt, { argv: gatewaySupervisor, onError: (e) => console.error(`cannot start the gateway terminal on ${box}:`, e) });
+    return rt;
+  });
+  return runtime;
+}
+
 function boxSpaces(): Promise<BoxSpaces> {
-  runtime ??= connectBox(box, transport);
-  spaces ??= runtime.then(async (rt) => {
+  const rtP = boxRuntime();
+  spaces ??= rtP.then(async (rt) => {
     const s = await BoxSpaces.open(rt, { agents });
     s.onChange(() => {
       const state = stateOf(s);
@@ -68,11 +118,10 @@ function boxSpaces(): Promise<BoxSpaces> {
     });
     return s;
   });
-  // A failed start is tried again on the next call.
-  const [rt, sp] = [runtime, spaces];
+  // A failed start (reading the box's state, not reaching it: that is retried) is tried again on the next call.
+  const sp = spaces;
   sp.catch(() => {
-    void rt.then((r) => r.close(), () => {});
-    if (spaces === sp) [runtime, spaces] = [null, null];
+    if (spaces === sp) spaces = null;
   });
   return sp;
 }
@@ -99,6 +148,7 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
+ipcMain.handle("box:link", async () => linkOf(await boxRuntime()));
 ipcMain.handle("spaces:state", async (e) => {
   const s = await boxSpaces();
   const sender = e.sender;
@@ -145,7 +195,7 @@ ipcMain.on("layout:save", (_e, spaceId: string, layout: ClientLayout) => {
 
 ipcMain.handle("tile:attach", async (e, tileId: string, size: Size, options?: AttachOptions) => {
   const s = await boxSpaces();
-  const rt = await runtime!;
+  const rt = await boxRuntime();
   const tile = tileOf(s, tileId);
   await attachments.get(tileId)?.detach();
   const sender = e.sender;
@@ -171,7 +221,7 @@ ipcMain.handle("tile:detach", async (_e, tileId: string) => {
 });
 ipcMain.handle("tile:read", async (_e, tileId: string) => {
   const s = await boxSpaces();
-  return (await runtime!).read(tileOf(s, tileId).address, 1000);
+  return (await boxRuntime()).read(tileOf(s, tileId).address, 1000);
 });
 ipcMain.handle("tile:close-check", async (_e, tileId: string) => (await boxSpaces()).closeCheck(tileId));
 ipcMain.handle("tile:close", async (_e, tileId: string) => {
