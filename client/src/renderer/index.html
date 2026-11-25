@@ -7,10 +7,17 @@
     <style>
       html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
       #tile { position: absolute; inset: 4px; }
+      #reconnecting {
+        position: absolute; inset: 4px; display: none; align-items: center; justify-content: center;
+        background: rgba(30, 30, 30, 0.6); color: #ddd; font: 14px system-ui, sans-serif; pointer-events: none;
+      }
+      #reconnecting.shown { display: flex; }
+      #reconnecting span { padding: 6px 12px; border-radius: 4px; background: #333; }
     </style>
   </head>
   <body>
     <div id="tile" data-testid="tile"></div>
+    <div id="reconnecting" data-testid="reconnecting" aria-live="polite"><span>Reconnecting…</span></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

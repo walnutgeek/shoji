@@ -47,13 +47,43 @@ export class HcConnection {
   private early = new Map<number, Frame[]>();
   private dead: string | null = null;
   private decoder = new FrameDecoder();
+  private endCbs: ((why: string) => void)[] = [];
+  private heardAt = Date.now();
+  private watchdog: ReturnType<typeof setInterval> | null = null;
 
   private constructor(private readonly pipe: Pipe) {}
 
-  static async open(transport: Transport): Promise<{ conn: HcConnection; hello: Hello }> {
+  /**
+   * `silenceMs`: end the connection when nothing at all arrives for this long. hc heartbeats every
+   * 15 s on an event subscription, so with one open a silent line is a dead one (sleep, a network
+   * change) even when ssh has not noticed yet.
+   */
+  static async open(transport: Transport, opts: { silenceMs?: number } = {}): Promise<{ conn: HcConnection; hello: Hello }> {
     const conn = new HcConnection(openPipe(transport));
     const hello = await conn.handshake();
+    if (opts.silenceMs) conn.watch(opts.silenceMs);
     return { conn, hello };
+  }
+
+  /** Called once, when the connection ends for any reason, before its streams hear of it. */
+  onEnd(cb: (why: string) => void): void {
+    if (this.dead) cb(this.dead);
+    else this.endCbs.push(cb);
+  }
+
+  get ended(): boolean {
+    return this.dead !== null;
+  }
+
+  private watch(silenceMs: number): void {
+    this.heardAt = Date.now();
+    this.watchdog = setInterval(
+      () => {
+        if (Date.now() - this.heardAt > silenceMs) this.end(`no word from hc for ${Math.round(silenceMs / 1000)} s`);
+      },
+      Math.max(10, Math.min(1000, silenceMs / 4)),
+    );
+    this.watchdog.unref?.();
   }
 
   private handshake(): Promise<Hello> {
@@ -70,6 +100,7 @@ export class HcConnection {
         this.end(why);
       });
       this.pipe.onData((chunk) => {
+        this.heardAt = Date.now();
         if (framed) return this.onBytes(chunk);
         const nl = chunk.indexOf(0x0a);
         line += dec.decode(nl === -1 ? chunk : chunk.subarray(0, nl), { stream: nl === -1 });
@@ -160,7 +191,7 @@ export class HcConnection {
       this.end("hc sent a message that is not JSON");
       return;
     }
-    if (typeof msg.id !== "number") return; // notifications: events come in a later ticket
+    if (typeof msg.id !== "number") return; // notifications on channel 0: none expected in framed mode
     const p = this.pending.get(msg.id);
     if (!p) return;
     this.pending.delete(msg.id);
@@ -184,6 +215,8 @@ export class HcConnection {
   private end(why: string): void {
     if (this.dead) return;
     this.dead = why;
+    if (this.watchdog) clearInterval(this.watchdog);
+    for (const cb of this.endCbs.splice(0)) cb(why);
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
       p.reject(new HcError("closed", why));

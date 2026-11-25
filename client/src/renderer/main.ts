@@ -34,6 +34,10 @@ tile.onData((bytes) => term.write(bytes, () => tile.consumed(bytes.byteLength)))
 tile.onEnd((ended) => {
   term.write(`\r\n\x1b[2m[${ended.reason}${ended.exitCode === null ? "" : ` ${ended.exitCode}`}]\x1b[0m\r\n`);
 });
+// While the line is down the screen stays as it was, dimmed under a "reconnecting" overlay;
+// hc's first paint after reattaching brings it up to date.
+const overlay = document.getElementById("reconnecting")!;
+tile.onLink((state) => overlay.classList.toggle("shown", state === "reconnecting"));
 term.onData((data) => tile.input(data));
 term.onResize(({ cols, rows }) => tile.resize({ cols, rows }));
 new ResizeObserver(() => fit.fit()).observe(el);

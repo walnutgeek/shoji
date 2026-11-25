@@ -50,6 +50,13 @@ ipcMain.handle("tile:open", async (e, size: Size) => {
     onEnd: (ended) => {
       if (!sender.isDestroyed()) sender.send("tile:end", ended);
     },
+    // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
+    onReconnecting: () => {
+      if (!sender.isDestroyed()) sender.send("tile:link", "reconnecting");
+    },
+    onReattached: () => {
+      if (!sender.isDestroyed()) sender.send("tile:link", "connected");
+    },
   });
   return { box, address: t.address };
 });

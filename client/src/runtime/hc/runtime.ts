@@ -1,8 +1,24 @@
 // BoxRuntime over hc. hc's own addresses (`t7`) gain the box prefix (`box/t7`) on the way out
 // and lose it on the way in; nothing hc-shaped leaves this file.
-import type { Attachment, AttachHandlers, BoxRuntime, RunOptions, Size, TerminalAddress, TerminalInfo } from "../runtime";
-import { HcConnection, HcError } from "./connection";
+// Attachments and watchers outlive a dropped line: after the link reconnects, each attachment is
+// attached again (`resumed`, so hc's first paint restores its screen) and each watcher
+// resubscribes and gets a fresh snapshot.
+import type {
+  Attachment,
+  AttachHandlers,
+  BoxEvent,
+  BoxRuntime,
+  LinkState,
+  RunOptions,
+  Size,
+  SnapshotReason,
+  TerminalAddress,
+  TerminalInfo,
+  WatchHandlers,
+} from "../runtime";
+import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
+import type { HcLink } from "./link";
 
 interface HcTerminal {
   address: string;
@@ -12,14 +28,58 @@ interface HcTerminal {
   rows: number;
 }
 
+interface SubscribeResult {
+  seq: number;
+  terminals: HcTerminal[];
+  channel?: number | null;
+}
+
 const enc = new TextEncoder();
 const DETACH_TIMEOUT_MS = 5_000;
+/** One event line, even split over frames, must fit in this. */
+const MAX_EVENT_LINE = 8 << 20;
 
 export class HcBoxRuntime implements BoxRuntime {
+  private attachments = new Set<LiveAttachment>();
+  private watchers = new Set<Watcher>();
+
   constructor(
     readonly box: string,
-    private readonly conn: HcConnection,
-  ) {}
+    private readonly line: HcLink,
+  ) {
+    // An event subscription of our own, so hc's heartbeats keep the silence watchdog fed.
+    this.keepalive(line.conn);
+    line.onState((s) => {
+      if (s === "reconnecting") for (const a of this.attachments) a.suspend();
+      if (s === "closed") {
+        for (const a of [...this.attachments]) a.end({ reason: "closed" });
+        for (const w of this.watchers) w.stop();
+      }
+    });
+    line.onUp((conn) => {
+      this.keepalive(conn);
+      for (const w of this.watchers) void w.subscribe(conn, "reconnected");
+      for (const a of this.attachments) void a.reattach(conn);
+    });
+  }
+
+  get link(): LinkState {
+    return this.line.state;
+  }
+
+  onLink(cb: (state: LinkState) => void): () => void {
+    return this.line.onState(cb);
+  }
+
+  watch(handlers: WatchHandlers): () => void {
+    const w = new Watcher(this, handlers);
+    this.watchers.add(w);
+    if (this.line.state === "connected") void w.subscribe(this.line.conn, "subscribed");
+    return () => {
+      this.watchers.delete(w);
+      w.stop();
+    };
+  }
 
   async run(options: RunOptions = {}): Promise<TerminalInfo> {
     const params: Record<string, unknown> = {};
@@ -27,12 +87,14 @@ export class HcBoxRuntime implements BoxRuntime {
     if (options.cwd) params.cwd = options.cwd;
     if (options.name) params.name = options.name;
     if (options.size) params.size = { cols: options.size.cols, rows: options.size.rows };
-    return this.info(await this.conn.call<HcTerminal>("terminal.run", params));
+    const conn = await this.line.ready();
+    return this.info(await conn.call<HcTerminal>("terminal.run", params));
   }
 
   async get(terminal: string): Promise<TerminalInfo | null> {
+    const conn = await this.line.ready();
     try {
-      return this.info(await this.conn.call<HcTerminal>("terminal.get", { terminal: this.local(terminal) }));
+      return this.info(await conn.call<HcTerminal>("terminal.get", { terminal: this.local(terminal) }));
     } catch (e) {
       if (e instanceof HcError && e.kind === "not_found") return null;
       throw e;
@@ -40,69 +102,307 @@ export class HcBoxRuntime implements BoxRuntime {
   }
 
   async attach(address: TerminalAddress, size: Size, handlers: AttachHandlers): Promise<Attachment> {
-    const conn = this.conn;
-    let channel = -1;
-    let ended = false;
-    let detached: (() => void) | null = null;
-    const end = (reason: Record<string, unknown>) => {
-      if (ended) return;
-      ended = true;
-      detached?.();
-      handlers.onEnd({
-        reason: typeof reason.reason === "string" ? reason.reason : "unknown",
-        exitCode: typeof reason.exit_code === "number" ? reason.exit_code : null,
-      });
-    };
-    const result = await conn.call<{ channel: number }>(
-      "terminal.attach",
-      { terminal: this.local(address), cols: size.cols, rows: size.rows },
-      { onData: (bytes) => handlers.onData(bytes), onClose: end },
-    );
-    channel = result.channel;
-    const live = () => !ended && !detached;
-    return {
-      address,
-      input: (data) => {
-        if (live()) conn.send(channel, Kind.DATA, typeof data === "string" ? enc.encode(data) : data);
-      },
-      resize: ({ cols, rows }) => {
-        if (live()) conn.send(channel, Kind.RESIZE, grid(cols, rows));
-      },
-      consumed: (bytes) => {
-        if (live() && bytes > 0) conn.send(channel, Kind.CREDIT, u32(bytes));
-      },
-      detach: () => {
-        if (ended || detached) return Promise.resolve();
-        return new Promise<void>((resolve) => {
-          const timer = setTimeout(() => {
-            conn.dropStream(channel);
-            end({ reason: "detached" });
-          }, DETACH_TIMEOUT_MS);
-          detached = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          conn.send(channel, Kind.CLOSE);
-        });
-      },
-    };
+    const conn = await this.line.ready();
+    const a = new LiveAttachment(this, address, size, handlers, () => this.attachments.delete(a));
+    await a.open(conn, false);
+    this.attachments.add(a);
+    return a;
   }
 
   close(): void {
-    this.conn.close();
+    this.line.close();
   }
 
-  private local(terminal: string): string {
+  /** @internal */
+  local(terminal: string): string {
     const prefix = `${this.box}/`;
     return terminal.startsWith(prefix) ? terminal.slice(prefix.length) : terminal;
   }
 
-  private info(t: HcTerminal): TerminalInfo {
+  /** @internal */
+  qualify(address: string): TerminalAddress {
+    return `${this.box}/${address}`;
+  }
+
+  /** @internal */
+  info(t: HcTerminal): TerminalInfo {
     return {
-      address: `${this.box}/${t.address}`,
+      address: this.qualify(t.address),
       name: t.name ?? null,
       state: t.state === "finished" ? "finished" : "live",
       size: { cols: t.cols, rows: t.rows },
     };
   }
+
+  private keepalive(conn: HcConnection): void {
+    void openEvents(conn, () => {}).catch(() => {});
+  }
+}
+
+/** A tile's attachment, kept across drops of the line. */
+class LiveAttachment implements Attachment {
+  private conn!: HcConnection;
+  private channel = -1;
+  private ended = false;
+  private detaching: (() => void) | null = null;
+  private connected = false;
+  /** Set while reattaching: `onReattached` goes out before the first paint's bytes. */
+  private announce = false;
+
+  constructor(
+    private readonly rt: HcBoxRuntime,
+    readonly address: TerminalAddress,
+    private size: Size,
+    private readonly handlers: AttachHandlers,
+    private readonly forget: () => void,
+  ) {}
+
+  async open(conn: HcConnection, resumed: boolean): Promise<void> {
+    const params: Record<string, unknown> = { terminal: this.rt.local(this.address), cols: this.size.cols, rows: this.size.rows };
+    if (resumed) params.resumed = true;
+    const result = await conn.call<{ channel: number }>("terminal.attach", params, {
+      onData: (bytes) => {
+        this.announced();
+        this.handlers.onData(bytes);
+      },
+      onClose: (reason) => {
+        // A dropped line suspends instead (see suspend); hc's own CLOSE ends the attachment.
+        if (reason.reason === "connection_lost") return;
+        this.end(reason);
+      },
+    });
+    this.conn = conn;
+    this.channel = result.channel;
+    this.connected = true;
+  }
+
+  suspend(): void {
+    if (this.ended || !this.connected) return;
+    this.connected = false;
+    this.announce = false;
+    if (this.detaching) this.end({ reason: "detached" });
+    else this.handlers.onReconnecting?.();
+  }
+
+  async reattach(conn: HcConnection): Promise<void> {
+    if (this.ended || this.connected) return;
+    this.announce = true;
+    try {
+      await this.open(conn, true);
+      this.announced();
+    } catch (e) {
+      if (!(e instanceof HcError) || e.kind === "closed" || e.kind === "timeout") return; // the line went again; the next one retries
+      this.end({ reason: e.kind }); // not_found, finished, unavailable: the terminal is gone or not attachable
+    }
+  }
+
+  private announced(): void {
+    if (!this.announce) return;
+    this.announce = false;
+    this.handlers.onReattached?.();
+  }
+
+  end(reason: Record<string, unknown>): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.connected = false;
+    this.forget();
+    this.detaching?.();
+    this.handlers.onEnd({
+      reason: typeof reason.reason === "string" ? reason.reason : "unknown",
+      exitCode: typeof reason.exit_code === "number" ? reason.exit_code : null,
+    });
+  }
+
+  private live(): boolean {
+    return !this.ended && !this.detaching && this.connected;
+  }
+
+  input(data: string | Uint8Array): void {
+    if (this.live()) this.conn.send(this.channel, Kind.DATA, typeof data === "string" ? enc.encode(data) : data);
+  }
+
+  resize(size: Size): void {
+    this.size = size;
+    if (this.live()) this.conn.send(this.channel, Kind.RESIZE, grid(size.cols, size.rows));
+  }
+
+  consumed(bytes: number): void {
+    if (this.live() && bytes > 0) this.conn.send(this.channel, Kind.CREDIT, u32(bytes));
+  }
+
+  detach(): Promise<void> {
+    if (this.ended || this.detaching) return Promise.resolve();
+    if (!this.connected) {
+      this.end({ reason: "detached" });
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const conn = this.conn;
+      const channel = this.channel;
+      const timer = setTimeout(() => {
+        conn.dropStream(channel);
+        this.end({ reason: "detached" });
+      }, DETACH_TIMEOUT_MS);
+      this.detaching = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      conn.send(channel, Kind.CLOSE);
+    });
+  }
+}
+
+/** One watcher's event subscription, opened again on each new connection. */
+class Watcher {
+  private generation = 0;
+  private stopped = false;
+  private snapshotted = false;
+  /** The open subscription, closed again by `stop`. */
+  private open: { conn: HcConnection; channel: number } | null = null;
+
+  constructor(
+    private readonly rt: HcBoxRuntime,
+    private readonly handlers: WatchHandlers,
+  ) {}
+
+  async subscribe(conn: HcConnection, why: SnapshotReason): Promise<void> {
+    if (this.stopped) return;
+    const gen = ++this.generation;
+    const current = () => gen === this.generation && !this.stopped;
+    let seq = Infinity; // nothing counts until the snapshot is in
+    const held: unknown[] = [];
+    const onMessage = (msg: unknown) => {
+      if (!current()) return;
+      if (seq === Infinity) {
+        held.push(msg);
+        return;
+      }
+      this.onMessage(msg, (s) => (seq = s), () => seq);
+    };
+    let snap: SubscribeResult;
+    try {
+      snap = await openEvents(conn, onMessage);
+    } catch {
+      return; // the line went; the next connection resubscribes
+    }
+    const channel = typeof snap.channel === "number" ? snap.channel : -1;
+    if (!current()) {
+      if (channel >= 0) conn.send(channel, Kind.CLOSE);
+      return;
+    }
+    if (channel >= 0) this.open = { conn, channel };
+    seq = snap.seq;
+    // A watcher added while the line was down still starts with "subscribed".
+    this.handlers.onSnapshot(snap.terminals.map((t) => this.rt.info(t)), this.snapshotted ? why : "subscribed");
+    this.snapshotted = true;
+    for (const m of held.splice(0)) this.onMessage(m, (s) => (seq = s), () => seq);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.generation++;
+    if (this.open && !this.open.conn.ended) this.open.conn.send(this.open.channel, Kind.CLOSE);
+    this.open = null;
+  }
+
+  private onMessage(msg: unknown, setSeq: (s: number) => void, getSeq: () => number): void {
+    if (!isRecord(msg) || !isRecord(msg.params)) return;
+    const p = msg.params;
+    if (msg.method === "missed") {
+      if (typeof p.seq !== "number" || !Array.isArray(p.terminals)) return;
+      setSeq(p.seq);
+      this.handlers.onSnapshot((p.terminals as HcTerminal[]).map((t) => this.rt.info(t)), "missed");
+      return;
+    }
+    if (msg.method !== "event") return;
+    // Events already in the latest snapshot are dropped.
+    if (typeof p.seq === "number") {
+      if (p.seq <= getSeq()) return;
+      setSeq(p.seq);
+    }
+    const e = this.event(p);
+    if (e) this.handlers.onEvent(e);
+  }
+
+  private event(p: Record<string, unknown>): BoxEvent | null {
+    const data = isRecord(p.data) ? p.data : {};
+    if (p.type === "doc") {
+      if (typeof p.machine === "string" || typeof data.name !== "string" || typeof data.version !== "number") return null;
+      return { type: "doc", name: data.name, version: data.version };
+    }
+    if (typeof p.terminal !== "string") return null;
+    const address = this.rt.qualify(p.terminal);
+    switch (p.type) {
+      case "created":
+      case "restarted":
+        return isTerminal(data) ? { type: p.type, terminal: this.rt.info(data) } : null;
+      case "finished":
+        return {
+          type: "finished",
+          address,
+          reason: typeof data.reason === "string" ? data.reason : null,
+          exitCode: typeof data.exit_code === "number" ? data.exit_code : null,
+        };
+      case "removed":
+        return { type: "removed", address };
+      case "size":
+        return typeof data.cols === "number" && typeof data.rows === "number" ? { type: "size", address, size: { cols: data.cols, rows: data.rows } } : null;
+      case "title":
+        return typeof data.title === "string" ? { type: "title", address, title: data.title } : null;
+      case "status": {
+        const s = data.status;
+        const word = isRecord(s) && typeof s.state === "string" ? s.state : typeof s === "string" ? s : null;
+        return { type: "status", address, status: word };
+      }
+      default:
+        return null;
+    }
+  }
+}
+
+/**
+ * `events.subscribe` on `conn`: its JSON lines go to `onMessage`, and every byte read is credited
+ * back at once, so events never pile up behind credit (a stalled line still brings `missed`).
+ */
+async function openEvents(conn: HcConnection, onMessage: (msg: unknown) => void): Promise<SubscribeResult> {
+  const dec = new TextDecoder();
+  let partial = "";
+  let channel = -1;
+  let owed = 0;
+  const result = await conn.call<SubscribeResult>(
+    "events.subscribe",
+    {},
+    {
+      onData: (bytes) => {
+        if (channel === -1) owed += bytes.byteLength;
+        else conn.send(channel, Kind.CREDIT, u32(bytes.byteLength));
+        partial += dec.decode(bytes, { stream: true });
+        if (partial.length > MAX_EVENT_LINE) partial = ""; // a broken line: hc's next `missed` or our resubscribe repairs it
+        let nl: number;
+        while ((nl = partial.indexOf("\n")) !== -1) {
+          const line = partial.slice(0, nl);
+          partial = partial.slice(nl + 1);
+          if (!line.trim()) continue;
+          try {
+            onMessage(JSON.parse(line));
+          } catch {}
+        }
+      },
+      onClose: () => {},
+    },
+  );
+  if (typeof result.channel === "number") {
+    channel = result.channel;
+    if (owed > 0) conn.send(channel, Kind.CREDIT, u32(owed));
+  }
+  return result;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isTerminal(v: Record<string, unknown>): v is Record<string, unknown> & HcTerminal {
+  return typeof v.address === "string" && typeof v.cols === "number" && typeof v.rows === "number";
 }

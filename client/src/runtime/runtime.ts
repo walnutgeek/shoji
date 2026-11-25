@@ -38,7 +38,18 @@ export interface AttachHandlers {
    * too many bytes are unacknowledged.
    */
   onData(bytes: Uint8Array): void;
+  /** The attachment is over for good. Not called for a dropped line: see `onReconnecting`. */
   onEnd(ended: Ended): void;
+  /**
+   * The line to the box dropped. The attachment is kept and comes back by itself once the box
+   * answers again; until then input is dropped. Show the tile as reconnecting, not blank.
+   */
+  onReconnecting?(): void;
+  /**
+   * Reattached after a drop, at the latest size given to `resize`. hc's first paint follows
+   * through `onData` and restores the screen.
+   */
+  onReattached?(): void;
 }
 
 export interface Attachment {
@@ -51,12 +62,52 @@ export interface Attachment {
   detach(): Promise<void>;
 }
 
+/**
+ * The line to the box: up; dropped and being re-established (with backoff, by itself); or ended
+ * by `close()`.
+ */
+export type LinkState = "connected" | "reconnecting" | "closed";
+
+/** Why a watcher gets a whole new snapshot. */
+export type SnapshotReason = "subscribed" | "reconnected" | "missed";
+
+/** A change on the box, after the snapshot it applies to. Other kinds are added as tiles need them. */
+export type BoxEvent =
+  | { type: "created"; terminal: TerminalInfo }
+  /** A kept terminal's program was replaced (attach again) */
+  | { type: "restarted"; terminal: TerminalInfo }
+  | { type: "finished"; address: TerminalAddress; reason: string | null; exitCode: number | null }
+  | { type: "removed"; address: TerminalAddress }
+  | { type: "size"; address: TerminalAddress; size: Size }
+  | { type: "title"; address: TerminalAddress; title: string }
+  /** The status the program reported (OSC 7501), or null when cleared. */
+  | { type: "status"; address: TerminalAddress; status: string | null }
+  /** A doc changed: read it again. */
+  | { type: "doc"; name: string; version: number };
+
+export interface WatchHandlers {
+  /**
+   * Every live terminal on the box. Comes first, and again after a reconnect or when events were
+   * missed: replace what you had, and re-read any docs, since doc changes are not replayed.
+   */
+  onSnapshot(terminals: TerminalInfo[], why: SnapshotReason): void;
+  /** Changes after the latest snapshot, in order. */
+  onEvent(event: BoxEvent): void;
+}
+
 /** One box's terminals. One per window in step 2. */
 export interface BoxRuntime {
   readonly box: string;
+  readonly link: LinkState;
+  /** Line state changes; returns an unsubscribe. */
+  onLink(cb: (state: LinkState) => void): () => void;
+  /** Follow the box's terminals: a snapshot, then events; kept across reconnects. Returns a stop. */
+  watch(handlers: WatchHandlers): () => void;
   run(options?: RunOptions): Promise<TerminalInfo>;
   /** A terminal by address or by name; null when the box has none such. */
   get(terminal: TerminalAddress | string): Promise<TerminalInfo | null>;
+  // run, get and attach called while reconnecting wait for the line; after close() they fail.
   attach(address: TerminalAddress, size: Size, handlers: AttachHandlers): Promise<Attachment>;
+  /** Ends the line and every attachment (`reason: "closed"`); nothing on the box ends. */
   close(): void;
 }

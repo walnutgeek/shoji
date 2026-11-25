@@ -81,6 +81,8 @@ export function openPipe(transport: Transport): Pipe {
     kill: () => {
       child.stdin.end();
       child.kill();
+      // A stopped child (a frozen line) only acts on SIGTERM once continued.
+      if (child.exitCode === null) child.kill("SIGCONT");
     },
   };
 }
