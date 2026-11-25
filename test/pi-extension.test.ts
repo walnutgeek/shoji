@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { piAgentDir } from "../src/pi-extension";
@@ -53,7 +53,7 @@ test("install-pi-extension: no ~/.pi yet; PI_CODING_AGENT_DIR; an older version 
   const h = mkdtempSync(join(work, "home-"));
   expect((await install(h, { PI_CODING_AGENT_DIR: "~/cfg/pi" })).code).toBe(0);
   expect(readFileSync(join(h, "cfg", "pi", "extensions", "shoji-status.ts"), "utf8")).toBe(SOURCE);
-  expect(readdirSync(h).filter((f) => f !== ".bun")).toEqual(["cfg"]); // bun itself may make ~/.bun
+  expect(existsSync(join(h, ".pi"))).toBe(false); // the env dir is used instead of ~/.pi (bun or macOS may add their own dirs)
 
   writeFileSync(join(h, "cfg", "pi", "extensions", "shoji-status.ts"), "// an old one\n");
   const r = await install(h, { PI_CODING_AGENT_DIR: "~/cfg/pi" });
