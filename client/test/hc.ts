@@ -27,10 +27,16 @@ export function findHc(): { path: string } | { missing: string } {
  * A scratch HOME, XDG dirs and HC_SESSION, so the test's core is never the developer's.
  * `stop()` stops that core and removes the directory.
  */
+/**
+ * A temp dir short enough for hc's socket inside it: Unix socket paths max out around 104 bytes,
+ * and macOS's tmpdir() is a long /var/folders/... path, so Unix uses /tmp.
+ */
+export function shortTempDir(prefix: string): string {
+  return mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", prefix));
+}
+
 export function scratchHc(hc: string) {
-  // Unix socket paths are short (about 104 bytes). macOS's tmpdir() is a long /var/folders/...
-  // path, so use /tmp there; Windows is out of scope for v1.
-  const dir = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "shoji-hc-"));
+  const dir = shortTempDir("shoji-hc-");
   const env = scratchHcEnv(process.env, dir, "shoji-test");
   return {
     env,

@@ -2,12 +2,11 @@
 // Run `bun run build` first (`bun run test:e2e` does). Linux without a display uses
 // Chromium's headless ozone platform; CI runs under xvfb instead.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
-import { findHc } from "../test/hc";
+import { findHc, shortTempDir } from "../test/hc";
 
 const hc = findHc();
 
@@ -18,7 +17,7 @@ let page: Page;
 let dir: string;
 
 test.beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "shoji-e2e-"));
+  dir = shortTempDir("shoji-e2e-");
   const args = [join(import.meta.dirname, "..", "out", "main", "index.js"), `--user-data-dir=${join(dir, "electron")}`];
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) args.push("--ozone-platform=headless");
   const env: Record<string, string> = {};
