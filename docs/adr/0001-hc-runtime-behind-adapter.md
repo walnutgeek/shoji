@@ -12,7 +12,8 @@ The client talks to hc only through a runtime adapter, and stores its layout in 
 ## Considered Options
 
 - **Extend herdr-app.** Rejected: its mods cannot use HTML or a web view, its layout model is tabs and splits, and changes to its core are tightly gated by the maintainer.
-- **Drive the original herdr server.** Rejected: its socket is local only, and its split-tree workspace model conflicts with Shoji's row-of-columns, auto-fold layout.
+- **Drive the original herdr server.** Rejected: its terminal stream (`herdr terminal session control`) carries herdr's own redrawn screen rather than the program's output, which costs xterm.js its native scrollback, selection and search. Its split-tree workspace model conflicts with Shoji's row-of-columns, auto-fold layout. And it is in maintenance mode, while its maintainer builds the new app on hc.
+  - *Correction (2026-11-24):* this first said herdr's socket is local only. Since 0.9, herdr can be driven over SSH stdio (`--machine`, a remote API bridge), so that is no longer a reason.
 - **Write our own runtime.** Rejected: it would rebuild exactly what hc already does (terminal holders, reattach and repaint, flow control, machine merging).
 
 ## Consequences

@@ -1,6 +1,6 @@
 # Shoji — Design
 
-Status: agreed design, nothing built yet (2026-11-15). Terms are defined in [GLOSSARY.md](./GLOSSARY.md); key decisions are recorded in [docs/adr/](./docs/adr/).
+Status: agreed design (2026-11-15). Step 1 is built, and step 2 is specified in [docs/slice-2-spec.md](./docs/slice-2-spec.md). Terms are defined in [GLOSSARY.md](./GLOSSARY.md); key decisions are recorded in [docs/adr/](./docs/adr/).
 
 ## Why
 
@@ -119,7 +119,7 @@ Risks: it is a 0.x preview, it changes every few days, and it has one maintainer
 
 Rejected:
 - **Extending herdr-app.** Its mods cannot use HTML or a web view, its layout model is tabs and splits, and its core changes are tightly gated.
-- **The original herdr server.** Its socket is local only, and its split-tree model fights this layout model.
+- **The original herdr server.** It streams its own redrawn screen rather than the program's output, its split-tree model fights this layout model, and it is in maintenance mode. (It can now be driven over SSH, so "local socket only" no longer applies.)
 - **Our own runtime.** It would rebuild exactly what hc already does.
 
 ### Agent status
@@ -160,10 +160,8 @@ Rejected:
 
 ## Open questions
 
-- Minimum width for each tile type, and whether a column stacks at most 2 or 3 tiles.
 - How long a live artifact may sit idle before it is stopped, and where artifact directories live on the box.
 - The exact `show` CLI: flags, review ids, the format of feedback.
-- How a nudge avoids colliding with something the user is dictating into the agent's terminal at that moment.
 - Whether agents may ever fold tiles the user hasn't touched for N minutes (deferred; layout rule 6 forbids it for now).
 
 ## Out of scope for v1
@@ -175,8 +173,8 @@ Rejected:
 ## Build order
 
 1. **Prove the thesis** ([spec](./docs/slice-1-spec.md)). Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
-2. **Client shell.** Electron with spaces, the strip, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter.
-3. Status emitters for claude and pi, badges, multi-viewer, and the code-at-location artifact.
+2. **Client shell** ([spec](./docs/slice-2-spec.md)). Electron with spaces, the strip, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter, plus the claude and pi status emitters and the nudge over hc. Question: can it replace herdr for a full workday?
+3. Badges, multi-viewer, moving the viewer's chrome into the strip, multiple boxes per window, and the code-at-location artifact, plus whatever made you reopen herdr during the step 2 trial.
 
 ## Sources
 
