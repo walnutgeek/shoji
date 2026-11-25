@@ -170,6 +170,13 @@ Status emitters move into this step from step 3, because herdr shows status toda
   - `hc send` holds off while you have an unfinished draft in that terminal (`draft_wait`, 60 s after your last key). This settles the design's open question about colliding with dictation.
   - The herdr path from step 1 stays for agents still in herdr panes.
 - The gateway picks the `hc` binary itself, never from a request, for the same reason as the herdr binary in step 1.
+- **How** (`src/nudge.ts`, checked against hc 0.1.21 in a scratch core):
+  - `show --review` records `{terminal: HC_TERMINAL_ID, socket: HC_TERMINAL_SOCKET}`; hc sets both in every terminal. hc addresses are never reused on a core, but `t7` names a different terminal on every core, so the socket pins the core. The gateway validates both strictly (`t<digits>[a-z]`, an absolute path under 104 bytes), passes the terminal as argv after `--`, and at nudge time only uses a socket that exists, is a socket and belongs to this user.
+  - The gateway runs `herdr-core events --json --terminal <t>`: a snapshot first (the current status, or `state: finished`), then `status`/`finished` events. It needs no polling; a dropped stream (core restart) is followed again after `everyMs`. A delivered answer (`show --await`) is checked every `everyMs` and ends the wait.
+  - On idle it runs `herdr-core send --json --if idle -- <t> <text>`. hc 0.1.21's `--if` takes only `idle` or `working`, and `--if idle` refuses a `done` terminal, so on done it sends without `--if`. Plain `send` still refuses a blocked terminal (exit 9, `blocked`) unless `--force`, and both wait out a person's draft. A refused send (`status_mismatch`, `blocked`) waits for the next idle or done; `not_found` or a finished terminal ends the nudge as `gone`. `error` (a failed pi run) isn't nudged.
+  - hc runs with the gateway's own environment minus `HC_TERMINAL_ID`, `HC_SCOPE` and `HC_TERMINAL_SOCKET`, with `HC_SOCKET` set to the recorded socket. A gateway `show` started inherits that agent's `HC_TERMINAL_ID`, and hc tags whatever an agent's terminal sends to another: the nudge would arrive as `<hc from="t1">shoji: …</hc>`.
+  - **Precedence:** with `HC_TERMINAL_ID` set, `show` records the hc terminal and not the herdr pane, and a review carrying both is nudged through hc. A core started from a herdr pane hands that pane's `HERDR_*` to every terminal, so there the hc variables are the agent's own. (herdr run inside an hc terminal is the opposite case and isn't supported.)
+  - The binary: `SHOJI_HC`, else `~/.local/bin/herdr-core` (not `hc` from PATH, which can be an unrelated program). When the gateway stops, it ends its `hc events` processes and records no outcome, so the next gateway resumes the nudge.
 
 ## Testing
 

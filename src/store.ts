@@ -35,6 +35,8 @@ export interface Review {
   superseded_by?: { version: number; rid: string | null };
   /** The agent's herdr pane, for nudging it when the answer comes while nobody awaits. */
   herdr?: { pane: string; terminal: string; socket: string };
+  /** The agent's hc terminal (`t7`) and its core's socket, for the same nudge through hc. */
+  hc?: { terminal: string; socket: string };
   /** The agent has received the answer (through `--await`). */
   delivered?: boolean;
   /** Outcome of the nudge, if one ran: sent, delivered, gone or expired. */

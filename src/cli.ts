@@ -5,7 +5,7 @@ import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
 import { startGateway } from "./gateway";
 import { slugify } from "./store";
-import { herdrTargetFromEnv } from "./nudge";
+import { hcTargetFromEnv, herdrTargetFromEnv } from "./nudge";
 import { installClaudeHooks } from "./claude-hooks";
 import { installPiExtension } from "./pi-extension";
 // @ts-ignore -- text import, bundled into the binary
@@ -270,7 +270,13 @@ async function showCmd(pos: string[], flags: Record<string, string | true>) {
     kind, project: project(cwd), agent: process.env.SHOJI_AGENT ?? process.env.HERDR_PANE_ID ?? "",
     review: flags.review === true,
   };
-  if (body.review) body.herdr = herdrTargetFromEnv();
+  // Where to nudge the agent: its hc terminal, else its herdr pane. hc first: a core started from a
+  // herdr pane hands that pane's HERDR_* to every terminal, while HC_TERMINAL_ID is always the agent's.
+  if (body.review) {
+    const hc = hcTargetFromEnv();
+    if (hc) body.hc = hc;
+    else body.herdr = herdrTargetFromEnv();
+  }
   if (typeof flags.slug === "string") body.slug = flags.slug;
   if (typeof flags.title === "string") body.title = flags.title;
   if (kind === "page") {

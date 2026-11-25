@@ -18,8 +18,12 @@ afterAll(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-// Tests run inside herdr panes too: drop HERDR_* so a test gateway can never nudge the real session.
-const baseEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_"))), SHOJI_HERDR: "/bin/false" };
+// Tests run inside herdr panes and hc terminals too: drop HERDR_* and HC_* so a test gateway can
+// never nudge the real session or type into a real terminal.
+const baseEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_") && !k.startsWith("HC_"))),
+  SHOJI_HERDR: "/bin/false", SHOJI_HC: "/bin/false",
+};
 const env = () => ({ ...baseEnv, SHOJI_HOME: home, SHOJI_PORT: "0", SHOJI_AGENT: "test-agent" });
 
 function show(args: string[], opts: { stdin?: unknown; cwd?: string; env?: Record<string, string> } = {}) {
@@ -175,3 +179,23 @@ esac
     rmSync(h, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("show --review in an hc terminal records the terminal and its core's socket, not a herdr pane", async () => {
+  const fake = join(work, "herdr-should-not-run");
+  writeFileSync(fake, `#!/bin/sh\ntouch "${fake}.ran"\n`, { mode: 0o755 });
+  const r = await show(["card", "--review", "--timeout", "0", "--slug", "in-hc"], {
+    stdin: card,
+    env: {
+      HC_TERMINAL_ID: "t42", HC_TERMINAL_SOCKET: "/tmp/no-such-core/default.sock",
+      // As in a core started from a herdr pane: the pane's variables reach the terminal too.
+      HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_SOCKET_PATH: "/tmp/fake.sock", SHOJI_HERDR: fake,
+    },
+  }).done;
+  expect(r.code).toBe(2);
+  const rid = /^(r\d+) pending/.exec(r.out)![1]!;
+  const { Store } = await import("../src/store");
+  const stored = new Store(home).review(rid)!;
+  expect(stored.hc).toEqual({ terminal: "t42", socket: "/tmp/no-such-core/default.sock" });
+  expect(stored.herdr).toBeUndefined();
+  expect(existsSync(`${fake}.ran`)).toBe(false);
+});

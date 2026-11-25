@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGateway, type Gateway } from "../src/gateway";
+import type { HcApi } from "../src/nudge";
 
 let home: string;
 let gw: Gateway;
@@ -208,6 +209,147 @@ test("a request cannot choose the program the gateway runs", async () => {
   });
   const { Store } = await import("../src/store");
   expect(new Store(home).review(json.rid)!.herdr).toEqual(target);
+});
+
+// ---- nudge over hc, with a scripted hc ----
+
+/**
+ * A fake hc: `follow` plays `script` (status words; "gone" ends the terminal, "drop" ends the
+ * stream as a core restart does, and the next `follow` carries on), `stepMs` apart. `send` behaves
+ * as hc's does for the current status: blocked refuses, `--if idle` refuses anything but idle.
+ */
+function fakeHc(script: string[], stepMs = 30) {
+  const sends: { terminal: string; text: string; ifIdle: boolean }[] = [];
+  let i = 0;
+  let follows = 0;
+  let current: string | null = null;
+  const hc: HcApi = {
+    async follow(_t, on, signal) {
+      follows++;
+      while (i < script.length && !signal.aborted) {
+        const s = script[i++]!;
+        if (s === "gone") { on({ kind: "gone" }); return "gone"; }
+        if (s === "drop") return "ended";
+        current = s;
+        on({ kind: "status", state: s });
+        await Bun.sleep(stepMs);
+      }
+      await new Promise((r) => signal.aborted ? r(null) : signal.addEventListener("abort", r));
+      return "ended";
+    },
+    async send(t, text, ifIdle) {
+      if (current === "blocked" || (ifIdle && current !== "idle")) return "busy";
+      sends.push({ terminal: t.terminal, text, ifIdle });
+      return "sent";
+    },
+  };
+  return { hc, sends, follows: () => follows };
+}
+
+const hcTarget = { terminal: "t7", socket: "/tmp/hc-test/scratch.sock" };
+
+async function hcGateway(script: string[], body: Record<string, unknown> = { hc: hcTarget }) {
+  gw.stop();
+  const fake = fakeHc(script);
+  const herdr = fakeHerdr(["idle"]);
+  gw = startGateway({ home, port: 0, nudge: { hc: fake.hc, run: herdr.run, everyMs: 20, graceMs: 50, maxMs: 5000 } });
+  base = `http://127.0.0.1:${gw.port}`;
+  const { json } = await post("/api/artifacts", { kind: "card", project: "api", slug: "n", review: true, payload: card, ...body });
+  return { ...fake, herdrPrompts: herdr.prompts, rid: json.rid as string };
+}
+
+test("hc: an unawaited answer is sent into the terminal once it reports idle, with --if idle", async () => {
+  const h = await hcGateway(["working", "working", "idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.sends).toEqual([{ terminal: "t7", text: `shoji: ${h.rid} answered — run: show --await ${h.rid}`, ifIdle: true }]);
+});
+
+test("hc: done ends a turn too, and is sent without --if (hc has no --if done)", async () => {
+  const h = await hcGateway(["working", "done"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.sends.map((s) => s.ifIdle)).toEqual([false]);
+});
+
+test("hc: nothing is sent while blocked; the next idle gets it", async () => {
+  const h = await hcGateway(["working", "blocked", "blocked", "working", "idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.sends).toHaveLength(1);
+});
+
+test("hc: no nudge when an agent was awaiting the answer", async () => {
+  const h = await hcGateway(["idle"]);
+  const waiter = fetch(`${base}/api/reviews/${h.rid}/wait?timeout=5`);
+  await Bun.sleep(50);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  await waiter;
+  await Bun.sleep(200);
+  expect(h.sends).toEqual([]);
+  expect(h.follows()).toBe(0);
+});
+
+test("hc: no nudge when the agent fetches the answer itself before it goes idle", async () => {
+  const h = await hcGateway(["working", "working", "working", "working", "working", "working", "working", "working", "idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  await Bun.sleep(100); // past the grace period, following the terminal
+  expect(h.follows()).toBe(1);
+  await fetch(`${base}/api/reviews/${h.rid}/wait?timeout=1`);
+  expect(await settled(h.rid)).toBe("delivered");
+  await Bun.sleep(200);
+  expect(h.sends).toEqual([]);
+});
+
+test("hc: no nudge into a terminal that is gone", async () => {
+  const h = await hcGateway(["working", "gone"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("gone");
+  expect(h.sends).toEqual([]);
+});
+
+test("hc: a dropped event stream (core restart) is followed again", async () => {
+  const h = await hcGateway(["working", "drop", "idle"]);
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.follows()).toBe(2);
+});
+
+test("hc: an hc terminal wins over a herdr pane on the same review", async () => {
+  const h = await hcGateway(["idle"], { hc: hcTarget, herdr: target });
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  expect(await settled(h.rid)).toBe("sent");
+  expect(h.sends).toHaveLength(1);
+  expect(h.herdrPrompts).toEqual([]);
+});
+
+test("hc: an answer left undelivered by a stopped gateway is nudged by the next one", async () => {
+  const h = await hcGateway(["working"]); // never idle under this gateway
+  await post(`/api/reviews/${h.rid}/answer`, { pick: "A" });
+  await Bun.sleep(100);
+  gw.stop();
+  const { Store } = await import("../src/store");
+  expect(new Store(home).review(h.rid)!.nudge).toBeUndefined(); // stopping isn't an outcome
+  const next = fakeHc(["idle"]);
+  gw = startGateway({ home, port: 0, nudge: { hc: next.hc, everyMs: 20, graceMs: 10, maxMs: 5000 } });
+  base = `http://127.0.0.1:${gw.port}`;
+  expect(await settled(h.rid)).toBe("sent");
+  expect(next.sends).toHaveLength(1);
+});
+
+test("hc: a request cannot smuggle a program, flags or a shell into the hc target", async () => {
+  const stored = async (hc: unknown) => {
+    const { json } = await post("/api/artifacts", { kind: "card", project: "api", slug: "x", review: true, payload: card, hc });
+    const { Store } = await import("../src/store");
+    return new Store(home).review(json.rid)!.hc;
+  };
+  expect(await stored({ ...hcTarget, bin: "/tmp/evil" })).toEqual(hcTarget);
+  expect(await stored({ terminal: "t12b", socket: "/run/user/1000/herdr-core/default.sock" }))
+    .toEqual({ terminal: "t12b", socket: "/run/user/1000/herdr-core/default.sock" });
+  for (const terminal of ["--force", "t1; rm -rf ~", "t1 --force", "shoji-gateway", "t", "t1\n", "T1", 7, "t".padEnd(40, "1")])
+    expect(await stored({ ...hcTarget, terminal })).toBeUndefined();
+  for (const socket of ["relative.sock", "/tmp/a\nb.sock", "/" + "x".repeat(200), 5, ""])
+    expect(await stored({ ...hcTarget, socket })).toBeUndefined();
 });
 
 test("artifacts and reviews can be listed for one project (a space's viewer tile)", async () => {
