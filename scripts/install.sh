@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), the pinned hc beside it
-# (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi, and claude's
+# (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi, claude's
 # status hooks (merged into ~/.claude/settings.json beside the hooks already there; see
-# src/claude-hooks.ts).
+# src/claude-hooks.ts) and pi's status extension (~/.pi/agent/extensions/shoji-status.ts; see
+# src/pi-extension.ts).
 # Usage: scripts/install.sh <ssh-host|local>
 set -euo pipefail
 host="${1:?usage: scripts/install.sh <ssh-host|local>}"
@@ -42,6 +43,8 @@ put skills/shoji-kit/SKILL.md '~/.claude/skills/shoji-kit/SKILL.md'
 put skills/shoji-kit/SKILL.md '~/.agents/skills/shoji-kit/SKILL.md'
 # Writes ~/.local/share/shoji/claude-status.sh; a rerun doesn't duplicate the hooks.
 run '~/.local/bin/shoji install-claude-hooks'
+# Writes ~/.pi/agent/extensions/shoji-status.ts (or under $PI_CODING_AGENT_DIR); pi loads it at startup.
+run '~/.local/bin/shoji install-pi-extension'
 hc_version=$(sed -n 's/^HC_VERSION = "\(.*\)"/\1/p' mise.toml)
 if [[ "$host" == local ]]; then sh scripts/install-hc.sh "$hc_version"; else ssh "$host" "sh -s -- $hc_version" < scripts/install-hc.sh; fi
 

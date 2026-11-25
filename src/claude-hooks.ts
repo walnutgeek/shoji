@@ -101,7 +101,7 @@ export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.Proce
   return `claude status hooks added to ${settingsPath} (hook: ${hookPath})`;
 }
 
-function atomicWrite(path: string, content: string): void {
+export function atomicWrite(path: string, content: string): void {
   const tmp = `${path}.shoji-${process.pid}.tmp`;
   writeFileSync(tmp, content);
   if (existsSync(path)) chmodSync(tmp, statSync(path).mode & 0o7777); // keep e.g. a private 0600

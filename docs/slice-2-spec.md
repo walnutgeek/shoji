@@ -118,15 +118,26 @@ Status emitters move into this step from step 3, because herdr shows status toda
   Other notifications (`idle_prompt`: "waiting for your input", after a minute idle) are not blocked: matched out in the settings and checked again in the script.
   Each report is `ESC ] 7501 ; state=<s>[:kind=permission]:app=claude-code:msg=<base64 "shoji-hook"> ESC \`. `claude-code` is the `app` herdr-app matches to Claude Code.
 
-- **pi**: an extension in `~/.pi/agent/extensions/` that emits the same states.
+- **pi**: an extension, `~/.pi/agent/extensions/shoji-status.ts` (`src/pi/shoji-status.ts`), that emits the same states from pi's extension events:
+
+  | pi event | Status |
+  |---|---|
+  | `session_start` (startup, `/new`, `/resume`, fork, reload) | idle |
+  | `agent_start` | working |
+  | `ui_prompt_start` (an extension's `confirm`/`select`/`input`/`editor`, e.g. a permission gate) | blocked, `msg` the prompt's title |
+  | `ui_prompt_end` | working during a run, else what it was before the prompt |
+  | `agent_settled` (no retry, compaction or follow-up left; `agent_end` alone isn't the end) | done; idle after an interrupt (Esc, the last reply `aborted`); error after a failed run (`stopReason: error`, `msg` the error) |
+
+  Each report is `ESC ] 7501 ; state=<s>:app=pi:title=<base64 "shoji-pi">[:msg=<base64>] ESC \`; repeats aren't sent. It reports only while pi is the terminal's program: TUI mode, or print mode with stdout on the terminal; never in `--mode rpc`/`json`, whose stdout is a protocol. pi has no permission prompts of its own, so blocked means an extension is asking.
 - **Where they write** (checked 2026-11-25 with claude 2.1.326 in a scratch hc 0.1.21 terminal, `-p` and the interactive TUI):
   - **`/dev/tty` does not work.** Claude starts each hook in a session of its own (`sid == pid`, tty `?`), stdin a socket, so opening `/dev/tty` fails with ENXIO. `HC_TERMINAL_ID` is inherited.
   - **hc has no API to set a terminal's status** from outside (0.1.21: none in `hc.openrpc.json`; status is only what the program writes).
   - **What works:** the hook writes the sequence to the tty of its nearest parent process that has one, which is claude's, the hc terminal's pty (`ps -o tty=`, Linux and macOS). hc took every report.
   - **Claude reports status itself.** Claude 2.1.326 asks the terminal `OSC 7501;?` and, since hc answers, reports in the TUI on its own: `blocked` with `kind=permission` and a `msg` (also for the folder-trust prompt), `working`, `idle`, `done`. It doesn't in `-p`. It is also more complete than hooks can be: an Esc or a denied permission fires no `Stop`, and only claude's own `idle` ends that turn; the `permission_prompt` notification comes about 7 s after claude's own `blocked`.
   - **So the hooks stand down** once claude speaks for itself: before writing, the hook asks hc (`herdr-core get $HC_TERMINAL_ID`, about 3 ms) and stays quiet when the terminal holds a report without its `msg` marker. They remain for claude versions that don't report and for `-p` runs, and never contradict a claude that does.
+  - **pi** (checked 2026-11-25 with pi 0.85.1 TUI in a scratch hc 0.1.21 terminal, against a fake OpenAI-compatible model): **pi doesn't report 7501 by itself** (no status in hc through startup, turns, a prompt, Esc and a failed run; no `7501` in the binary). **An extension writes to pi's own stdout, and that works:** an extension runs inside pi, which is the terminal's session leader on its pty (`sid == pid`, `pts/N`), stdout a TTY, and `/dev/tty` opens too. Every report landed in hc. The extension stands down the same way as the claude hook (it asks `herdr-core get` before writing and stays quiet over a report not marked as Shoji's), for a later pi that reports by itself.
   - Outside an hc terminal (`HC_TERMINAL_ID` unset) the emitters do nothing, so herdr panes are unaffected.
-- `scripts/install.sh` installs both, next to the kit skill. For claude it runs `shoji install-claude-hooks` on the box, which writes the script to `~/.local/share/shoji/claude-status.sh` and merges the hooks into `$CLAUDE_CONFIG_DIR` or `~/.claude/settings.json`: beside the hooks already there (herdr's own included), replacing an earlier install of ours, so a rerun changes nothing. Settings that aren't plain JSON are left alone with a message.
+- `scripts/install.sh` installs both, next to the kit skill. For claude it runs `shoji install-claude-hooks` on the box, which writes the script to `~/.local/share/shoji/claude-status.sh` and merges the hooks into `$CLAUDE_CONFIG_DIR` or `~/.claude/settings.json`: beside the hooks already there (herdr's own included), replacing an earlier install of ours, so a rerun changes nothing. Settings that aren't plain JSON are left alone with a message. For pi it runs `shoji install-pi-extension`, which writes the extension to `$PI_CODING_AGENT_DIR/extensions/` or `~/.pi/agent/extensions/` beside the user's own; a rerun changes nothing.
 - **What the client shows** (`client/src/space/attention.ts`, per client like folding):
   - **On each tile** (its header), **in the strip**, and **per space in the sidebar**: the most urgent of its tiles, in the order blocked > error > done > working > idle. `error` ranks just under blocked: it needs you, but asks nothing.
   - **Every tile whose program reports counts** for its space, a shell tile too: only an agent reports, and hc clears a shell's status once its prompt is back.
