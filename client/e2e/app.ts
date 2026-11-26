@@ -197,5 +197,18 @@ export async function minimums(page: Page) {
   };
 }
 
+/**
+ * Opens the new space form under a box's header (the first box's by default), unless it is open
+ * there already. Ticket 18: the form opens from "+ new space" on each box.
+ */
+export async function openNewSpace(page: Page, box?: string): Promise<void> {
+  const form = page.getByTestId("new-space");
+  const header = box ? page.locator(`[data-testid=box][data-box="${box}"]`) : page.getByTestId("box").first();
+  const on = await form.getAttribute("data-box");
+  if ((await form.isVisible()) && (box === undefined || on === box)) return;
+  await header.getByTestId("new-space-open").click();
+  await form.waitFor({ state: "visible" });
+}
+
 /** Room for the agent and `shells` shell columns side by side, exactly. */
 export const row = (m: { agent: number; shell: number }, shells: number) => Math.ceil(m.agent + shells * (m.shell + GAP_PX));

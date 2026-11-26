@@ -8,21 +8,51 @@
       html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ddd; overflow: hidden; font: 13px system-ui, sans-serif; }
       body { display: flex; }
       #content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-      /* The sidebar: the box's spaces, the unplaced list (ticket 10), and making a new space. */
+      /* The sidebar: a section per box (ticket 18): its header, the new space form when opened
+         there, its spaces, its unplaced list (ticket 10); "+ box" at the bottom. */
       #sidebar { box-sizing: border-box; width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; background: #252526; border-right: 1px solid #333; overflow-y: auto; }
       #sidebar h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #999; margin: 4px 2px 0; }
-      #space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-      #space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto auto; column-gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
-      #space-list .space:hover { background: #2d2d2d; }
-      #space-list .space[data-selected=true] { background: #37507a; border-color: #4e7bbf; color: #fff; }
-      #space-list .space:focus-visible { outline: 1px solid #9cc2ff; }
+      #boxes { display: flex; flex-direction: column; gap: 8px; }
+      .box-section { display: flex; flex-direction: column; gap: 2px; }
+      .box-section .box { display: grid; grid-template-columns: 14px 1fr auto auto; align-items: center; column-gap: 4px; padding: 2px; border-radius: 3px; }
+      #sidebar .box .chev { background: none; border: none; color: #aaa; cursor: pointer; padding: 0; font-size: 11px; width: 14px; text-align: left; }
+      .box .bname { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #bbb; display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+      .box .bname .label { overflow: hidden; text-overflow: ellipsis; }
+      .box .conn { width: 6px; height: 6px; border-radius: 50%; background: #555; flex: none; }
+      .box .conn[data-link=connected] { background: #3fb950; }
+      .box .conn[data-link=reconnecting] { background: #ff9e3d; }
+      #sidebar .box .agg { flex: none; }
+      #sidebar .box .agg[data-status=""] { display: none; }
+      .box .note { font-weight: 400; text-transform: none; letter-spacing: 0; color: #ff9e3d; font-size: 11px; }
+      .box .note[hidden], .box [hidden] { display: none; }
+      #sidebar .box .plus { font-size: 11px; background: none; color: #9cc2ff; border: 1px solid #3a4a66; border-radius: 3px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
+      #sidebar .box .plus:hover { background: #2d3a52; }
+      .box .count { color: #888; font-size: 11px; white-space: nowrap; }
+      #sidebar .box .forget { opacity: 0; background: none; border: none; color: #aaa; cursor: pointer; padding: 0 2px; }
+      .box:hover .forget, .box:focus-within .forget { opacity: 1; }
+      .space-list[hidden] { display: none; }
+      .space-list .space[data-offline=true] { opacity: .45; }
+      #add-box { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
+      #sidebar #add-box .link { align-self: flex-start; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; font-size: 12px; }
+      #add-box form { display: flex; flex-direction: column; gap: 4px; }
+      #add-box form[hidden], #add-box .link[hidden] { display: none; }
+      #add-box input { width: 100%; box-sizing: border-box; }
+      #add-box .row { display: flex; gap: 4px; }
+      #add-box .row button { flex: 1; }
+      #add-box .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
+      #add-box .error[hidden] { display: none; }
+      .space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+      .space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto auto; column-gap: 6px; align-items: center; padding: 4px 6px 4px 18px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
+      .space-list .space:hover { background: #2d2d2d; }
+      .space-list .space[data-selected=true] { background: #37507a; border-color: #4e7bbf; color: #fff; }
+      .space-list .space:focus-visible { outline: 1px solid #9cc2ff; }
       /* Agent status: the space's most urgent one in its dot, each tile's in its header and strip item. */
-      #space-list .dot { width: 8px; height: 8px; border-radius: 50%; }
-      #space-list .dot[data-status=blocked], #strip .sdot[data-status=blocked] { background: #f14c4c; }
-      #space-list .dot[data-status=error], #strip .sdot[data-status=error] { background: #ff9e3d; }
-      #space-list .dot[data-status=done], #strip .sdot[data-status=done] { background: #4fa3ff; }
-      #space-list .dot[data-status=working], #strip .sdot[data-status=working] { background: #d7ba7d; }
-      #space-list .dot[data-status=idle], #strip .sdot[data-status=idle] { background: none; box-shadow: inset 0 0 0 1px #8a8a8a; }
+      #sidebar .dot { width: 8px; height: 8px; border-radius: 50%; }
+      #sidebar .dot[data-status=blocked], #strip .sdot[data-status=blocked] { background: #f14c4c; }
+      #sidebar .dot[data-status=error], #strip .sdot[data-status=error] { background: #ff9e3d; }
+      #sidebar .dot[data-status=done], #strip .sdot[data-status=done] { background: #4fa3ff; }
+      #sidebar .dot[data-status=working], #strip .sdot[data-status=working] { background: #d7ba7d; }
+      #sidebar .dot[data-status=idle], #strip .sdot[data-status=idle] { background: none; box-shadow: inset 0 0 0 1px #8a8a8a; }
       #strip .sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
       #strip .sdot[data-status=""] { display: none; }
       .tile header .agent-status { font-size: 11px; padding: 0 6px; border-radius: 3px; line-height: 16px; }
@@ -32,26 +62,28 @@
       .tile header .agent-status[data-status=done] { background: #4fa3ff; color: #fff; }
       .tile header .agent-status[data-status=working] { background: #4a4030; color: #d7ba7d; }
       .tile header .agent-status[data-status=idle] { color: #999; box-shadow: inset 0 0 0 1px #555; }
-      #space-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-      #space-list .name input { font: inherit; width: 100%; box-sizing: border-box; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
-      #space-list .num { color: #888; font-size: 11px; }
-      #space-list .remove { visibility: hidden; background: none; border: none; color: #aaa; cursor: pointer; font: inherit; padding: 0 2px; }
-      #space-list .space:hover .remove, #space-list .space:focus-within .remove { visibility: visible; }
-      #space-list .sub { grid-column: 2 / -1; color: #999; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      #space-list .space[data-selected=true] .sub { color: #ccd; }
-      #space-list .confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; padding: 4px; border-radius: 3px; background: #3a2d1e; color: #ddd; font-size: 12px; }
-      #sidebar button, #sidebar select, #new-space input { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
+      .space-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+      .space-list .name input { font: inherit; width: 100%; box-sizing: border-box; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 0 3px; }
+      .space-list .num { color: #888; font-size: 11px; }
+      .space-list .remove { visibility: hidden; background: none; border: none; color: #aaa; cursor: pointer; font: inherit; padding: 0 2px; }
+      .space-list .space:hover .remove, .space-list .space:focus-within .remove { visibility: visible; }
+      .space-list .sub { grid-column: 2 / -1; color: #999; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .space-list .space[data-selected=true] .sub { color: #ccd; }
+      .space-list .confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; padding: 4px; border-radius: 3px; background: #3a2d1e; color: #ddd; font-size: 12px; }
+      #sidebar button, #sidebar select, #sidebar input { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
       #sidebar .empty { color: #888; margin: 0 2px; }
-      #unplaced[hidden] { display: none; }
-      #space-list .flag { color: #ffcf66; font-size: 11px; }
-      #unplaced ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-      #unplaced li { display: grid; grid-template-columns: 1fr auto auto; column-gap: 6px; align-items: center; padding: 2px 6px; border-radius: 4px; }
-      #unplaced li:hover { background: #2d2d2d; }
-      #unplaced .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 12px; }
-      #unplaced .num { color: #888; font-size: 11px; }
-      #unplaced .place { padding: 0 6px; }
-      #new-space { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
-      #new-space input { width: 100%; box-sizing: border-box; }
+      .unplaced[hidden] { display: none; }
+      .space-list .flag { color: #ffcf66; font-size: 11px; }
+      .unplaced ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+      .unplaced li { display: grid; grid-template-columns: 1fr auto auto; column-gap: 6px; align-items: center; padding: 2px 6px; border-radius: 4px; }
+      .unplaced li:hover { background: #2d2d2d; }
+      .unplaced .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 12px; }
+      .unplaced .num { color: #888; font-size: 11px; }
+      .unplaced .place { padding: 0 6px; }
+      #new-space { margin: 2px 0 4px 18px; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid #3a4a66; border-radius: 4px; background: #1f2633; }
+      #new-space[hidden] { display: none; }
+      #new-space label { font-size: 11px; color: #999; display: flex; flex-direction: column; gap: 2px; }
+      #new-space input, #new-space select { width: 100%; box-sizing: border-box; }
       #new-space .row { display: flex; gap: 4px; }
       #new-space .row button { flex: 1; }
       #new-space .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
@@ -107,16 +139,23 @@
   </head>
   <body>
     <nav id="sidebar" data-testid="sidebar">
-      <h2>Spaces</h2>
-      <ol id="space-list" data-testid="space-list"></ol>
-      <section id="unplaced" data-testid="unplaced" hidden><h2>Unplaced</h2><ul></ul></section>
-      <form id="new-space" data-testid="new-space" autocomplete="off">
-        <h2>New space</h2>
-        <input id="space-dir" data-testid="space-dir" list="space-dir-options" placeholder="directory on the box" spellcheck="false" />
+      <div id="boxes" data-testid="boxes"></div>
+      <!-- Moved under the box whose "+ new space" opened it: one at a time. -->
+      <form id="new-space" data-testid="new-space" autocomplete="off" hidden>
+        <label><span data-testid="space-dir-label">Directory</span><input id="space-dir" data-testid="space-dir" list="space-dir-options" placeholder="directory on the box" spellcheck="false" /></label>
         <datalist id="space-dir-options"></datalist>
-        <div class="row"><select id="space-agent" data-testid="space-agent" title="Agent"></select><button data-testid="create-space">Create</button></div>
+        <label>Agent<select id="space-agent" data-testid="space-agent"></select></label>
+        <div class="row"><button type="button" data-testid="cancel-space">Cancel</button><button data-testid="create-space">Create</button></div>
         <div class="error" data-testid="space-error" aria-live="polite" hidden></div>
       </form>
+      <div id="add-box">
+        <button type="button" class="link" data-testid="add-box">+ box</button>
+        <form autocomplete="off" hidden>
+          <input data-testid="add-box-input" placeholder="ssh host, or local" spellcheck="false" aria-label="Box" />
+          <div class="row"><button type="button" data-testid="add-box-cancel">Cancel</button><button data-testid="add-box-submit">Add</button></div>
+          <div class="error" data-testid="add-box-error" aria-live="polite" hidden></div>
+        </form>
+      </div>
     </nav>
     <div id="content">
       <div id="bar" data-testid="bar"></div>

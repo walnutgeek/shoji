@@ -1,15 +1,21 @@
-// Electron main: one window, one box, its spaces from the `shoji` doc, terminal tiles in a row.
-//   SHOJI_BOX      ssh target of the box, or "local" (default) for hc on this machine
+// Electron main: one window, several boxes (ticket 18), each box's spaces from its own `shoji`
+// doc, terminal tiles in a row. Each box has its own line to its hc core, its own gateway terminal
+// and forwarded port, and its own layout file, exactly as one box had before.
+//   SHOJI_BOX      comma list of boxes, each an ssh target or "local" (hc on this machine). Set,
+//                  it overrides the list this client remembers (`<config>/.boxes.json`, changed
+//                  with + box and × in the sidebar) and leaves it as it was; unset, the remembered
+//                  list, else "local"
 //   SHOJI_HC       herdr-core for a local box (default ~/.local/bin/herdr-core)
 //   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on
 //                  quit unless SHOJI_HC_KEEP=1
 //   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
-//   SHOJI_CONFIG_DIR  where this client keeps its own layout per box (default ~/.config/shoji)
+//   SHOJI_CONFIG_DIR  where this client keeps its own state (default ~/.config/shoji)
 //   SHOJI_SSH      the ssh program (default ssh)
-//   SHOJI_GATEWAY  JSON argv of the box's gateway supervisor, run as the hc terminal shoji-gateway
+//   SHOJI_GATEWAY  JSON argv of a box's gateway supervisor, run as the hc terminal shoji-gateway
 //                  (default: the installed `shoji gateway --supervise`), or "off"
-//   SHOJI_GATEWAY_PORT        the gateway's port on the box (default 7717)
-//   SHOJI_GATEWAY_LOCAL_PORT  the local end of its forward on the ssh line (default: a free port)
+//   SHOJI_GATEWAY_PORT        the gateway's port on each box (default 7717)
+//   SHOJI_GATEWAY_LOCAL_PORT  the local end of the first ssh box's forward (default: a free port;
+//                             every other ssh box gets a free port)
 //   SHOJI_SPACE_VIEWER  "off": a new space opens its agent tile only, no viewer tile (tests)
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -21,13 +27,13 @@ import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/run
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
-import type { BoxLink, BoxState } from "../shared/api";
-import { configDir, loadClientState, saveClientState, type ClientState } from "./client-state";
+import { addBox, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
+import type { BoxLink, BoxList, BoxState } from "../shared/api";
+import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type ClientState } from "./client-state";
 import { parseLayout, type ClientLayout } from "../layout/engine";
 import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 
-const box = process.env.SHOJI_BOX || "local";
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
 if (scratchHome) mkdirSync(scratchHome, { recursive: true });
@@ -35,51 +41,178 @@ const hcEnv = scratchHome ? scratchHcEnv(process.env, scratchHome) : isolatedEnv
 const gatewayPort = Number(process.env.SHOJI_GATEWAY_PORT || DEFAULT_GATEWAY_PORT);
 const gatewaySupervisor = parseGateway(process.env.SHOJI_GATEWAY);
 const agents = parseAgents(process.env.SHOJI_AGENTS);
+const configBase = configDir(process.env);
+/** Set: the box list comes from SHOJI_BOX and is never written back (dev and tests). */
+const boxOverride = parseBoxList(process.env.SHOJI_BOX) !== null;
+const prefs: ClientPrefs = loadPrefs(configBase);
+/** Whether a local box ran this session: a scratch one is stopped on quit. */
+let localUsed = false;
+/** The ssh box that gets SHOJI_GATEWAY_LOCAL_PORT (the first one made). */
+let fixedPortTaken = false;
 
-/**
- * How to reach the box. Over ssh, the gateway's port is forwarded on the same ssh, to one local
- * port picked once, so it stays the same across reconnects (ticket 12's viewer loads through it).
- */
-let transport: Promise<Transport> | null = null;
-function transportOf(): Promise<Transport> {
-  transport ??= (async (): Promise<Transport> => {
-    if (box === "local") return { kind: "local", command: localHc, env: hcEnv, gateway: { port: gatewayPort } };
-    const localPort = await freeLocalPort(Number(process.env.SHOJI_GATEWAY_LOCAL_PORT || 0));
-    return { kind: "ssh", target: box, ssh: process.env.SHOJI_SSH || undefined, gateway: { port: gatewayPort, localPort } };
-  })();
-  return transport;
+function savePrefsNow(): void {
+  try {
+    savePrefs(configBase, prefs);
+  } catch (e) {
+    console.error(`cannot save this client's boxes to ${configBase}:`, e);
+  }
 }
 
-let runtime: Promise<BoxRuntime> | null = null;
-let spaces: Promise<BoxSpaces> | null = null;
-/** Attached terminal tiles, by tile id. */
+/** One box: its line, its spaces, and this client's layout of them, each made once and kept. */
+class Box {
+  private transport: Promise<Transport> | null = null;
+  private rtP: Promise<BoxRuntime> | null = null;
+  private spP: Promise<BoxSpaces> | null = null;
+  /** The spaces once read, for what can't wait (which viewer tiles exist). */
+  now: BoxSpaces | null = null;
+  private clientState: ClientState | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  closed = false;
+
+  constructor(readonly name: string) {
+    if (name === "local") localUsed = true;
+  }
+
+  /**
+   * How to reach the box. Over ssh, the gateway's port is forwarded on the same ssh, to one local
+   * port picked once, so it stays the same across reconnects (ticket 12's viewer loads through it).
+   */
+  private transportOf(): Promise<Transport> {
+    this.transport ??= (async (): Promise<Transport> => {
+      if (this.name === "local") return { kind: "local", command: localHc, env: hcEnv, gateway: { port: gatewayPort } };
+      const fixed = !fixedPortTaken ? Number(process.env.SHOJI_GATEWAY_LOCAL_PORT || 0) : 0;
+      fixedPortTaken = true;
+      const localPort = await freeLocalPort(fixed);
+      return { kind: "ssh", target: this.name, ssh: process.env.SHOJI_SSH || undefined, gateway: { port: gatewayPort, localPort } };
+    })();
+    return this.transport;
+  }
+
+  /**
+   * The line to the box, made once. A box that can't be reached yet is retried with backoff, and
+   * the window shows it reconnecting. On every connect, the box's gateway terminal is started if missing.
+   */
+  runtime(): Promise<BoxRuntime> {
+    this.rtP ??= this.transportOf().then(async (t) => {
+      const rt = await connectBox(this.name, t);
+      if (this.closed) {
+        rt.close();
+        throw new Error(`${this.name} was forgotten`);
+      }
+      rt.onLink(() => {
+        if (!this.closed) broadcast("box:link", linkOf(this.name, rt));
+      });
+      if (gatewaySupervisor) keepGateway(rt, { argv: gatewaySupervisor, onError: (e) => console.error(`cannot start the gateway terminal on ${this.name}:`, e) });
+      return rt;
+    });
+    return this.rtP;
+  }
+
+  spaces(): Promise<BoxSpaces> {
+    const rtP = this.runtime();
+    this.spP ??= rtP.then(async (rt) => {
+      const s = await BoxSpaces.open(rt, { agents, viewer: process.env.SHOJI_SPACE_VIEWER !== "off" });
+      if (this.closed) {
+        s.close();
+        throw new Error(`${this.name} was forgotten`);
+      }
+      this.now = s;
+      s.onChange(() => {
+        const state = this.state(s);
+        for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+        keepViewers();
+      });
+      return s;
+    });
+    // A failed start (reading the box's state, not reaching it: that is retried) is tried again on the next call.
+    const sp = this.spP;
+    sp.catch(() => {
+      if (this.spP === sp) this.spP = null;
+    });
+    return sp;
+  }
+
+  state(s: BoxSpaces): BoxState {
+    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced() };
+  }
+
+  layouts(): ClientState {
+    return (this.clientState ??= loadClientState(configBase, this.name));
+  }
+
+  saveLayout(spaceId: string, layout: ClientLayout): void {
+    this.layouts()[spaceId] = parseLayout(layout);
+    this.saveTimer ??= setTimeout(() => this.saveLayouts(), 250);
+  }
+
+  saveLayouts(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (!this.clientState) return;
+    try {
+      saveClientState(configBase, this.name, this.clientState);
+    } catch (e) {
+      console.error(`cannot save the layout to ${configBase}:`, e);
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    this.saveLayouts();
+    this.now?.close();
+    void this.spP?.then((s) => s.close(), () => {});
+    void this.rtP?.then((rt) => rt.close(), () => {});
+  }
+}
+
+/** The boxes, in the order added. */
+const boxes = new Map<string, Box>();
+for (const name of startingBoxes(process.env.SHOJI_BOX, prefs.boxes)) boxes.set(name, new Box(name));
+
+function boxOf(name: string): Box {
+  const b = boxes.get(name);
+  if (!b) throw new Error(`no box ${name} here`);
+  return b;
+}
+
+function listOf(): BoxList {
+  const names = [...boxes.keys()];
+  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir };
+}
+
+function broadcast(channel: string, ...args: unknown[]): void {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send(channel, ...args);
+}
+
+/** The box list changed: remembered (unless SHOJI_BOX set it), and every window told. */
+function listChanged(): void {
+  if (!boxOverride) prefs.boxes = [...boxes.keys()];
+  savePrefsNow();
+  broadcast("boxes:list", listOf());
+}
+
+/** Attached terminal tiles, by tile key (`box/tileId`). */
 const attachments = new Map<string, Attachment>();
 const watchers = new Set<WebContents>();
-/** Each window's viewer tiles (`WebContentsView`s), by the window's renderer. */
+/** Each window's viewer tiles (`WebContentsView`s, by tile key), by the window's renderer. */
 const viewers = new Map<WebContents, Viewers>();
 /** The latest placement asked for each viewer tile: an older one still looking up its page is dropped. */
 const placing = new Map<string, number>();
-// For the e2e tests: each window's viewer views, and a view's page by its tile id.
+// For the e2e tests: each window's viewer views, and a view's page, by tile id (or tile key).
+const byTileId = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [splitRef(k).id, v]));
 Object.assign(globalThis as object, {
-  shojiViewers: () => Object.assign({}, ...[...viewers.values()].map((v) => v.info())),
-  shojiViewerContents: (tileId: string) => [...viewers.values()].map((v) => v.contents(tileId)).find(Boolean),
+  shojiViewers: () => byTileId(Object.assign({}, ...[...viewers.values()].map((v) => v.info()))),
+  shojiViewerContents: (tileId: string) => [...viewers.values()].map((v) => v.contents(tileId.includes("/") ? tileId : (v.tiles().find((k) => splitRef(k).id === tileId) ?? ""))).find(Boolean),
+  // Which tiles this window holds an attachment for.
+  shojiAttached: () => [...attachments.keys()].map((k) => splitRef(k).id),
+  shojiAttachedKeys: () => [...attachments.keys()],
 });
-// For the e2e tests: which tiles this window holds an attachment for.
-(globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached = () => [...attachments.keys()];
-/** This client's layouts of the box's spaces, saved to `<config>/<box>.json` shortly after each change. */
-const configBase = configDir(process.env);
-let clientState: ClientState | null = null;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-function saveLayouts(): void {
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = null;
-  if (!clientState) return;
-  try {
-    saveClientState(configBase, box, clientState);
-  } catch (e) {
-    console.error(`cannot save the layout to ${configBase}:`, e);
-  }
+/** A closed viewer tile (here or by another client), or a forgotten box, takes its view with it. */
+function keepViewers(): void {
+  const keys = new Set<string>();
+  for (const b of boxes.values()) for (const s of b.now?.spaces() ?? []) for (const t of s.tiles) if (t.type === "viewer") keys.add(refKey(b.name, t.id));
+  for (const v of viewers.values()) v.keep(keys);
 }
 
 function parseAgents(json: string | undefined): SpacesOptions["agents"] {
@@ -99,66 +232,27 @@ function parseGateway(v: string | undefined): string[] | null {
   return argv;
 }
 
-function linkOf(rt: BoxRuntime): BoxLink {
+function linkOf(box: string, rt: BoxRuntime): BoxLink {
   return { box, link: rt.link, problem: rt.linkProblem, gatewayPort: rt.gatewayPort };
 }
 
-/**
- * The line to the box, made once. A box that can't be reached yet is retried with backoff, and
- * the window shows it reconnecting. On every connect, the box's gateway terminal is started if missing.
- */
-function boxRuntime(): Promise<BoxRuntime> {
-  runtime ??= transportOf().then(async (t) => {
-    const rt = await connectBox(box, t);
-    rt.onLink(() => {
-      const state = linkOf(rt);
-      for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send("box:link", state);
-    });
-    if (gatewaySupervisor) keepGateway(rt, { argv: gatewaySupervisor, onError: (e) => console.error(`cannot start the gateway terminal on ${box}:`, e) });
-    return rt;
-  });
-  return runtime;
-}
-
-function boxSpaces(): Promise<BoxSpaces> {
-  const rtP = boxRuntime();
-  spaces ??= rtP.then(async (rt) => {
-    const s = await BoxSpaces.open(rt, { agents, viewer: process.env.SHOJI_SPACE_VIEWER !== "off" });
-    s.onChange(() => {
-      const state = stateOf(s);
-      for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
-      // A closed viewer tile (here or by another client) takes its view with it.
-      const ids = new Set(state.spaces.flatMap((x) => x.tiles.filter((t) => t.type === "viewer").map((t) => t.id)));
-      for (const v of viewers.values()) v.keep(ids);
-    });
-    return s;
-  });
-  // A failed start (reading the box's state, not reaching it: that is retried) is tried again on the next call.
-  const sp = spaces;
-  sp.catch(() => {
-    if (spaces === sp) spaces = null;
-  });
-  return sp;
-}
-
-function stateOf(s: BoxSpaces): BoxState {
-  return { box, spaces: s.spaces(), unplaced: s.unplaced() };
-}
-
-/** A terminal tile's view (a viewer tile has no terminal to attach or read). */
-function tileOf(s: BoxSpaces, tileId: string) {
-  for (const space of s.spaces()) for (const t of space.tiles) if (t.id === tileId) {
-    if (!t.address) throw new Error(`tile ${tileId} has no terminal`);
-    return { ...t, address: t.address };
+/** A tile key's box and the tile's terminal view there (a viewer tile has no terminal to attach or read). */
+async function tileOf(key: string) {
+  const { box, id } = splitRef(key);
+  const b = boxOf(box);
+  const s = await b.spaces();
+  for (const space of s.spaces()) for (const t of space.tiles) if (t.id === id) {
+    if (!t.address) throw new Error(`tile ${id} has no terminal`);
+    return { box: b, spaces: s, tile: { ...t, address: t.address } };
   }
-  throw new Error(`no tile ${tileId}`);
+  throw new Error(`no tile ${id} on ${box}`);
 }
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1000,
     height: 700,
-    title: `Shoji — ${box}`,
+    title: "Shoji",
     backgroundColor: "#1e1e1e",
     webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), sandbox: true, contextIsolation: true },
   });
@@ -167,9 +261,9 @@ function createWindow(): BrowserWindow {
     if (!renderer.isDestroyed()) renderer.send(channel, ...args);
   };
   viewers.set(renderer, new Viewers(win, {
-    key: (tileId, outcome) => send("viewer:key", tileId, outcome),
-    focused: (tileId) => send("viewer:focused", tileId),
-    used: (tileId) => send("viewer:used", tileId),
+    key: (key, outcome) => send("viewer:key", key, outcome),
+    focused: (key) => send("viewer:focused", key),
+    used: (key) => send("viewer:used", key),
   }));
   win.on("closed", () => viewers.delete(renderer));
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -177,121 +271,170 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-ipcMain.handle("box:link", async () => linkOf(await boxRuntime()));
+// --- Boxes ---------------------------------------------------------------------------------------
 
-/** The page a viewer tile shows: the viewer for its space's project, through the gateway's local port. Null without a gateway. */
-async function viewerTarget(tileId: string): Promise<{ url: string; port: number } | null> {
-  const s = await boxSpaces();
-  const space = s.spaces().find((x) => x.tiles.some((t) => t.id === tileId && t.type === "viewer"));
-  const port = (await boxRuntime()).gatewayPort;
+ipcMain.handle("boxes:list", () => listOf());
+ipcMain.handle("boxes:add", (_e, name: string) => {
+  const list = addBox([...boxes.keys()], name);
+  const added = list[list.length - 1]!;
+  boxes.set(added, new Box(added));
+  listChanged();
+});
+ipcMain.handle("boxes:remove", async (_e, name: string) => {
+  const b = boxes.get(name);
+  if (!b) return;
+  boxes.delete(name);
+  for (const [key, a] of [...attachments]) {
+    if (splitRef(key).box !== name) continue;
+    attachments.delete(key);
+    void a.detach().catch(() => {});
+  }
+  b.close();
+  prefs.collapsed = removeBox(prefs.collapsed, name);
+  keepViewers();
+  listChanged();
+});
+ipcMain.on("boxes:collapse", (_e, name: string, collapsed: boolean) => {
+  prefs.collapsed = removeBox(prefs.collapsed, name);
+  if (collapsed) prefs.collapsed.push(name);
+  savePrefsNow();
+  broadcast("boxes:list", listOf());
+});
+ipcMain.handle("box:link", async (_e, box: string) => linkOf(box, await boxOf(box).runtime()));
+
+// --- Viewer tiles --------------------------------------------------------------------------------
+
+/** The page a viewer tile shows: the viewer for its space's project, through its box's gateway port here. Null without a gateway. */
+async function viewerTarget(key: string): Promise<{ url: string; port: number } | null> {
+  const { box, id } = splitRef(key);
+  const b = boxOf(box);
+  const s = await b.spaces();
+  const space = s.spaces().find((x) => x.tiles.some((t) => t.id === id && t.type === "viewer"));
+  const port = (await b.runtime()).gatewayPort;
   return space && port ? { url: viewerUrl(port, space.project), port } : null;
 }
 
-ipcMain.on("viewer:place", (e, tileId: string, rect: Rect | null) => {
+ipcMain.on("viewer:place", (e, key: string, rect: Rect | null) => {
   const v = viewers.get(e.sender);
   if (!v) return;
-  const n = (placing.get(tileId) ?? 0) + 1;
-  placing.set(tileId, n);
-  if (!rect) return v.place(tileId, null, null);
-  void viewerTarget(tileId).then(
+  const n = (placing.get(key) ?? 0) + 1;
+  placing.set(key, n);
+  if (!rect) return v.place(key, null, null);
+  void viewerTarget(key).then(
     (target) => {
-      if (placing.get(tileId) === n) v.place(tileId, rect, target);
+      if (placing.get(key) === n) v.place(key, rect, target);
     },
     () => {},
   );
 });
-ipcMain.on("viewer:focus", (e, tileId: string | null) => viewers.get(e.sender)?.focus(tileId));
-ipcMain.on("viewer:drop", (e, tileId: string) => {
-  placing.delete(tileId);
-  viewers.get(e.sender)?.drop(tileId);
+ipcMain.on("viewer:focus", (e, key: string | null) => viewers.get(e.sender)?.focus(key));
+ipcMain.on("viewer:drop", (e, key: string) => {
+  placing.delete(key);
+  viewers.get(e.sender)?.drop(key);
 });
-ipcMain.handle("spaces:state", async (e) => {
-  const s = await boxSpaces();
+
+// --- Spaces --------------------------------------------------------------------------------------
+
+const spacesOf = (box: string) => boxOf(box).spaces();
+ipcMain.handle("spaces:state", async (e, box: string) => {
+  const b = boxOf(box);
+  const s = await b.spaces();
   const sender = e.sender;
   if (!watchers.has(sender)) {
     watchers.add(sender);
     sender.once("destroyed", () => watchers.delete(sender));
   }
-  return stateOf(s);
+  return b.state(s);
 });
-ipcMain.handle("spaces:create", async (_e, opts: { dir: string; agent: AgentKind; size?: Size }) => (await (await boxSpaces()).createSpace(opts)).id);
-ipcMain.handle("spaces:complete-dir", async (_e, typed: string) => (await boxSpaces()).completeDir(typed));
-ipcMain.handle("spaces:rename", async (_e, spaceId: string, name: string) => {
-  await (await boxSpaces()).renameSpace(spaceId, name);
+ipcMain.handle("spaces:create", async (_e, box: string, opts: { dir: string; agent: AgentKind; size?: Size }) => {
+  const space = await (await spacesOf(box)).createSpace(opts);
+  // The next new space on this box starts beside this one.
+  prefs.lastDir[box] = parentDir(space.dir);
+  savePrefsNow();
+  broadcast("boxes:list", listOf());
+  return space.id;
 });
-ipcMain.handle("spaces:remove", async (_e, spaceId: string) => {
-  const s = await boxSpaces();
+ipcMain.handle("spaces:complete-dir", async (_e, box: string, typed: string) => (await spacesOf(box)).completeDir(typed));
+ipcMain.handle("spaces:rename", async (_e, box: string, spaceId: string, name: string) => {
+  await (await spacesOf(box)).renameSpace(spaceId, name);
+});
+ipcMain.handle("spaces:remove", async (_e, box: string, spaceId: string) => {
+  const s = await spacesOf(box);
   const space = s.spaces().find((x) => x.id === spaceId);
   for (const t of space?.tiles ?? []) {
-    const a = attachments.get(t.id);
-    attachments.delete(t.id);
+    const key = refKey(box, t.id);
+    const a = attachments.get(key);
+    attachments.delete(key);
     await a?.detach();
   }
   await s.removeSpace(spaceId);
 });
-ipcMain.handle("spaces:add-shell", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
-  await (await boxSpaces()).addShell(spaceId, opts);
+type TileOpts = { size?: Size; id?: string; after?: string };
+ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
+  await (await spacesOf(box)).addShell(spaceId, opts);
 });
-ipcMain.handle("spaces:add-agent", async (_e, spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}) => {
-  await (await boxSpaces()).addAgent(spaceId, opts);
+ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
+  await (await spacesOf(box)).addAgent(spaceId, opts);
 });
-ipcMain.handle("spaces:add-viewer", async (_e, spaceId: string, opts: { id?: string; after?: string } = {}) => {
-  await (await boxSpaces()).addViewer(spaceId, opts);
+ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
+  await (await spacesOf(box)).addViewer(spaceId, opts);
 });
-ipcMain.handle("spaces:pin", async (_e, tileId: string, pinned: boolean) => {
-  await (await boxSpaces()).setPinned(tileId, pinned);
+ipcMain.handle("spaces:pin", async (_e, box: string, tileId: string, pinned: boolean) => {
+  await (await spacesOf(box)).setPinned(tileId, pinned);
 });
-ipcMain.handle("spaces:place", async (_e, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
-  await (await boxSpaces()).placeTerminal(terminal, spaceId, opts);
-});
-
-ipcMain.handle("layout:load", () => (clientState ??= loadClientState(configBase, box)));
-ipcMain.on("layout:save", (_e, spaceId: string, layout: ClientLayout) => {
-  clientState ??= loadClientState(configBase, box);
-  clientState[spaceId] = parseLayout(layout);
-  saveTimer ??= setTimeout(saveLayouts, 250);
+ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
+  await (await spacesOf(box)).placeTerminal(terminal, spaceId, opts);
 });
 
-ipcMain.handle("tile:attach", async (e, tileId: string, size: Size, options?: AttachOptions) => {
-  const s = await boxSpaces();
-  const rt = await boxRuntime();
-  const tile = tileOf(s, tileId);
-  await attachments.get(tileId)?.detach();
+ipcMain.handle("layout:load", (_e, box: string) => boxOf(box).layouts());
+ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: ClientLayout) => boxes.get(box)?.saveLayout(spaceId, layout));
+
+// --- Terminal tiles, by tile key -----------------------------------------------------------------
+
+ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: AttachOptions) => {
+  const { box, tile } = await tileOf(key);
+  const rt = await box.runtime();
+  await attachments.get(key)?.detach();
   const sender = e.sender;
   const send = (channel: string, ...args: unknown[]) => {
-    if (!sender.isDestroyed()) sender.send(channel, tileId, ...args);
+    if (!sender.isDestroyed()) sender.send(channel, key, ...args);
   };
   const a = await rt.attach(tile.address, size, {
     onData: (bytes) => send("tile:data", bytes),
     onEnd: (ended) => {
-      if (attachments.get(tileId) === a) attachments.delete(tileId);
+      if (attachments.get(key) === a) attachments.delete(key);
       send("tile:end", ended);
     },
     // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
     onReconnecting: () => send("tile:link", "reconnecting"),
     onReattached: () => send("tile:link", "connected"),
   }, options);
-  attachments.set(tileId, a);
+  if (box.closed) return void a.detach();
+  attachments.set(key, a);
 });
-ipcMain.handle("tile:detach", async (_e, tileId: string) => {
-  const a = attachments.get(tileId);
-  attachments.delete(tileId);
+ipcMain.handle("tile:detach", async (_e, key: string) => {
+  const a = attachments.get(key);
+  attachments.delete(key);
   await a?.detach();
 });
-ipcMain.handle("tile:read", async (_e, tileId: string) => {
-  const s = await boxSpaces();
-  return (await boxRuntime()).read(tileOf(s, tileId).address, 1000);
+ipcMain.handle("tile:read", async (_e, key: string) => {
+  const { box, tile } = await tileOf(key);
+  return (await box.runtime()).read(tile.address, 1000);
 });
-ipcMain.handle("tile:close-check", async (_e, tileId: string) => (await boxSpaces()).closeCheck(tileId));
-ipcMain.handle("tile:close", async (_e, tileId: string) => {
-  const a = attachments.get(tileId);
-  attachments.delete(tileId);
+ipcMain.handle("tile:close-check", async (_e, key: string) => {
+  const { box, id } = splitRef(key);
+  return (await spacesOf(box)).closeCheck(id);
+});
+ipcMain.handle("tile:close", async (_e, key: string) => {
+  const a = attachments.get(key);
+  attachments.delete(key);
   await a?.detach();
-  await (await boxSpaces()).closeTile(tileId);
+  const { box, id } = splitRef(key);
+  await (await spacesOf(box)).closeTile(id);
 });
-ipcMain.on("tile:input", (_e, tileId: string, data: string) => attachments.get(tileId)?.input(data));
-ipcMain.on("tile:resize", (_e, tileId: string, size: Size) => attachments.get(tileId)?.resize(size));
-ipcMain.on("tile:consumed", (_e, tileId: string, bytes: number) => attachments.get(tileId)?.consumed(bytes));
+ipcMain.on("tile:input", (_e, key: string, data: string) => attachments.get(key)?.input(data));
+ipcMain.on("tile:resize", (_e, key: string, size: Size) => attachments.get(key)?.resize(size));
+ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => attachments.get(key)?.consumed(bytes));
 
 void app.whenReady().then(() => {
   createWindow();
@@ -304,10 +447,8 @@ app.on("window-all-closed", () => app.quit());
 
 // Quitting ends nothing: hc keeps the terminals. Only a scratch hc is stopped, unless kept.
 app.on("will-quit", () => {
-  saveLayouts();
-  void spaces?.then((s) => s.close(), () => {});
-  void runtime?.then((rt) => rt.close(), () => {});
-  if (scratchHome && box === "local" && process.env.SHOJI_HC_KEEP !== "1") {
+  for (const b of boxes.values()) b.close();
+  if (scratchHome && localUsed && process.env.SHOJI_HC_KEEP !== "1") {
     try {
       execFileSync(localHc, ["server", "stop"], { env: hcEnv, stdio: "ignore", timeout: 10_000 });
     } catch {}

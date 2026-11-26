@@ -1,4 +1,4 @@
-// The window: the sidebar listing the box's spaces (and making new ones), the shown space's tiles
+// The window: the sidebar listing each box's spaces (`sidebar.ts`), the shown space's tiles
 // laid out by the layout engine (`src/layout/engine.ts`) in a row of columns, and the strip
 // listing every tile. Each live tile is an xterm.js (WebGL renderer) attached through the runtime
 // adapter; a finished one shows its last screen and exit status. Only the shown space's tiles and
@@ -11,6 +11,9 @@
 // A viewer tile is a header here and, over its body, a view of its own that the main process
 // keeps on the rect this page reports (`window.shoji.viewer`): the gateway's viewer page for the
 // space's project. Keys typed in it come back through the same key map.
+// The window reaches several boxes (ticket 18): a space belongs to one box, and spaces and tiles
+// are known here by their key, `box/id` (`src/space/box-set.ts`). Each box's state, line and
+// layouts are kept apart; a box that's down never holds up the others.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -21,9 +24,10 @@ import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth,
 import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
-import { AGENT_KINDS, spaceName } from "../space/doc";
+import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { stripLabel, tileLabel } from "../space/label";
-import type { AgentKind, BoxLink, BoxState, ShojiApi, SpaceView, TileStatus, TileView, UnplacedView } from "../shared/api";
+import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
+import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
   interface Window {
@@ -38,6 +42,9 @@ declare global {
 }
 
 interface TileParts {
+  /** The tile's box, and its key there (`box/id`). */
+  box: string;
+  key: string;
   el: HTMLElement;
   label: HTMLElement;
   status: HTMLElement;
@@ -68,59 +75,64 @@ type TileUi = TermUi | ViewerUi;
 
 const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi } = window.shoji;
 const bar = document.getElementById("bar")!;
-const spaceList = document.getElementById("space-list")!;
 const main = document.getElementById("main")!;
 const strip = document.getElementById("strip")!;
 const keysHint = document.getElementById("keys")!;
 const help = document.getElementById("help")!;
 help.onclick = () => closeHelp();
+/** Mounted tiles, by tile key (`box/id`). */
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
+/** The shown space's key (`box/id`). */
 let shownSpace: string | null = null;
-/** The space you chose in the sidebar or with a space key; until then (or once it is gone) the box's first. */
+/** The space (key) you chose in the sidebar or with a space key; until then (or once it is gone) the first you can see. */
 let chosenSpace: string | null = null;
-/** Spaces shown in this window, most recent first: the attachment policy keeps the one before the shown one attached. */
+/** Spaces (keys) shown in this window, most recent first: the attachment policy keeps the one before the shown one attached. */
 let recentSpaces: string[] = [];
 /** A terminal's scrollback in a tile, and the history hc paints first when a tile attaches. */
 const SCROLLBACK = 10_000;
 
-/** The shown space, this client's layout of it, and every space's saved layout. */
+/** The shown space and its box, this client's layout of it, and every space's saved layout, per box. */
 let space: SpaceView | null = null;
+let spaceBox: string | null = null;
 let layout: ClientLayout = emptyLayout();
-let saved: Record<string, ClientLayout> = {};
+const saved = new Map<string, Record<string, ClientLayout>>();
 /** The tile the window last put keyboard focus on, so focus is only moved when the layout's focus changes. */
 let appliedFocus: string | null = null;
 let focusingFromCode = false;
 /**
  * Who asked for tiles that aren't in the doc yet: "user" for those you create here. A tile that
  * appears without an entry is another client's ("other"), or an agent's ("agent", anchored to
- * its parent tile: see `agentTiles`).
+ * its parent tile: see `agentTiles`). By tile id, as the shown space's layout knows tiles.
  */
 const origins: Record<string, Origin> = {};
 /**
- * What each tile's agent status shows here: as reported, except that a turn that ended while you
- * weren't looking shows `done` until you look (src/space/attention.ts). Fed from every state the
- * main process pushes (hc's status events, for every space, attached or not): nothing is polled.
+ * What each tile's agent status shows here, by tile key: as reported, except that a turn that
+ * ended while you weren't looking shows `done` until you look (src/space/attention.ts). Fed from
+ * every state the main process pushes (hc's status events, for every space, attached or not).
  */
 const attention = new Attention();
 const anchors: Record<string, string> = {};
 window.shojiLayout = () => layout;
 window.shojiCell = () => cell();
 
-/** A terminal tile's ui, if `id` is one. */
-function termUi(id: string | null | undefined): TermUi | undefined {
-  const t = id ? tiles.get(id) : undefined;
+/** A tile of the shown space's box, by its id there. */
+const keyOf = (id: string): string => refKey(spaceBox ?? "", id);
+
+/** A terminal tile's ui, if `key` is one. */
+function termUi(key: string | null | undefined): TermUi | undefined {
+  const t = key ? tiles.get(key) : undefined;
   return t?.kind === "terminal" ? t : undefined;
 }
 
-tileApi.onData((id, bytes) => {
-  const t = termUi(id);
+tileApi.onData((key, bytes) => {
+  const t = termUi(key);
   // Acknowledge output once xterm has written it: that is hc's credit flow control.
-  if (t) t.term.write(bytes, () => tileApi.consumed(id, bytes.byteLength));
-  else tileApi.consumed(id, bytes.byteLength);
+  if (t) t.term.write(bytes, () => tileApi.consumed(key, bytes.byteLength));
+  else tileApi.consumed(key, bytes.byteLength);
 });
-tileApi.onEnd((id, ended) => {
-  const t = termUi(id);
+tileApi.onEnd((key, ended) => {
+  const t = termUi(key);
   if (!t) return;
   t.attached = false;
   if (ended.reason === "detached" || ended.reason === "closed") return;
@@ -129,102 +141,174 @@ tileApi.onEnd((id, ended) => {
 });
 // While the line is down the screen stays as it was, dimmed under a "reconnecting" overlay;
 // hc's first paint after reattaching brings it up to date.
-tileApi.onLink((id, state) => termUi(id)?.overlay.classList.toggle("shown", state === "reconnecting"));
+tileApi.onLink((key, state) => termUi(key)?.overlay.classList.toggle("shown", state === "reconnecting"));
 
-// The box's line: while it is down (also when the box couldn't be reached at startup, which is
-// retried like a drop), a banner says so; tiles show their own overlay as well.
+// --- Boxes: the list, each one's line and state ---------------------------------------------------
+
+let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {} };
+/** Each box's state as last known (kept while it's down), and its line. */
+const states = new Map<string, BoxState>();
+const links = new Map<string, BoxLink>();
+/** Boxes whose first state (and layouts) came in, and those being read. */
+const loaded = new Set<string>();
+const loading = new Set<string>();
+
+// A box's line: while the shown space's box is down (also when it couldn't be reached at
+// startup, which is retried like a drop), a banner says so, and its tiles show their overlay.
 const linkBanner = document.getElementById("link")!;
-/** The box's line as last reported; viewer tiles need its gateway port. */
-let boxLink: BoxLink | null = null;
 function showLink(l: BoxLink): void {
-  boxLink = l;
-  linkBanner.hidden = l.link !== "reconnecting";
-  linkBanner.textContent = `Reconnecting to ${l.box}…${l.problem ? ` (${l.problem})` : ""}`;
-  for (const t of tiles.values()) if (t.kind === "viewer") viewerNote(t);
+  if (!boxList.boxes.includes(l.box)) return;
+  links.set(l.box, l);
+  const down = l.link === "reconnecting";
+  for (const t of tiles.values()) {
+    if (t.box !== l.box) continue;
+    if (t.kind === "viewer") viewerNote(t);
+    // A tile not attached yet hears nothing from its own line: the box's says it for it.
+    else if (down || !t.attached) t.overlay.classList.toggle("shown", down);
+  }
+  renderBanner();
   placeViewers();
+  if (loaded.has(l.box)) render();
 }
 boxApi.onLink(showLink);
-void boxApi.link().then(showLink, () => {});
 
-let loaded = false;
-let latest: BoxState | null = null;
+/** The banner names the shown space's box while it's down; with no space shown, any box that's down. */
+function renderBanner(): void {
+  const down = (b: string | null) => (b ? links.get(b)?.link === "reconnecting" : false);
+  const box = down(spaceBox) ? spaceBox : space ? null : (boxList.boxes.find(down) ?? null);
+  const l = box ? links.get(box) : undefined;
+  linkBanner.hidden = !l;
+  if (l) linkBanner.textContent = `Reconnecting to ${l.box}…${l.problem ? ` (${l.problem})` : ""}`;
+}
+
+function takeList(list: BoxList): void {
+  const gone = boxList.boxes.filter((b) => !list.boxes.includes(b));
+  boxList = list;
+  for (const b of gone) {
+    states.delete(b);
+    links.delete(b);
+    saved.delete(b);
+    loaded.delete(b);
+  }
+  for (const b of list.boxes) {
+    if (!links.has(b)) void boxApi.link(b).then(showLink, () => {});
+    load(b);
+  }
+  render();
+  markReady();
+}
+boxApi.onList(takeList);
+void boxApi.list().then(takeList);
+
 api.onState((state) => {
-  latest = state;
-  if (loaded) render(state);
+  if (!boxList.boxes.includes(state.box)) return;
+  states.set(state.box, state);
+  if (loaded.has(state.box)) render();
 });
-// The box's state arrives once it is reached (which may take retries). Reading it can still fail
-// (the line dropping mid-read): then it is asked for again.
-function load(): void {
-  void Promise.all([layoutApi.load(), api.state()]).then(
+// A box's state arrives once it is reached (which may take retries). Reading it can still fail
+// (the line dropping mid-read): then it is asked for again, while the box is still listed.
+function load(box: string): void {
+  if (loaded.has(box) || loading.has(box)) return;
+  loading.add(box);
+  void Promise.all([layoutApi.load(box), api.state(box)]).then(
     ([layouts, state]) => {
-      saved = layouts;
-      loaded = true;
-      render(latest ?? state);
-      // Tests wait for this: the box's state is shown and every handler and test hook is in place.
-      document.documentElement.dataset.ready = "true";
+      loading.delete(box);
+      if (!boxList.boxes.includes(box)) return;
+      saved.set(box, layouts);
+      if (!states.has(box)) states.set(box, state);
+      loaded.add(box);
+      render();
+      markReady();
     },
     (e: Error) => {
-      bar.replaceChildren(el("span", { class: "error" }, `cannot read the box: ${e.message}; trying again`));
-      setTimeout(load, 2000);
+      loading.delete(box);
+      if (!boxList.boxes.includes(box)) return;
+      report(new Error(`cannot read ${box}: ${e.message}; trying again`));
+      setTimeout(() => load(box), 2000);
     },
   );
 }
-load();
+/** Tests wait for this: every box's state is shown and every handler and test hook is in place. */
+function markReady(): void {
+  if (boxList.boxes.every((b) => loaded.has(b))) document.documentElement.dataset.ready = "true";
+}
 // Coming back to the window is looking at its focused tile again.
 window.addEventListener("focus", () => apply());
 // A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
 new ResizeObserver(() => relayout()).observe(main);
 
+/** The boxes as the sidebar and the space keys see them, in the order added. */
+function boxesNow() {
+  return boxList.boxes.map((box) => ({ box, collapsed: boxList.collapsed.includes(box), state: states.get(box) ?? null, link: links.get(box) ?? null, spaces: states.get(box)?.spaces ?? [] }));
+}
+
+const sidebar = new Sidebar(document.getElementById("sidebar")!, {
+  spaces: api,
+  boxes: boxApi,
+  select: (key) => selectSpace(key),
+  placeTerminal: (box, terminal) => placeTerminal(box, terminal),
+  spaceStatus: (box, s) => ({ shown: mostUrgent(s.tiles.map((t) => attention.of(refKey(box, t.id)))), badged: spaceBadged(box, s) }),
+  report: (e) => report(e),
+});
+
 let barFor = "";
-function render(state: BoxState): void {
-  const space = state.spaces.find((s) => s.id === chosenSpace) ?? state.spaces[0] ?? null;
-  const focused = space && space.id === shownSpace ? layout.focus : null;
-  for (const s of state.spaces) for (const t of s.tiles) attention.observe(t.id, t.agentStatus?.state ?? null, t.id === focused && document.hasFocus());
-  attention.keep(state.spaces.flatMap((s) => s.tiles.map((t) => t.id)));
-  document.title = space ? `Shoji — ${state.box} · ${space.project}` : `Shoji — ${state.box}`;
-  const barKey = space ? `${space.id}\n${space.name ?? ""}` : "";
-  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(space);
+function render(): void {
+  const boxes = boxesNow();
+  const key = pickShown(boxes, chosenSpace);
+  const at = key ? splitRef(key) : null;
+  const box = at ? at.box : null;
+  const shown = at ? (states.get(at.box)?.spaces.find((s) => s.id === at.id) ?? null) : null;
+  const focused = key && key === shownSpace ? layout.focus : null;
+  for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
+  attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
+  document.title = shown ? `Shoji — ${box} · ${shown.project}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
+  const barKey = shown ? `${key}\n${shown.name ?? ""}` : "";
+  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown);
   barFor = barKey;
-  if ((space?.id ?? null) !== shownSpace) {
-    layout = (space && saved[space.id]) || emptyLayout();
+  if (key !== shownSpace) {
+    layout = (at && saved.get(at.box)?.[at.id]) || emptyLayout();
     appliedFocus = null;
   }
-  shownSpace = space?.id ?? null;
-  const r = attachedSpaces(recentSpaces, shownSpace, state.spaces.map((s) => s.id));
+  shownSpace = key;
+  spaceBox = box;
+  const all = boxes.flatMap((b) => b.spaces.map((s) => ({ key: refKey(b.box, s.id), box: b.box, space: s })));
+  const r = attachedSpaces(recentSpaces, shownSpace, all.map((x) => x.key));
   recentSpaces = r.recent;
-  showSpace(space, state.spaces.filter((s) => s.id !== shownSpace && r.attached.includes(s.id)));
-  renderSidebar(state);
+  showSpace(shown, all.filter((x) => x.key !== shownSpace && r.attached.includes(x.key)));
+  renderBanner();
+  const numbers = new Map(visibleSpaces(boxes).slice(0, 9).map((k, i) => [k, i + 1] as const));
+  sidebar.render({ boxes, shown: shownSpace, numbers, lastDir: boxList.lastDir });
 }
 
 /**
  * Shows a space's tiles. Tiles of the `kept` spaces that are mounted stay so, hidden and attached;
  * every other tile is detached and disposed, and gets hc's first paint when shown again.
  */
-function showSpace(shown: SpaceView | null, kept: SpaceView[]): void {
+function showSpace(shown: SpaceView | null, kept: { box: string; space: SpaceView }[]): void {
   space = shown;
-  const want = shown?.tiles ?? [];
-  const keep = new Map(kept.flatMap((s) => s.tiles.map((t) => [t.id, t] as const)));
-  for (const [id, t] of tiles) {
-    if (want.some((w) => w.id === id)) continue;
-    const k = keep.get(id);
+  const want = new Map((shown?.tiles ?? []).map((t) => [keyOf(t.id), t] as const));
+  const keep = new Map(kept.flatMap((k) => k.space.tiles.map((t) => [refKey(k.box, t.id), { box: k.box, tile: t }] as const)));
+  for (const [key, t] of tiles) {
+    if (want.has(key)) continue;
+    const k = keep.get(key);
     if (k) {
       t.el.style.display = "none";
-      update(k, t);
+      update(k.box, k.tile, t);
       continue;
     }
-    tiles.delete(id);
-    if (t.kind === "viewer") viewerApi.drop(id);
+    tiles.delete(key);
+    if (t.kind === "viewer") viewerApi.drop(key);
     else {
-      delete window.shojiTerms[id];
-      if (t.attached) void tileApi.detach(id);
+      if (window.shojiTerms[splitRef(key).id] === t.term) delete window.shojiTerms[splitRef(key).id];
+      if (t.attached) void tileApi.detach(key);
       t.term.dispose();
     }
     t.el.remove();
   }
-  for (const tile of want) {
+  for (const [key, tile] of want) {
     // Placement is absolute, from the layout: a tile is never moved in the DOM (that would take
     // the keyboard focus away from it).
-    update(tile, tiles.get(tile.id) ?? (tile.type === "viewer" ? mountViewer(tile) : mount(tile)));
+    update(spaceBox!, tile, tiles.get(key) ?? (tile.type === "viewer" ? mountViewer(spaceBox!, tile) : mount(spaceBox!, tile)));
   }
   relayout();
 }
@@ -297,10 +381,12 @@ function isNewAgentTile(s: SpaceView, l: ClientLayout, t: TileView): boolean {
 
 /** Takes a new layout: saves it if it changed, and shows it. */
 function commit(next: ClientLayout, show = true): void {
-  if (JSON.stringify(next) !== JSON.stringify(layout) && space) {
+  if (JSON.stringify(next) !== JSON.stringify(layout) && space && spaceBox) {
     layout = next;
-    saved[space.id] = next;
-    layoutApi.save(space.id, next);
+    const mine = saved.get(spaceBox) ?? {};
+    mine[space.id] = next;
+    saved.set(spaceBox, mine);
+    layoutApi.save(spaceBox, space.id, next);
   }
   if (show) apply();
 }
@@ -313,33 +399,34 @@ function apply(): void {
   const placed = new Set<string>();
   for (const col of g.columns) {
     for (const p of col.tiles) {
-      const t = tiles.get(p.id);
+      const t = tiles.get(keyOf(p.id));
       if (!t) continue;
-      placed.add(p.id);
+      placed.add(keyOf(p.id));
       Object.assign(t.el.style, { display: "", left: `${col.x}px`, top: `${p.y}px`, width: `${col.width}px`, height: `${p.height}px` });
     }
   }
   for (const tile of space?.tiles ?? []) {
-    const t = termUi(tile.id);
-    if (t && placed.has(tile.id)) activate(tile, t);
+    const t = termUi(keyOf(tile.id));
+    if (t && placed.has(keyOf(tile.id))) activate(tile, t);
   }
-  for (const [id, t] of tiles) {
-    t.el.dataset.visible = String(placed.has(id));
+  const focusKey = layout.focus ? keyOf(layout.focus) : null;
+  for (const [key, t] of tiles) {
+    t.el.dataset.visible = String(placed.has(key));
     // Whether the tile is the shown space's (visible or folded), not a kept space's hidden one.
-    t.el.dataset.shown = String(space?.tiles.some((x) => x.id === id) ?? false);
-    t.el.classList.toggle("focused", layout.focus === id);
-    if (!placed.has(id)) t.el.style.display = "none";
+    t.el.dataset.shown = String(t.box === spaceBox && (space?.tiles.some((x) => keyOf(x.id) === key) ?? false));
+    t.el.classList.toggle("focused", focusKey === key);
+    if (!placed.has(key)) t.el.style.display = "none";
   }
   main.dataset.overflow = String(g.overflow);
   placeViewers();
   renderDividers(g.columns);
   // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
-  if (layout.focus && document.hasFocus()) attention.look(layout.focus);
+  if (focusKey && document.hasFocus()) attention.look(focusKey);
   renderAttention();
   renderStrip();
   if (layout.focus !== appliedFocus) {
     appliedFocus = layout.focus;
-    const t = layout.focus ? tiles.get(layout.focus) : undefined;
+    const t = focusKey ? tiles.get(focusKey) : undefined;
     if (t) giveKeyboard(t);
   }
 }
@@ -352,7 +439,7 @@ window.addEventListener("focus", () => (viewerKeyboard = false));
 function giveKeyboard(t: TileUi): void {
   if (t.kind === "viewer") {
     viewerKeyboard = true;
-    viewerApi.focus(t.el.dataset.tileId!);
+    viewerApi.focus(t.key);
     return;
   }
   if (!viewerKeyboard && t.el.contains(document.activeElement)) return;
@@ -370,7 +457,7 @@ function giveKeyboard(t: TileUi): void {
 function placeViewers(): void {
   for (const [id, t] of tiles) {
     if (t.kind !== "viewer") continue;
-    const shown = t.el.dataset.visible === "true" && t.el.dataset.shown === "true" && help.hidden && boxLink?.gatewayPort != null;
+    const shown = t.el.dataset.visible === "true" && t.el.dataset.shown === "true" && help.hidden && links.get(t.box)?.gatewayPort != null;
     let rect: { x: number; y: number; width: number; height: number } | null = null;
     if (shown) {
       const r = t.body.getBoundingClientRect();
@@ -410,7 +497,7 @@ function renderStrip(): void {
   const items = (space?.tiles ?? []).map((tile) => {
     const shown = isVisible(layout, tile.id);
     const badged = layout.badged.includes(tile.id);
-    const status = attention.of(tile.id);
+    const status = attention.of(keyOf(tile.id));
     const b = el(
       "button",
       {
@@ -465,11 +552,12 @@ function userTouch(id: string): void {
 
 /** A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the shared row too. */
 function newTile(type: "agent" | "shell" | "viewer"): void {
-  if (!space) return hint("No space yet: create one first");
+  if (!space || !spaceBox) return hint("No space yet: create one first");
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
   const opts = { id, after: layout.focus ?? undefined };
-  void (type === "agent" ? api.addAgent(space.id, opts) : type === "viewer" ? api.addViewer(space.id, opts) : api.addShell(space.id, opts)).catch((e: Error) => {
+  const [box, sp] = [spaceBox, space.id];
+  void (type === "agent" ? api.addAgent(box, sp, opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
     delete origins[id];
     report(e);
   });
@@ -486,269 +574,28 @@ function renderBar(space: SpaceView | null): void {
   bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
 }
 
-// --- Sidebar: the box's spaces, in the box's order (the order Ctrl+B 1–9 follow) --------------------
+// --- Sidebar (`sidebar.ts`): what it asks of the window --------------------------------------------
 
-interface EntryUi {
-  li: HTMLElement;
-  root: HTMLElement;
-  dot: HTMLElement;
-  flag: HTMLElement;
-  name: HTMLElement;
-  num: HTMLElement;
-  sub: HTMLElement;
-}
-const entries = new Map<string, EntryUi>();
-/** The space whose name is being edited, and the one whose removal is being asked about. */
-let renaming: string | null = null;
-let removing: string | null = null;
-
-function renderSidebar(state: BoxState): void {
-  const gone = new Set(entries.keys());
-  state.spaces.forEach((s, i) => {
-    gone.delete(s.id);
-    const e = entries.get(s.id) ?? makeEntry(s.id);
-    e.num.textContent = i < 9 ? String(i + 1) : "";
-    if (renaming !== s.id) e.name.textContent = spaceName(s);
-    e.sub.textContent = s.name ? `${s.agent} · ${s.project}` : s.agent;
-    e.root.title = s.dir;
-    renderSpaceStatus(s, e);
-    e.root.dataset.selected = String(s.id === shownSpace);
-    if (s.id === shownSpace) e.root.setAttribute("aria-current", "true");
-    else e.root.removeAttribute("aria-current");
-    renderRemoval(s, e);
-    // Moved only when out of place: moving a node takes the keyboard focus away from it.
-    if (spaceList.children[i] !== e.li) spaceList.insertBefore(e.li, spaceList.children[i] ?? null);
-  });
-  for (const id of gone) {
-    entries.get(id)!.li.remove();
-    entries.delete(id);
-    if (renaming === id) renaming = null;
-    if (removing === id) removing = null;
-  }
-  spaceList.querySelector(".empty")?.remove();
-  if (state.spaces.length === 0) spaceList.append(el("li", { class: "empty" }, "No spaces yet."));
-  renderUnplaced(state.unplaced);
-}
-
-// --- Unplaced: the box's terminals in no space and with no parent in one (the shared doc's list) ---
-
-const unplacedSection = document.getElementById("unplaced")!;
-const unplacedList = unplacedSection.querySelector("ul")!;
-
-/** One row per unplaced terminal; + adds it to the shown space, next to the focused tile, as yours. */
-function renderUnplaced(list: UnplacedView[]): void {
-  unplacedSection.hidden = list.length === 0;
-  const into = space ? spaceName(space) : null;
-  const rows = list.map((u) => {
-    const add = el("button", { type: "button", class: "place", "data-testid": "place-terminal", title: into ? `Add to ${into}` : "Make a space first" }, "+");
-    (add as HTMLButtonElement).disabled = !into;
-    add.onclick = () => placeTerminal(u.terminal);
-    const status = statusText(u.status);
-    return el(
-      "li",
-      { class: "unplaced", "data-testid": "unplaced-terminal", "data-terminal": u.terminal, title: `${u.label}\n${u.address}${status ? ` · ${status}` : ""}` },
-      el("span", { class: "label" }, u.label),
-      el("span", { class: "num" }, u.terminal),
-      add,
-    );
-  });
-  unplacedList.replaceChildren(...rows);
-}
-
-/** You add an unplaced terminal to the shown space: like a tile you made, next to the focused one, and focused. */
-function placeTerminal(terminal: string): void {
-  if (!space) return hint("No space yet: create one first");
+/** You add one of a box's unplaced terminals to the shown space (on that box): like a tile you made, next to the focused one, and focused. */
+function placeTerminal(box: string, terminal: string): void {
+  if (!space || spaceBox !== box) return hint(`Show a space on ${box} first`);
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
-  void api.place(terminal, space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
+  void api.place(box, terminal, space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
     delete origins[id];
     report(e);
   });
 }
 
-function makeEntry(id: string): EntryUi {
-  const name = el("span", { class: "name", "data-testid": "space-name" });
-  const num = el("span", { class: "num", title: "Ctrl+B and this number" });
-  const remove = el("button", { class: "remove", "data-testid": "space-remove", title: "Remove space", type: "button" }, "×");
-  const sub = el("span", { class: "sub" });
-  // The space's most urgent agent status.
-  const dot = el("span", { class: "dot", "data-testid": "space-status", "data-status": "" });
-  // An agent's tile there landed folded (or will, once you look): a badge (rule 6).
-  const flag = el("span", { class: "flag", "data-testid": "space-badge", "data-badged": "false", title: "An agent started a tile here" });
-  const root = el("div", { class: "space", "data-testid": "space", "data-space-id": id, role: "button", tabindex: "0" }, dot, name, flag, num, remove, sub);
-  root.onclick = () => selectSpace(id);
-  root.onkeydown = (e) => {
-    if (e.target === root && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      selectSpace(id);
-    }
-  };
-  name.ondblclick = (e) => {
-    e.stopPropagation();
-    startRename(id);
-  };
-  remove.onclick = (e) => {
-    e.stopPropagation();
-    removing = id;
-    if (latest) renderSidebar(latest);
-    entries.get(id)?.root.querySelector<HTMLElement>("[data-testid=cancel-remove-space]")?.focus();
-  };
-  const e: EntryUi = { li: el("li", {}, root), root, dot, flag, name, num, sub };
-  entries.set(id, e);
-  return e;
-}
-
-/** Shows a space, as Ctrl+B n/p/1–9 do; the keyboard goes back to its focused tile. */
-function selectSpace(id: string): void {
-  chosenSpace = id;
+/** Shows a space (by key), as Ctrl+B n/p/1–9 do; the keyboard goes back to its focused tile. */
+function selectSpace(key: string): void {
+  chosenSpace = key;
   appliedFocus = null;
-  if (latest) render(latest);
+  render();
 }
 
-function startRename(id: string): void {
-  const e = entries.get(id);
-  const s = latest?.spaces.find((x) => x.id === id);
-  if (!e || !s || renaming === id) return;
-  renaming = id;
-  const input = el("input", { "data-testid": "space-rename", value: s.name ?? s.project, spellcheck: "false", "aria-label": "Space name" }) as HTMLInputElement;
-  let done = false;
-  const finish = (save: boolean) => {
-    if (done) return;
-    done = true;
-    renaming = null;
-    const name = input.value;
-    e.name.textContent = save && name.trim() ? name.trim() : spaceName(s);
-    if (save) void api.rename(id, name).catch(report);
-    if (latest) renderSidebar(latest);
-  };
-  input.onkeydown = (k) => {
-    if (k.key === "Enter") {
-      k.preventDefault();
-      finish(true);
-    } else if (k.key === "Escape") {
-      k.preventDefault();
-      finish(false);
-    }
-  };
-  input.onblur = () => finish(true);
-  input.onclick = (k) => k.stopPropagation();
-  e.name.replaceChildren(input);
-  input.focus();
-  input.select();
-}
-
-/** Removing a space asks first, in its entry: it ends the space's terminals. */
-function renderRemoval(s: SpaceView, e: EntryUi): void {
-  const shown = e.root.querySelector(".confirm");
-  if (removing !== s.id) return shown?.remove();
-  const live = s.tiles.filter((t) => t.status.state === "live").length;
-  const text = live === 0 ? "Remove this space?" : `End ${live} terminal${live === 1 ? "" : "s"} and remove this space?`;
-  if (shown) {
-    shown.querySelector("span")!.textContent = text;
-    return;
-  }
-  const yes = el("button", { type: "button" }, "Remove");
-  const no = el("button", { type: "button", "data-testid": "cancel-remove-space" }, "Keep");
-  const ask = el("div", { class: "confirm", "data-testid": "confirm-remove-space" }, el("span", {}, text), yes, no);
-  ask.onclick = (c) => c.stopPropagation();
-  yes.onclick = () => {
-    removing = null;
-    ask.remove();
-    void api.remove(s.id).catch(report);
-  };
-  no.onclick = () => {
-    removing = null;
-    ask.remove();
-  };
-  e.root.append(ask);
-}
-
-// --- New space: a directory on the box (completed from it) and the agent kind ----------------------
-
-const newSpace = document.getElementById("new-space") as HTMLFormElement;
-const dirInput = document.getElementById("space-dir") as HTMLInputElement;
-const dirOptions = document.getElementById("space-dir-options")!;
-const agentSelect = document.getElementById("space-agent") as HTMLSelectElement;
-const createButton = newSpace.querySelector<HTMLButtonElement>("[data-testid=create-space]")!;
-const spaceError = newSpace.querySelector<HTMLElement>("[data-testid=space-error]")!;
-agentSelect.replaceChildren(...AGENT_KINDS.map((a) => el("option", { value: a }, a)));
-
-/** The latest completions, and what was typed when they were asked for. */
-let completion = { for: "\0", dirs: [] as string[] };
-let completing = 0;
-let completeTimer: ReturnType<typeof setTimeout> | null = null;
-
-function complete(typed: string): Promise<string[]> {
-  if (completion.for === typed) return Promise.resolve(completion.dirs);
-  const n = ++completing;
-  return api.completeDir(typed).then(
-    (dirs) => {
-      if (n === completing) {
-        completion = { for: typed, dirs };
-        dirOptions.replaceChildren(...dirs.map((d) => el("option", { value: d })));
-      }
-      return dirs;
-    },
-    () => [],
-  );
-}
-
-dirInput.oninput = () => {
-  spaceError.hidden = true;
-  if (completeTimer) clearTimeout(completeTimer);
-  completeTimer = setTimeout(() => void complete(dirInput.value), 120);
-};
-// Tab completes like a shell: as far as the choices agree. It moves on only when nothing is left to complete.
-dirInput.onkeydown = (e) => {
-  if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-  const typed = dirInput.value;
-  if (!typed) return;
-  const known = completion.for === typed;
-  if (known && (completion.dirs.length === 0 || (completion.dirs.length === 1 && completion.dirs[0] === typed))) return;
-  e.preventDefault();
-  void complete(typed).then((dirs) => {
-    if (dirInput.value !== typed) return;
-    const common = commonPrefix(dirs);
-    if (common.length <= typed.length) return;
-    dirInput.value = common;
-    void complete(common);
-  });
-};
-
-newSpace.onsubmit = (e) => {
-  e.preventDefault();
-  const dir = dirInput.value.trim();
-  if (!dir) {
-    dirInput.focus();
-    return;
-  }
-  createButton.disabled = true;
-  spaceError.hidden = true;
-  void api.create({ dir, agent: agentSelect.value as AgentKind }).then(
-    (id) => {
-      createButton.disabled = false;
-      dirInput.value = "";
-      chosenSpace = id;
-      appliedFocus = null;
-      if (latest) render(latest);
-    },
-    (err: Error) => {
-      createButton.disabled = false;
-      // Electron prefixes errors thrown in the main process; keep only what went wrong.
-      spaceError.textContent = err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
-      spaceError.hidden = false;
-    },
-  );
-};
-
-function commonPrefix(xs: string[]): string {
-  if (xs.length === 0) return "";
-  let p = xs[0]!;
-  for (const x of xs) while (!x.startsWith(p)) p = p.slice(0, -1);
-  return p;
-}
-
-function mount(tile: TileView): TermUi {
+function mount(box: string, tile: TileView): TermUi {
+  const key = refKey(box, tile.id);
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
@@ -756,8 +603,10 @@ function mount(tile: TileView): TermUi {
   const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
   const termEl = el("div", { class: "term" });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
+  // A box that's down: its tiles can't attach until it's back.
+  overlay.classList.toggle("shown", links.get(box)?.link === "reconnecting");
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), termEl);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), termEl);
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
@@ -775,72 +624,90 @@ function mount(tile: TileView): TermUi {
     console.warn("WebGL renderer unavailable, using the DOM renderer", e);
   }
   fit.fit();
-  term.onData((data) => tileApi.input(tile.id, data));
-  term.onResize(({ cols, rows }) => tileApi.resize(tile.id, { cols, rows }));
+  term.onData((data) => tileApi.input(key, data));
+  term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   new ResizeObserver(() => fit.fit()).observe(termEl);
-  close.onclick = () => void closeTile(tile.id);
+  close.onclick = () => void closeTile(key);
   foldBtn.onclick = () => userFold(tile.id);
   // Your own input is use (rule 4); terminal output never reaches these handlers.
-  root.addEventListener("pointerdown", () => userFocus(tile.id));
-  root.addEventListener("focusin", () => {
+  const mine = (f: () => void) => () => {
+    if (box === spaceBox) f();
+  };
+  root.addEventListener("pointerdown", mine(() => userFocus(tile.id)));
+  root.addEventListener("focusin", mine(() => {
     if (!focusingFromCode) userFocus(tile.id);
-  });
-  root.addEventListener("keydown", () => userTouch(tile.id), true);
-  root.addEventListener("paste", () => userTouch(tile.id), true);
-  root.addEventListener("wheel", () => userTouch(tile.id), { capture: true, passive: true });
+  }));
+  root.addEventListener("keydown", mine(() => userTouch(tile.id)), true);
+  root.addEventListener("paste", mine(() => userTouch(tile.id)), true);
+  root.addEventListener("wheel", mine(() => userTouch(tile.id)), { capture: true, passive: true });
 
-  const t: TermUi = { kind: "terminal", el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
-  tiles.set(tile.id, t);
+  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
+  tiles.set(key, t);
   window.shojiTerms[tile.id] = term;
   return t;
 }
 
 /** A viewer tile: a header like a terminal's, and a body its view (made by the main process) covers. */
-function mountViewer(tile: TileView): ViewerUi {
+function mountViewer(box: string, tile: TileView): ViewerUi {
+  const key = refKey(box, tile.id);
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
   const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
   const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
   const body = el("div", { class: "viewer-body", "data-testid": "viewer-body" });
-  const root = el("section", { class: "tile viewer", "data-testid": "tile", "data-tile-id": tile.id, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), body);
+  const root = el("section", { class: "tile viewer", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), body);
   root.style.display = "none"; // until the layout places it
   main.append(root);
-  close.onclick = () => void closeTile(tile.id);
+  close.onclick = () => void closeTile(key);
   foldBtn.onclick = () => userFold(tile.id);
-  root.addEventListener("pointerdown", () => userFocus(tile.id));
+  root.addEventListener("pointerdown", () => {
+    if (box === spaceBox) userFocus(tile.id);
+  });
   // The body is resized by the layout, and moved with the main area: the view follows it.
   new ResizeObserver(() => placeViewers()).observe(body);
-  const t: ViewerUi = { kind: "viewer", el: root, label, status, agent, body, placed: "null" };
-  tiles.set(tile.id, t);
+  const t: ViewerUi = { kind: "viewer", box, key, el: root, label, status, agent, body, placed: "null" };
+  tiles.set(key, t);
   viewerNote(t);
   return t;
 }
 
-/** What a viewer tile's body says where no page is over it. */
+/** What a viewer tile's body says where no page is over it: its own box's gateway. */
 function viewerNote(t: ViewerUi): void {
-  const port = boxLink?.gatewayPort;
-  t.body.textContent = boxLink === null ? "" : port == null ? "No gateway for this box." : `Loading the viewer from 127.0.0.1:${port}…`;
+  const l = links.get(t.box);
+  const port = l?.gatewayPort;
+  t.body.textContent = !l ? "" : l.link === "reconnecting" ? `Reconnecting to ${t.box}…` : port == null ? "No gateway for this box." : `Loading the viewer from 127.0.0.1:${port}…`;
+}
+
+/** The shown space's tile id for a tile key, if it is one of the shown space's. */
+function shownId(key: string): string | null {
+  const { box, id } = splitRef(key);
+  return box === spaceBox && space?.tiles.some((t) => t.id === id) ? id : null;
 }
 
 // A view's keys, focus and typing, as this page's would be for a terminal tile.
-viewerApi.onKey((_id, outcome) => {
+viewerApi.onKey((_key, outcome) => {
   if (outcome.type === "armed" || outcome.type === "waiting") keys = { armed: true };
   else keys = idle();
   showOutcome(outcome);
   if (outcome.type === "command") runCommand(outcome.command);
 });
-viewerApi.onFocused((id) => {
+viewerApi.onFocused((key) => {
   viewerKeyboard = true;
-  if (!space?.tiles.some((t) => t.id === id) || layout.focus === id) return;
+  const id = shownId(key);
+  if (!id || layout.focus === id) return;
   userFocus(id);
 });
-viewerApi.onUsed((id) => userTouch(id));
+viewerApi.onUsed((key) => {
+  const id = shownId(key);
+  if (id) userTouch(id);
+});
 
-function update(tile: TileView, t: TileUi): void {
-  const parent = tile.parent ? latest?.spaces.flatMap((s) => s.tiles).find((x) => x.id === tile.parent) : undefined;
+function update(box: string, tile: TileView, t: TileUi): void {
+  const state = states.get(box);
+  const parent = tile.parent ? state?.spaces.flatMap((s) => s.tiles).find((x) => x.id === tile.parent) : undefined;
   if (t.kind === "viewer") {
-    const project = latest?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id))?.project;
+    const project = state?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id))?.project;
     t.label.textContent = "viewer" + (project ? ` · ${project}` : "") + (tile.pinned ? " · pinned" : "");
     t.el.dataset.state = "live";
     return;
@@ -863,8 +730,10 @@ function activate(tile: TileView, t: TermUi): void {
     t.fit.fit();
     t.attached = true;
     // A tile is attached only while its xterm is new (just mounted): hc paints its history first.
-    tileApi.attach(tile.id, { cols: t.term.cols, rows: t.term.rows }, { history: SCROLLBACK }).then(
-      () => {},
+    tileApi.attach(t.key, { cols: t.term.cols, rows: t.term.rows }, { history: SCROLLBACK }).then(
+      () => {
+        if (links.get(t.box)?.link !== "reconnecting") t.overlay.classList.remove("shown");
+      },
       () => {
         // Finished or gone between the state and the attach: the next state shows it.
         t.attached = false;
@@ -873,7 +742,7 @@ function activate(tile: TileView, t: TermUi): void {
   } else if (tile.status.state === "finished" && !t.attached && !t.ended) {
     t.fit.fit();
     t.ended = true;
-    void tileApi.read(tile.id).then(
+    void tileApi.read(t.key).then(
       (text) => t.term.write(`${text.replace(/\n/g, "\r\n")}\r\n\x1b[2m[${statusText(tile.status)}]\x1b[0m\r\n`),
       () => {},
     );
@@ -931,7 +800,7 @@ function showOutcome(o: Outcome): void {
 /** Runs a key command. Each counts as your use of the tile it acts on (rule 4). */
 function runCommand(c: Command): void {
   const id = layout.focus;
-  const t = termUi(id);
+  const t = termUi(id ? keyOf(id) : null);
   switch (c.type) {
     case "focus": {
       const to = id ? neighbour(layout, id, c.dir) : null;
@@ -950,17 +819,18 @@ function runCommand(c: Command): void {
     }
     case "pin": {
       const tile = space?.tiles.find((x) => x.id === id);
-      if (!tile) return;
+      if (!tile || !spaceBox) return;
       userTouch(tile.id);
-      void api.setPinned(tile.id, !tile.pinned).catch(report);
+      void api.setPinned(spaceBox, tile.id, !tile.pinned).catch(report);
       return;
     }
     case "close":
-      if (id) void closeTile(id);
+      if (id) void closeTile(keyOf(id));
       return;
     case "space": {
-      const to = latest ? spaceTarget(latest.spaces.map((s) => s.id), shownSpace, c.to) : null;
-      if (!to || !latest) return;
+      // Only the spaces you can see count: a collapsed box's are skipped.
+      const to = spaceTarget(visibleSpaces(boxesNow()), shownSpace, c.to);
+      if (!to) return;
       return selectSpace(to);
     }
     case "search":
@@ -972,7 +842,7 @@ function runCommand(c: Command): void {
     case "literal":
       if (!id || !t?.attached) return;
       userTouch(id);
-      tileApi.input(id, c.data);
+      tileApi.input(t.key, c.data);
       return;
   }
 }
@@ -1037,11 +907,11 @@ function openHelp(): void {
 function closeHelp(): void {
   help.hidden = true;
   placeViewers();
-  const t = layout.focus ? tiles.get(layout.focus) : undefined;
+  const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
   if (t) giveKeyboard(t);
 }
 
-/** Closes at once, or first asks in the tile while a program other than the shell runs in it. */
+/** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */
 async function closeTile(id: string): Promise<void> {
   const t = tiles.get(id);
   if (!t || t.el.querySelector(".confirm")) return;
@@ -1071,47 +941,39 @@ async function closeTile(id: string): Promise<void> {
   }
 }
 
-// --- Agent status: on each tile, in the strip, and per space in the sidebar ----------------------
+// --- Agent status: on each tile, in the strip, and per space and box in the sidebar --------------
 
 /** Every indicator again, from `attention` (after a state, or after you looked at a tile). */
 function renderAttention(): void {
-  if (!latest) return;
-  for (const s of latest.spaces) {
-    const e = entries.get(s.id);
-    if (e) renderSpaceStatus(s, e);
-    for (const tile of s.tiles) {
-      const t = tiles.get(tile.id);
-      if (t) renderTileStatus(tile, t);
+  for (const [box, state] of states) {
+    for (const s of state.spaces) {
+      for (const tile of s.tiles) {
+        const t = tiles.get(refKey(box, tile.id));
+        if (t) renderTileStatus(tile, t);
+      }
     }
   }
+  sidebar.renderStatus();
 }
 
 function renderTileStatus(tile: TileView, t: TileUi): void {
-  const shown = attention.of(tile.id);
+  const shown = attention.of(t.key);
   t.agent.dataset.status = shown ?? "";
   t.agent.textContent = shown ?? "";
   t.agent.title = shown ? statusTitle(tile, shown) : "";
 }
 
 /**
- * A space shows the most urgent status of its tiles. Every tile whose program reports counts, a
- * shell tile too: only an agent reports, and hc clears a shell's status when its prompt is back.
+ * A tile an agent started in the space is badged in its layout here, or is new since you last
+ * looked at it. (A space shows the most urgent status of its tiles: every tile whose program
+ * reports counts, a shell tile too, since hc clears a shell's status when its prompt is back.)
  */
-function renderSpaceStatus(s: SpaceView, e: EntryUi): void {
-  const shown = mostUrgent(s.tiles.map((t) => attention.of(t.id)));
-  e.dot.dataset.status = shown ?? "";
-  e.dot.title = shown ? `${shown}${shown === "done" ? " (finished while you weren't looking)" : ""}` : "";
-  const badged = spaceBadged(s);
-  e.flag.dataset.badged = String(badged);
-  e.flag.textContent = badged ? "⚑" : "";
-}
-
-/** A tile an agent started in the space is badged in its layout here, or is new since you last looked at it. */
-function spaceBadged(s: SpaceView): boolean {
-  const l = s.id === shownSpace ? layout : saved[s.id];
+function spaceBadged(box: string, s: SpaceView): boolean {
+  const isShown = refKey(box, s.id) === shownSpace;
+  const l = isShown ? layout : saved.get(box)?.[s.id];
   if (!l) return false;
   if (s.tiles.some((t) => l.badged.includes(t.id))) return true;
-  return s.id !== shownSpace && (l.columns.length > 0 || l.folded.length > 0) && s.tiles.some((t) => isNewAgentTile(s, l, t));
+  return !isShown && (l.columns.length > 0 || l.folded.length > 0) && s.tiles.some((t) => isNewAgentTile(s, l, t));
 }
 
 function statusTitle(tile: TileView, shown: Shown): string {
@@ -1120,20 +982,7 @@ function statusTitle(tile: TileView, shown: Shown): string {
   return [what, said?.kind, said?.message].filter(Boolean).join(" · ");
 }
 
-function statusText(s: TileStatus): string {
-  if (s.state === "live") return "";
-  if (s.state === "missing") return "gone";
-  return s.exitCode === null ? (s.reason ?? "finished") : `exited ${s.exitCode}`;
-}
-
 function report(e: Error): void {
   bar.querySelector(".error")?.remove();
   bar.append(el("span", { class: "error", "data-testid": "error" }, e.message));
-}
-
-function el(tag: string, attrs: Record<string, string>, ...children: (Node | string)[]): HTMLElement {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  e.append(...children);
-  return e;
 }

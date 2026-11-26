@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
+import { launchApp, openNewSpace, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
 
 const hc = findHc();
 
@@ -65,6 +65,7 @@ const screen = (tile: ReturnType<typeof tileOf>) => screenOf(page, tile);
 const typeInto = (tile: ReturnType<typeof tileOf>, text: string) => typeIn(page, tile, text);
 
 test("creating a space starts its agent as a pinned tile; a shell tile takes typing and its size", async () => {
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("space-agent").selectOption("claude");
   await page.getByTestId("create-space").click();

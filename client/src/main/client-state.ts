@@ -1,11 +1,13 @@
 // This client's layout state on disk (folds, focus, column widths, use times): one JSON file per
 // box, `<base>/<box>.json`, holding each space's `ClientLayout`. Per client by design (screen size
 // drives folding), so it never goes into the shared `shoji` doc. The base dir is injectable:
-// tests and e2e runs point it at a temp dir.
+// tests and e2e runs point it at a temp dir. Beside them, `.boxes.json` holds what this client
+// remembers across its boxes (ticket 18): which boxes, collapsed ones, new-space directories.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseLayout, type ClientLayout } from "../layout/engine";
+import { parsePrefs, type ClientPrefs } from "../space/box-set";
 
 export const CLIENT_STATE_SCHEMA = 1;
 
@@ -45,5 +47,26 @@ export function saveClientState(base: string, box: string, state: ClientState): 
   mkdirSync(base, { recursive: true });
   const path = clientStatePath(base, box);
   writeFileSync(`${path}.tmp`, JSON.stringify({ schema: CLIENT_STATE_SCHEMA, spaces: state }, null, 1));
+  renameSync(`${path}.tmp`, path);
+}
+
+/** The client's prefs file. A box's own file never starts with a dot (`clientStatePath`), so no box can take this one. */
+export function prefsPath(base: string): string {
+  return join(base, ".boxes.json");
+}
+
+/** What this client remembers across boxes; a missing or unreadable file is nothing remembered. */
+export function loadPrefs(base: string): ClientPrefs {
+  try {
+    return parsePrefs(JSON.parse(readFileSync(prefsPath(base), "utf8")));
+  } catch {
+    return parsePrefs(null);
+  }
+}
+
+export function savePrefs(base: string, prefs: ClientPrefs): void {
+  mkdirSync(base, { recursive: true });
+  const path = prefsPath(base);
+  writeFileSync(`${path}.tmp`, JSON.stringify({ schema: CLIENT_STATE_SCHEMA, ...prefs }, null, 1));
   renameSync(`${path}.tmp`, path);
 }

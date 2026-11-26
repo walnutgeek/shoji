@@ -13,7 +13,7 @@ import { freeLocalPort, scratchHcEnv } from "../src/runtime/connect";
 import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
+import { launchApp, openNewSpace, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -145,6 +145,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await zoomToFit(app, page, Math.ceil((est.agent + GAP_PX + VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
 
   // A new space opens its agent and a viewer tile.
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("create-space").click();
   await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
@@ -277,6 +278,7 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
 test("another space's viewer is hidden while that space isn't shown; closing a viewer tile ends its view", async () => {
   const other = join(realpathSync(dir), "other-proj");
   mkdirSync(other);
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(other);
   await page.getByTestId("create-space").click();
   await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(1);
