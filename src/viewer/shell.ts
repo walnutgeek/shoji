@@ -51,6 +51,7 @@ iframe { border: 0; width: 100%; height: 100%; display: block; background: var(-
   <iframe id="frame" sandbox="allow-scripts allow-popups allow-forms allow-modals" hidden></iframe></main>
 <script>
 const $ = (id) => document.getElementById(id);
+const BUILD = null;            // the gateway build that served this page; filled in by the gateway
 const frame = $("frame");
 const project = new URLSearchParams(location.search).get("project");
 const mine = (x) => project === null || x.project === project;
@@ -63,6 +64,9 @@ let hist = [], hpos = -1;
 let follow = true, lastActivity = 0;
 const scrolls = {};            // artifact id -> y
 const unseen = new Set();
+// Reloaded for a new gateway build (reloadIfRebuilt): the artifact to reopen once loaded.
+let reopen = null;
+try { reopen = sessionStorage.getItem("shoji-current"); sessionStorage.removeItem("shoji-current"); } catch {}
 
 const ago = (iso) => { const s = (Date.now() - Date.parse(iso)) / 1000;
   return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d"; };
@@ -181,7 +185,21 @@ async function load() {
   const all = await (await fetch(scoped("/api/reviews"))).json();
   for (const r of all) reviews[r.rid] = r;
   pending = all.filter((r) => r.state === "pending");
-  render();
+  const a = reopen && !current && byId(reopen);
+  reopen = null;
+  if (a) show(a); else render();
+}
+// The gateway was replaced by another build (a reinstall): this page may be stale too, so once
+// any unsent answers reached the new gateway, reload it (on the same URL, so \`?project=\` stays).
+async function reloadIfRebuilt() {
+  if (BUILD === null) return;
+  let h;
+  try { h = await (await fetch("/api/health", { cache: "no-store" })).json(); } catch { return; }
+  if (h.build === BUILD) return;
+  await flush();
+  if (outbox.size) return; // not sent yet: try again on the next reconnect
+  try { if (current) sessionStorage.setItem("shoji-current", current.id); } catch {}
+  location.reload();
 }
 // The browser's own EventSource retry gives up on some failures and never notices a silently dead
 // connection, so the shell watches the gateway's 15 s pings and reconnects itself.
@@ -193,7 +211,9 @@ function connect() {
   es.onopen = () => {
     // Back after an outage: the frame may hold an error page ("refused to connect"), so reload it.
     if (wasOffline && current) { const y = scrolls[current.id]; frame.src = current.url + "?r=" + Date.now() + (y ? "#scroll=" + y : ""); }
+    const back = wasOffline;
     wasOffline = false; online = true; lastBeat = Date.now(); setStatus(); load(); flush();
+    if (back) reloadIfRebuilt();
   };
   es.onerror = () => { online = false; wasOffline = true; setStatus(); };
   es.addEventListener("ping", () => { lastBeat = Date.now(); });

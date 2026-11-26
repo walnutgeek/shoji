@@ -152,3 +152,34 @@ test.skipIf(!enabled)("?project= shows only that project's artifacts and reviews
     await web.close();
   }
 }, 15_000);
+
+test.skipIf(!enabled)("after a reconnect to a gateway of another build the page reloads itself, keeping its project and artifact", async () => {
+  const web = await browser.newPage();
+  try {
+    await post({ kind: "card", project: "web", slug: "rebuilt", payload: card });
+    await web.goto(base + "/?project=web");
+    await web.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+    await web.waitForFunction(() => !!document.querySelector('#recent .item[data-id="web/rebuilt"]'));
+    await web.$eval('#recent .item[data-id="web/rebuilt"]', (e) => (e as HTMLElement).click());
+    // A mark that only lives as long as this page: a reload drops it.
+    await web.evaluate(() => { (window as any).mark = 1; });    const port = gw.port;
+
+    // Same build back: no reload.
+    gw.stop();
+    await web.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+    gw = startGateway({ home, port });
+    await web.waitForFunction(() => document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+    await Bun.sleep(500);
+    expect(await web.evaluate(() => (window as any).mark)).toBe(1);
+
+    // Another build back (a reinstall): it reloads, on the same URL, showing the same artifact.
+    gw.stop();
+    await web.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+    gw = startGateway({ home, port, build: "next-build" });
+    await web.waitForFunction(() => (window as any).mark === undefined && document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+    expect(web.url()).toBe(base + "/?project=web");    await web.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/web/rebuilt/"));
+    expect(await web.evaluate(() => document.documentElement.innerHTML.includes('const BUILD = "next-build"'))).toBe(true);
+  } finally {
+    await web.close();
+  }
+}, 45_000);
