@@ -4,7 +4,7 @@
 // space, the help shown over it); this keeps the view on that rect.
 //
 // Key presses in a view go to its page, not to the renderer, so each goes through Shoji's key map
-// here first (`before-input-event`): the Ctrl+Space prefix and the key after it never reach the
+// here first (`before-input-event`): the Ctrl+B prefix and the key after it never reach the
 // page, and their outcome is sent to the renderer, which runs the command as for any tile.
 import { BrowserWindow, shell, WebContentsView, type WebContents } from "electron";
 import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";

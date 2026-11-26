@@ -56,7 +56,7 @@ const sizeOf = async (address: string) => (await rt.get(address))?.size;
 const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
 
 async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+Space");
+  await page.keyboard.press("Control+b");
   await page.keyboard.press(key);
 }
 

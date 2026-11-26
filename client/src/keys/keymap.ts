@@ -1,13 +1,14 @@
-// Shoji's own keys: the Ctrl+Space prefix (as in herdr) followed by one key. A pure state machine
+// Shoji's own keys: the Ctrl+B prefix (as in herdr and tmux) followed by one key. A pure state machine
 // from key presses to commands, with no DOM: the renderer feeds it every keydown before xterm
 // sees it, and stops each one whose outcome says `consume`, so no prefix sequence reaches the
 // terminal.
 //
-// - Ctrl+Space arms the prefix. There is no timeout: it stays armed until the next key (or until
+// - Ctrl+B arms the prefix. There is no timeout: it stays armed until the next key (or until
 //   the window loses focus, which cancels it), and the window shows that it is armed.
 // - The next key runs its command and disarms. Holding Ctrl on that key changes nothing
-//   (Ctrl+Space then Ctrl+f folds), so the prefix can be typed without letting go of Ctrl.
-// - Ctrl+Space twice sends one literal Ctrl+Space (NUL) to the focused terminal.
+//   (Ctrl+B then Ctrl+f folds), so the prefix can be typed without letting go of Ctrl.
+// - Ctrl+B twice sends one literal Ctrl+B (\x02, readline's back-char) to the focused terminal.
+// - Ctrl+Space is no longer the prefix (the macOS input-source switcher takes it): it passes.
 // - Escape cancels. Any other key is swallowed, reported, and disarms: it never reaches the
 //   terminal, so a mistyped command can't type into an agent.
 // - Modifier keys alone keep it armed (Shift is how you type `?`). Keys an IME is composing pass.
@@ -52,7 +53,7 @@ export interface KeyState {
 }
 
 export interface Binding {
-  /** As `KeyPress.key` reports them (except "Ctrl+Space", the prefix again), and as the help shows them. */
+  /** As `KeyPress.key` reports them (except "Ctrl+B", the prefix again), and as the help shows them. */
   keys: string[];
   help: string;
   /** The command for one of `keys`; null for a key that only cancels. */
@@ -79,7 +80,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], help: "jump to space 1–9", command: (k) => ({ type: "space", to: Number(k) }) },
   { keys: ["/"], help: "search the focused terminal", command: run({ type: "search" }) },
   { keys: ["?"], help: "show these keys", command: run({ type: "help" }) },
-  { keys: ["Ctrl+Space"], help: "send Ctrl+Space to the terminal", command: run({ type: "literal", data: "\x00" }) },
+  { keys: ["Ctrl+B"], help: "send Ctrl+B to the terminal", command: run({ type: "literal", data: "\x02" }) },
   { keys: ["Escape"], help: "cancel", command: () => null },
 ];
 
@@ -90,9 +91,9 @@ export function idle(): KeyState {
   return { armed: false };
 }
 
-/** Whether this key press is the prefix itself: Ctrl+Space, by its physical key, with no other modifier. */
+/** Whether this key press is the prefix itself: Ctrl+B, by its physical key, with no other modifier. */
 export function isPrefix(k: KeyPress): boolean {
-  return k.code === "Space" && k.ctrl && !k.alt && !k.shift && !k.meta;
+  return k.code === "KeyB" && k.ctrl && !k.alt && !k.shift && !k.meta;
 }
 
 /** Feeds one keydown to the state machine: the next state, and what to do with the key. */
@@ -104,7 +105,7 @@ export function press(state: KeyState, k: KeyPress): { state: KeyState; outcome:
   }
   if (MODIFIERS.has(k.key)) return { state, outcome: { type: "waiting", consume: true } };
   const disarmed = idle();
-  if (isPrefix(k)) return { state: disarmed, outcome: { type: "command", consume: true, command: byKey.get("Ctrl+Space")!.command("Ctrl+Space")! } };
+  if (isPrefix(k)) return { state: disarmed, outcome: { type: "command", consume: true, command: byKey.get("Ctrl+B")!.command("Ctrl+B")! } };
   if (k.key === "Escape" && !k.alt && !k.meta) return { state: disarmed, outcome: { type: "cancelled", consume: true } };
   // Shift only counts through the character it makes (`?`, `N`): a shifted named key is no command.
   const named = k.key.length > 1;

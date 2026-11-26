@@ -87,7 +87,7 @@ async function focusWindow(): Promise<void> {
 }
 
 async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+Space");
+  await page.keyboard.press("Control+b");
   await page.keyboard.press(key);
 }
 

@@ -10,7 +10,7 @@ Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md)
 | hc adapter | `client/src/runtime/` (`runtime.ts` interface, `hc/` implementation, `connect.ts`) | Only `runtime/` knows hc; everything else uses the interface (ADR 0001) |
 | Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json` |
 | Layout engine | `client/src/layout/` | Pure TS, 7 rules from DESIGN.md; numbers in `limits.ts` |
-| Keys | `client/src/keys/keymap.ts` | `Ctrl+Space` then one key; `Ctrl+Space ?` lists them |
+| Keys | `client/src/keys/keymap.ts` | `Ctrl+B` then one key; `Ctrl+B ?` lists them |
 | Renderer, main process | `client/src/renderer/`, `client/src/main/` | Viewer tiles are `WebContentsView`s (`main/viewers.ts`) |
 | Status emitters | `src/hooks/claude-status.sh`, `src/claude-hooks.ts`, `src/pi/shoji-status.ts`, `src/pi-extension.ts` | OSC 7501; nothing outside an hc terminal |
 | Gateway in hc | `client/src/space/gateway.ts`, `shoji gateway --supervise` in `src/cli.ts` | Terminal `shoji-gateway`, port 7717 forwarded on the same ssh |
@@ -60,7 +60,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - The viewer page is cramped at 640 px (its sidebar stacks over the card). Its layout is step 3.
 - Window popups over a viewer tile are hidden under the view (the key help is handled).
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
-- The macOS `Ctrl+Space` may be taken by the input-source switcher (System Settings → Keyboard → Shortcuts → Input Sources). Ticket 15 moves the prefix to `Ctrl+B`.
+- Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
 - One client reaches one box. Ticket 18 adds several.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.

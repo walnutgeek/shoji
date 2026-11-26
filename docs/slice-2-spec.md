@@ -71,7 +71,7 @@ The terminal runtime is herdr-core (`hc`), behind the runtime adapter ([ADR 0001
   - A `WebContentsView` with its own session partition, loading the step 1 viewer page with `?project=<space project>` through the forwarded gateway port.
   - The page keeps its sidebar, follow mode and history in step 2. Moving that chrome into the strip and badges is step 3.
   - **How** (built in ticket 12):
-    - **In the doc** a viewer tile is `{id, type: "viewer", order, pinned}`, with no terminal. Placement (`placeTerminals`) only looks at terminal tiles, so it never moves, drops or duplicates a viewer. Creating a space adds one right after the pinned agent. `Ctrl+Space v` adds one next to the focused tile, and closing one asks nothing and ends nothing on the box.
+    - **In the doc** a viewer tile is `{id, type: "viewer", order, pinned}`, with no terminal. Placement (`placeTerminals`) only looks at terminal tiles, so it never moves, drops or duplicates a viewer. Creating a space adds one right after the pinned agent. `Ctrl+B v` adds one next to the focused tile, and closing one asks nothing and ends nothing on the box.
     - **The page:** `?project=<p>` makes the viewer list and follow only that project's artifacts and reviews (`GET /api/artifacts?project=`, `/api/reviews?project=`). Its title becomes `SHOJI · <p>`.
     - **The view** (`client/src/main/viewers.ts`): the main process makes one per viewer tile, with an in-memory partition `shoji-viewer-<tile id>` (nothing on disk, and nothing shared with the browser or with another viewer tile). The view stays on the gateway's origin: other links open in the everyday browser. A page that fails to load, because the gateway isn't up yet or the line is down, is retried every second. Once it has loaded, the page reconnects its own feed.
     - **Layout:** the renderer reports the rect of each viewer tile's body, or null when the tile is folded, in another space, or under the help. The view follows that rect at the window's zoom, and the page gets the same zoom, so its 640 CSS px minimum holds.
@@ -96,7 +96,7 @@ A pure TypeScript module (`client/src/layout/`) with no DOM or Electron imports.
 
 **Strip:** every tile in the space, visible ones highlighted, folded ones dimmed, badged ones marked. Clicking a folded tile unfolds it, which may auto-fold others under rule 3.
 
-**Keys** use the `Ctrl+Space` prefix, the same as herdr, followed by one key:
+**Keys** use the `Ctrl+B` prefix, the same as herdr and tmux, followed by one key (`Ctrl+B` twice sends a literal `Ctrl+B`):
 - move focus
 - new agent tile
 - new shell tile
@@ -190,7 +190,7 @@ Status emitters move into this step from step 3, because herdr shows status toda
 Each milestone is usable on its own.
 
 1. **hc adapter and one space.** Terminal tiles in a fixed row, a pinned agent tile, and layout saved in the doc. This replaces one herdr workspace and puts hc's protocol under real use before anything is built on it.
-2. **Layout engine.** Columns, the strip, fold and unfold, minimum widths, LRU auto-fold, pins, and the `Ctrl+Space` keys.
+2. **Layout engine.** Columns, the strip, fold and unfold, minimum widths, LRU auto-fold, pins, and the `Ctrl+B` keys.
 3. **Spaces sidebar, status emitters, and agent-started tiles.**
 4. **Viewer tile and nudge over hc.** With this, herdr can be closed for the trial.
 

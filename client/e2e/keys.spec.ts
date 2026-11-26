@@ -1,6 +1,6 @@
-// The Ctrl+Space prefix keys in the built client: new tiles, moving focus, fold and unfold, pin,
+// The Ctrl+B prefix keys in the built client: new tiles, moving focus, fold and unfold, pin,
 // close, search, help and spaces, and that nothing typed after the prefix reaches the terminal
-// except the literal Ctrl+Space you ask for. Same setup as layout.spec.ts: scratch local hc,
+// except the literal Ctrl+B you ask for. Same setup as layout.spec.ts: scratch local hc,
 // stand-in agent, headless ozone or xvfb, sizes derived from what the window actually got.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
@@ -47,9 +47,9 @@ const focused = async () => (await layout()).focus;
 const keyboardIn = () => page.evaluate(() => (document.activeElement?.closest("[data-tile-id]") as HTMLElement | null)?.dataset.tileId ?? null);
 const screen = (id: string) => screenOf(page, tile(id));
 
-/** Ctrl+Space, then one key. */
+/** Ctrl+B, then one key. */
 async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+Space");
+  await page.keyboard.press("Control+b");
   await page.keyboard.press(key);
 }
 
@@ -115,14 +115,14 @@ test("prefix + f folds the focused tile, and prefix + u unfolds it again", async
   await expect.poll(keyboardIn).toBe(ids.s2);
 });
 
-test("prefix twice sends one literal Ctrl+Space; no command key, unknown key or Escape after the prefix reaches the shell", async () => {
+test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Escape after the prefix reaches the shell", async () => {
   // The shell reads three bytes, unbuffered, and prints them.
   await page.keyboard.type("stty -icanon min 1; head -c 3 | od -An -c; stty icanon\n");
   await page.waitForTimeout(500);
-  await prefix("Control+Space"); // the literal: NUL
+  await prefix("Control+b"); // the literal: \x02
   await prefix("q"); // no such command
   await expect(page.getByTestId("keys")).toContainText("q");
-  await page.keyboard.press("Control+Space");
+  await page.keyboard.press("Control+b");
   await page.keyboard.press("Escape"); // cancels
   // Pin the tile and unpin it again: commands, and the strip shows the shared flag.
   await prefix("t");
@@ -130,9 +130,9 @@ test("prefix twice sends one literal Ctrl+Space; no command key, unknown key or 
   await prefix("t");
   await expect(stripItem(ids.s2)).not.toContainText("pinned");
   await page.keyboard.type("ab");
-  // od shows exactly NUL, a, b: nothing else was read.
-  await expect.poll(() => screen(ids.s2)).toMatch(/\\0\s+a\s+b\s*$/m);
-  expect(await screen(ids.s2)).not.toMatch(/\\0\s+(q|t|033|\\0)/);
+  // od shows exactly 002 (Ctrl+B), a, b: nothing else was read.
+  await expect.poll(() => screen(ids.s2)).toMatch(/002\s+a\s+b\s*$/m);
+  expect(await screen(ids.s2)).not.toMatch(/002\s+(q|t|033|002)/);
 });
 
 test("prefix + / searches the focused terminal: the find bar selects the match, and nothing typed there reaches the shell", async () => {
@@ -172,7 +172,7 @@ test("prefix + v makes a viewer tile next to the focused one, which prefix + x c
   const help = page.getByTestId("help");
   await expect(help).toBeVisible();
   await expect(help).toContainText("fold the focused tile");
-  await expect(help).toContainText("Ctrl+Space");
+  await expect(help).toContainText("Ctrl+B");
   if (process.env.SHOJI_E2E_SHOT) await page.screenshot({ path: process.env.SHOJI_E2E_SHOT.replace(/(\.png)?$/, "-help.png") });
   await page.keyboard.press("Escape");
   await expect(help).toBeHidden();
