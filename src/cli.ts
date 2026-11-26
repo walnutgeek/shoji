@@ -8,6 +8,7 @@ import { slugify } from "./store";
 import { hcTargetFromEnv, herdrTargetFromEnv } from "./nudge";
 import { installClaudeHooks } from "./claude-hooks";
 import { installPiExtension } from "./pi-extension";
+import { BUILD_ID, judgeGateway, type Health } from "./build";
 // @ts-ignore -- text import, bundled into the binary
 import HELP from "./help.md" with { type: "text" };
 
@@ -23,7 +24,8 @@ const USAGE = `usage:
   shoji gateway [--ensure | --supervise] [--port P]   (--supervise: keep one up, restarting it)
   shoji view <box|local>
   shoji install-claude-hooks                        (claude status hooks, for hc terminals)
-  shoji install-pi-extension                        (pi status extension, for hc terminals)`;
+  shoji install-pi-extension                        (pi status extension, for hc terminals)
+  shoji build-id                                    (this binary's build, see src/build.ts)`;
 
 class Exit extends Error {
   constructor(readonly code: number, msg = "") { super(msg); }
@@ -49,11 +51,11 @@ function parseArgs(argv: string[]) {
 const portFile = () => `${HOME}/gateway.port`;
 const pidFile = () => `${HOME}/gateway.pid`;
 
-/** The gateway answering on `port`, with the store it serves; null when none answers. */
-async function health(port: number): Promise<{ home?: string } | null> {
+/** The gateway answering on `port`, with the store and build it serves; null when none answers. */
+async function health(port: number): Promise<Health | null> {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(500) });
-    return r.ok ? ((await r.json()) as { home?: string }) : null;
+    return r.ok ? ((await r.json()) as Health) : null;
   } catch { return null; }
 }
 
@@ -79,9 +81,48 @@ function selfCommand(): string[] {
   return import.meta.path.startsWith("/$bunfs") ? [process.execPath] : [process.execPath, import.meta.path];
 }
 
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** How long a stale gateway gets to exit on SIGTERM before it is killed. */
+const STOP_MS = 5000;
+
+/**
+ * Stops this home's gateway on `port` (its pid from `/api/health`, or for a gateway too old to
+ * report it, the pid file): SIGTERM, then SIGKILL after STOP_MS. Only a pid whose command line is a
+ * shoji gateway is signalled. False when there was nothing it could safely stop.
+ */
+async function stopGateway(port: number, h: Health, say: (m: string) => void = console.error): Promise<boolean> {
+  let pid = h.pid;
+  if (!pid) try { pid = Number(readFileSync(pidFile(), "utf8").trim()) || undefined; } catch {}
+  const cmd = pid ? Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)]).stdout.toString() : "";
+  if (!pid || pid === process.pid || !cmd.includes("gateway")) {
+    say(`the gateway on port ${port} is of another build, but its pid is unknown; stop it by hand`);
+    return false;
+  }
+  process.kill(pid, "SIGTERM");
+  for (let t = 0; alive(pid) && t < STOP_MS; t += 50) await Bun.sleep(50);
+  if (alive(pid)) {
+    say(`gateway pid ${pid} did not exit on SIGTERM; killing it`);
+    try { process.kill(pid, "SIGKILL"); } catch {}
+    // A killed process stays a zombie until its parent reaps it, but it no longer holds the port.
+    for (let t = 0; alive(pid) && (await health(port)) && t < 2000; t += 50) await Bun.sleep(50);
+  }
+  return true;
+}
+
+/**
+ * The port of this home's gateway, starting one if none runs. One of another build (or one too old
+ * to report its build) is stopped and replaced first (ticket 17): `show` runs the installed binary,
+ * so an older gateway would keep serving old code after a reinstall.
+ */
 async function ensureGateway(): Promise<number> {
   const up = await runningPort();
-  if (up) return up;
+  if (up) {
+    const h = await health(up);
+    const v = judgeGateway(h, HOME, BUILD_ID);
+    if (v === "same") return up;
+    if (v === "stale" && !(await stopGateway(up, h!))) throw new Exit(1, `a gateway of another build holds port ${up}`);
+  }
   mkdirSync(HOME, { recursive: true });
   const log = openSync(`${HOME}/gateway.log`, "a");
   const p = Bun.spawn([...selfCommand(), "gateway"], { stdio: ["ignore", log, log], env: process.env });
@@ -134,6 +175,17 @@ async function gatewayCmd(flags: Record<string, string | true>) {
   console.log(`shoji gateway on 127.0.0.1:${gw.port}, home ${HOME}`);
 }
 
+/**
+ * The build a supervisor would start: that of the binary on disk, which after a reinstall is newer
+ * than the supervisor's own (it keeps running the old one). Judging by its own build instead would
+ * have an old supervisor replace the new gateway with... the new binary, a needless restart.
+ */
+function diskBuild(): string {
+  const r = Bun.spawnSync([...selfCommand(), "build-id"], { env: process.env, stdout: "pipe", stderr: "ignore" });
+  const id = r.exitCode === 0 ? r.stdout.toString().trim() : "";
+  return id || BUILD_ID;
+}
+
 /** How often a supervisor checks on a gateway it didn't start. */
 const WATCH_MS = 1000;
 /** A gateway that ran this long before exiting is restarted after the shortest delay again. */
@@ -143,7 +195,8 @@ const STEADY_MS = 30_000;
  * `shoji gateway --supervise`: keeps a gateway of this home up on one fixed port, restarting it
  * whenever it exits (hc, which runs this in its terminal `shoji-gateway`, doesn't restart programs).
  * If a gateway of this home is already up (started by `show` outside Shoji, or left behind by an
- * earlier supervisor), it watches that one instead of starting a second, and takes over once it's gone.
+ * earlier supervisor), it watches that one instead of starting a second, and takes over once it's
+ * gone. Unless that gateway is of another build (a reinstall since): then it stops it and starts its own.
  */
 async function superviseGateway(flags: Record<string, string | true>) {
   const port = portFlag(flags) ?? Number(process.env.SHOJI_PORT ?? DEFAULT_PORT);
@@ -161,6 +214,12 @@ async function superviseGateway(flags: Record<string, string | true>) {
   while (!stopping) {
     const up = await runningPort();
     if (up) {
+      const h = await health(up);
+      const want = diskBuild();
+      if (judgeGateway(h, HOME, want) === "stale") {
+        say(`the gateway on port ${up} is build ${h!.build ?? "(unknown, older)"}, not ${want}; replacing it`);
+        if (await stopGateway(up, h!, say)) continue;
+      }
       say(`a gateway is already running on port ${up}${up === port ? "" : ` (not ${port}, so clients can't reach it until it stops)`}; watching it`);
       while (!stopping && (await ours(up))) await nap(WATCH_MS);
       if (!stopping) say(`the gateway on port ${up} is gone`);
@@ -227,8 +286,35 @@ function formatAnswer(r: any): string {
   return a.comment ? `${head}\n${a.comment}` : head;
 }
 
+/** How long a `show --await` whose gateway went away waits for this home's next one. */
+const REJOIN_MS = 10_000;
+
+/**
+ * Waits for review `rid`. If the gateway goes away meanwhile (replaced by another build, or
+ * restarted by its supervisor), it waits on the next gateway of this home with the time left;
+ * it never starts or replaces one itself, since it may be the older build. With none back within
+ * REJOIN_MS it exits 2 (pending), and the answer reaches the agent as a nudge instead.
+ */
 async function awaitReview(port: number, rid: string, timeout: number, asJson: boolean): Promise<never> {
-  const res = await fetch(`http://127.0.0.1:${port}/api/reviews/${rid}/wait?timeout=${timeout}`);
+  const deadline = Date.now() + timeout * 1000;
+  let res: Response | undefined;
+  for (;;) {
+    const left = Math.max(0, (deadline - Date.now()) / 1000);
+    try { res = await fetch(`http://127.0.0.1:${port}/api/reviews/${rid}/wait?timeout=${left}`); break; }
+    catch {
+      let next: number | undefined;
+      for (const end = Date.now() + Math.min(REJOIN_MS, deadline - Date.now()); !next && Date.now() < end; ) {
+        await Bun.sleep(200);
+        next = await runningPort();
+      }
+      if (!next) break;
+      port = next;
+    }
+  }
+  if (!res) {
+    console.log(asJson ? JSON.stringify({ rid, state: "pending" }) : `${rid} pending — run: show --await ${rid}`);
+    throw new Exit(2);
+  }
   const r = (await res.json()) as any;
   if (!res.ok) throw new Exit(1, r.error ?? `HTTP ${res.status}`);
   if (r.state === "answered") {
@@ -409,6 +495,7 @@ async function main() {
   if (cmd === "show") return showCmd(pos, flags);
   if (cmd === "gateway") return gatewayCmd(flags);
   if (cmd === "view") return viewCmd(pos);
+  if (cmd === "build-id") { console.log(BUILD_ID); return; }
   if (cmd === "install-claude-hooks") {
     try { console.log(installClaudeHooks({ shojiHome: HOME })); } catch (e) { throw new Exit(1, (e as Error).message); }
     return;

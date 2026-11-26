@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGateway, type Gateway } from "../src/gateway";
 import type { HcApi } from "../src/nudge";
+import { BUILD_ID } from "../src/build";
 
 let home: string;
 let gw: Gateway;
@@ -40,9 +41,18 @@ async function post(path: string, body: unknown) {
   return { status: res.status, json: (await res.json()) as any };
 }
 
-test("health endpoint reports ok", async () => {
+test("health endpoint reports ok, its home, build and pid", async () => {
   const res = await fetch(base + "/api/health");
-  expect(await res.json()).toEqual({ ok: true, home });
+  expect(await res.json()).toEqual({ ok: true, home, build: BUILD_ID, pid: process.pid });
+});
+
+test("the shell page carries the build it was served by, to notice a new gateway on reconnect", async () => {
+  const other = startGateway({ home, port: 0, build: "b-test-7" });
+  try {
+    expect((await (await fetch(`http://127.0.0.1:${other.port}/api/health`)).json()).build).toBe("b-test-7");
+    const html = await (await fetch(`http://127.0.0.1:${other.port}/`)).text();
+    expect(html).toContain('const BUILD = "b-test-7"');
+  } finally { other.stop(); }
 });
 
 test("a card review is pending until answered, then the waiter gets the answer", async () => {

@@ -44,7 +44,7 @@ These were learned while building and are not obvious from the code.
 - **hc shrinks a terminal to 200x120 when its last viewer detaches,** which can redraw wrapped prompts. That's why the previous space stays attached (`KEEP_PREVIOUS_SPACES = 1`) and e2e shells use `PS1='$ '`.
 - **Attach a tile only once it's laid out and sized.** Attaching at 80x24 first hard-wraps lines.
 - **macOS:** socket paths must be short (`/tmp`, see `shortTempDir`). The CI screen is 1024x679, so e2e windows are sized from the minimums. A macOS runner may never make the window active, so Chromium focus can't be asserted there.
-- **The gateway supervisor never kills a gateway it didn't start**; it waits on it instead, since killing it would break a `show --await` in progress. That let a Nov 20 gateway outlive a reinstall and serve viewer pages without the project filter; ticket 17 replaces a gateway whose build differs.
+- **The gateway supervisor waits on a gateway it didn't start only if it is the same build.** Before ticket 17 it waited on any gateway of its home, and a Nov 20 gateway outlived a reinstall and served viewer pages without the project filter. Now `/api/health` reports a build id, baked in by `scripts/build.ts` (commit, `-dirty`, build time; `dev` from source; see `src/build.ts`). The supervisor and `show` (`ensureGateway`) stop a gateway of another build, or one that reports no build: SIGTERM, then SIGKILL after 5 s, by pid. Then they start their own. The supervisor compares the gateway against the build of the binary on disk, not its own. A `show --await` in progress follows the new gateway, or exits 2 and is nudged later. Viewer pages reload when they reconnect to a gateway of a new build.
 
 ## Known issues and follow-ups
 

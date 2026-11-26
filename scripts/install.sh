@@ -51,6 +51,7 @@ if [[ "$host" == local ]]; then sh scripts/install-hc.sh "$hc_version"; else ssh
 echo "installed shoji ($target) and hc $hc_version on $host"
 run 'command -v show >/dev/null' || echo "warning: ~/.local/bin is not on PATH for non-interactive shells on $host" >&2
 if run 'test -f ~/.local/share/shoji/gateway.pid'; then
-  echo "note: a gateway is running with the previous version; restart it when no review is pending:"
-  echo "  $( [[ $host == local ]] && echo '' || echo "ssh $host ")kill \$(cat ~/.local/share/shoji/gateway.pid)"
+  # Each build has its own id (scripts/build.ts); the next `show` or gateway supervisor stops a
+  # gateway of another build and starts the new one, and open viewer pages reload on reconnect.
+  echo "note: the running gateway is the previous build; the next \`show\` (or the Shoji client's supervisor) replaces it"
 fi

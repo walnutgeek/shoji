@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
-const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_") && !k.startsWith("HC_")));
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_") && !k.startsWith("HC_") && k !== "SHOJI_BUILD_ID"));
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -43,17 +43,26 @@ function scratch() {
       if (pid) pids.add(pid);
       return pid;
     },
-    spawn(args: string[]) {
-      const p = Bun.spawn(["bun", CLI, ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    /** `build` runs it as that build (SHOJI_BUILD_ID), as if installed at another time. */
+    spawn(args: string[], build?: string) {
+      const p = Bun.spawn(["bun", CLI, ...args], { env: withBuild(env, build), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
       procs.push(p);
       return p;
     },
-    async run(args: string[]) {
-      const p = Bun.spawn(["bun", CLI, ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    /** A process that isn't the CLI (an old gateway), killed afterwards. */
+    spawnOther(cmd: string[]) {
+      const p = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+      procs.push(p);
+      return p;
+    },
+    async run(args: string[], build?: string) {
+      const p = Bun.spawn(["bun", CLI, ...args], { env: withBuild(env, build), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
       return { code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() };
     },
   };
 }
+
+const withBuild = (env: Record<string, string | undefined>, build?: string) => (build ? { ...env, SHOJI_BUILD_ID: build } : env);
 
 /** Only ever signal a pid that is still a gateway from this repo's CLI, never a recycled one. */
 function isGateway(pid: number): boolean {
@@ -180,3 +189,112 @@ test("a gateway with --port refuses a port another program holds, rather than mo
   expect(r.err).toContain(`port ${s.port} is taken`);
   expect(existsSync(join(s.home, "gateway.port"))).toBe(false);
 });
+
+// ---------------- a gateway of another build (ticket 17) ----------------
+
+/** Starts a gateway of `build` for this home on its port, as `show` would have, and returns its pid. */
+async function gatewayOf(s: ReturnType<typeof scratch>, build: string) {
+  const r = await s.run(["gateway", "--ensure"], build);
+  expect(r.code).toBe(0);
+  await until(`a gateway of build ${build}`, async () => (await health(s.port))?.build === build);
+  return until("its pid", () => s.gatewayPid());
+}
+
+test("`show` (--ensure) replaces this home's gateway of another build, on the same port", async () => {
+  const s = scratch();
+  const old = await gatewayOf(s, "b1");
+  const r = await s.run(["gateway", "--ensure"], "b2");
+  expect(r.code).toBe(0);
+  expect(Number(r.out.trim())).toBe(s.port);
+  expect((await health(s.port))?.build).toBe("b2");
+  expect(alive(old)).toBe(false);
+  expect(s.gatewayPid()).not.toBe(old);
+}, 30_000);
+
+test("`show` (--ensure) keeps this home's gateway of its own build", async () => {
+  const s = scratch();
+  const first = await gatewayOf(s, "b1");
+  const r = await s.run(["gateway", "--ensure"], "b1");
+  expect(Number(r.out.trim())).toBe(s.port);
+  expect(s.gatewayPid()).toBe(first);
+  expect(alive(first)).toBe(true);
+}, 30_000);
+
+test("a supervisor replaces a gateway of another build with its own, and waits on one of its build", async () => {
+  const s = scratch();
+  const old = await gatewayOf(s, "b1");
+  const sup = s.spawn(["gateway", "--supervise", "--port", String(s.port)], "b2");
+  const out = (async () => new Response(sup.stdout).text())();
+  const own = await until("the supervisor's gateway", async () => {
+    const pid = s.gatewayPid();
+    return pid && pid !== old && (await health(s.port))?.build === "b2" ? pid : undefined;
+  });
+  expect(alive(old)).toBe(false);
+  expect(childOf(own, sup.pid)).toBe(true);
+  sup.kill("SIGTERM");
+  await sup.exited;
+  expect(await out).toContain("build b1, not b2; replacing it");
+
+  // A gateway of the supervisor's own build is waited on, not replaced (as before ticket 17).
+  const same = await gatewayOf(s, "b3");
+  const sup3 = s.spawn(["gateway", "--supervise", "--port", String(s.port)], "b3");
+  await Bun.sleep(1500);
+  expect(s.gatewayPid()).toBe(same);
+  expect(alive(same)).toBe(true);
+  sup3.kill("SIGTERM");
+  await sup3.exited;
+}, 30_000);
+
+test("a gateway too old to report its build is replaced", async () => {
+  const s = scratch();
+  // What a gateway from before ticket 17 answers: ok and home, no build, no pid. It also wrote its
+  // port and pid files, which is how the supervisor finds and stops it.
+  const script = join(s.home, "old-gateway.ts");
+  await Bun.write(script, `
+    import { writeFileSync } from "node:fs";
+    const [home, port] = process.argv.slice(2);
+    Bun.serve({ hostname: "127.0.0.1", port: Number(port), fetch: () => Response.json({ ok: true, home }) });
+    writeFileSync(home + "/gateway.port", port);
+    writeFileSync(home + "/gateway.pid", String(process.pid));
+  `);
+  const old = s.spawnOther(["bun", script, s.home, String(s.port)]);
+  await until("the old gateway", async () => (await health(s.port))?.home === s.home);
+  expect((await health(s.port))?.build).toBeUndefined();
+
+  const sup = s.spawn(["gateway", "--supervise", "--port", String(s.port)], "b2");
+  const own = await until("the supervisor's gateway", async () => {
+    const pid = s.gatewayPid();
+    return pid && pid !== old.pid && (await health(s.port))?.build === "b2" ? pid : undefined;
+  });
+  expect(childOf(own, sup.pid)).toBe(true);
+  await old.exited;
+  sup.kill("SIGTERM");
+  await sup.exited;
+}, 30_000);
+
+test("a `show --await` waiting while its gateway is replaced follows the new gateway and gets the answer", async () => {
+  const s = scratch();
+  await gatewayOf(s, "b1");
+  const card = { title: "Pick", options: [{ key: "A", label: "one" }, { key: "B", label: "two" }] };
+  const created = (await (await fetch(`http://127.0.0.1:${s.port}/api/artifacts`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "card", project: "p", slug: "pick", review: true, payload: card }),
+  })).json()) as any;
+  const waiting = s.spawn(["show", "--await", created.rid, "--timeout", "20"], "b1");
+  const result = (async () => ({ code: await waiting.exited, out: await new Response(waiting.stdout).text() }))();
+  await Bun.sleep(500);
+
+  // The reinstall: the next `show` replaces the gateway.
+  expect((await s.run(["gateway", "--ensure"], "b2")).code).toBe(0);
+  expect((await health(s.port))?.build).toBe("b2");
+  s.gatewayPid();
+  const res = await fetch(`http://127.0.0.1:${s.port}/api/reviews/${created.rid}/answer`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pick: "B" }),
+  });
+  expect(res.status).toBe(200);
+  const r = await result;
+  expect(r.code).toBe(0);
+  expect(r.out).toContain(`${created.rid} answered: B (two)`);
+  // The waiting `show` (old build) didn't replace the new gateway back.
+  expect((await health(s.port))?.build).toBe("b2");
+}, 30_000);

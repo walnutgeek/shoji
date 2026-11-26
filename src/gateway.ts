@@ -4,6 +4,7 @@ import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } f
 import { renderCard, validateCard } from "./templates/card";
 import { renderDiff, validateDiff } from "./templates/diff";
 import { SHELL_HTML } from "./viewer/shell";
+import { BUILD_ID } from "./build";
 import { hcBin, hcRunner, herdrBin, herdrRunner, nudge, nudgeHc, validHcTarget, validTarget, type HcApi, type HerdrRun } from "./nudge";
 
 export interface Gateway {
@@ -36,8 +37,11 @@ type Event = { type: "artifact"; artifact: ArtifactMeta } | { type: "review"; re
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 
-export function startGateway(opts: { home: string; port: number; hostname?: string; nudge?: NudgeOptions | false }): Gateway {
+export function startGateway(opts: { home: string; port: number; hostname?: string; nudge?: NudgeOptions | false; build?: string }): Gateway {
   const store = new Store(opts.home);
+  const build = opts.build ?? BUILD_ID;
+  // The page knows which build served it, so after a reconnect it can tell a replaced gateway.
+  const shellHtml = SHELL_HTML.replace("const BUILD = null;", `const BUILD = ${JSON.stringify(build)};`);
   const nudgeOpts = opts.nudge === false ? undefined : {
     run: opts.nudge?.run ?? herdrRunner(herdrBin()),
     hc: opts.nudge?.hc ?? hcRunner(hcBin()),
@@ -194,9 +198,10 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     async fetch(req) {
       const url = new URL(req.url);
       const p = url.pathname;
-      if (p === "/") return new Response(SHELL_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
-      // `home` tells a gateway starting up whether the one already on its port shares its store.
-      if (p === "/api/health") return json({ ok: true, home: opts.home });
+      if (p === "/") return new Response(shellHtml, { headers: { "content-type": "text/html; charset=utf-8" } });
+      // `home` tells a gateway starting up whether the one already on its port shares its store;
+      // `build` whether it runs the same code (see build.ts), and `pid` which process to stop if not.
+      if (p === "/api/health") return json({ ok: true, home: opts.home, build, pid: process.pid });
       if (p === "/api/artifacts" && req.method === "POST") return create(await req.json().catch(() => null) as CreateBody);
       // `?project=` lists one project's only: a space's viewer tile shows its own project.
       const project = url.searchParams.get("project");
