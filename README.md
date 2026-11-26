@@ -13,6 +13,17 @@ shoji view <ssh-host|local>           # on your laptop: SSH tunnel + isolated Ch
 
 Agents learn the rest from the `shoji-kit` skill and `show help`.
 
+## Client (step 2)
+
+The Electron client runs from the repo. Install the box first (`scripts/install.sh <box>`, which also puts hc and the status hooks there), then:
+
+```sh
+cd client
+bun install                    # once: the client has its own packages
+bun run dev                    # hc on this machine
+SHOJI_BOX=<ssh-host> bun run dev   # or a box over ssh
+```
+
 ## Develop
 
 Tooling is pinned in `mise.toml` (Bun).
