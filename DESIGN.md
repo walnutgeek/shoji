@@ -1,6 +1,6 @@
 # Shoji — Design
 
-Status: agreed design (2026-11-15). Step 1 is built, and step 2 is specified in [docs/slice-2-spec.md](./docs/slice-2-spec.md). Terms are defined in [GLOSSARY.md](./GLOSSARY.md); key decisions are recorded in [docs/adr/](./docs/adr/).
+Status: agreed design (2026-11-15). Step 1 is built. Step 2 is built and in trial: spec in [docs/slice-2-spec.md](./docs/slice-2-spec.md), state and follow-ups in [docs/slice-2-status.md](./docs/slice-2-status.md). Terms are defined in [GLOSSARY.md](./GLOSSARY.md); key decisions are recorded in [docs/adr/](./docs/adr/).
 
 ## Why
 

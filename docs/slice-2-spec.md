@@ -1,6 +1,6 @@
 # Step 2 spec: the client shell
 
-Status: agreed (2026-11-24). Part of [DESIGN.md](../DESIGN.md) build step 2. Terms are defined in [GLOSSARY.md](../GLOSSARY.md). It builds on [step 1](./slice-1-spec.md), whose gateway, `show` CLI and viewer page stay as they are.
+Status: agreed (2026-11-24), built (2026-11-25); what exists, findings and follow-ups are in [slice-2-status.md](./slice-2-status.md). Part of [DESIGN.md](../DESIGN.md) build step 2. Terms are defined in [GLOSSARY.md](../GLOSSARY.md). It builds on [step 1](./slice-1-spec.md), whose gateway, `show` CLI and viewer page stay as they are.
 
 **Question this step answers:** can Shoji replace herdr for a full workday?
 
