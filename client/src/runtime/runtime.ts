@@ -166,6 +166,8 @@ export type BoxEvent =
   | { type: "removed"; address: TerminalAddress }
   | { type: "size"; address: TerminalAddress; size: Size }
   | { type: "title"; address: TerminalAddress; title: string }
+  /** What runs in its foreground changed: a command started or ended at its shell's prompt. */
+  | { type: "foreground"; address: TerminalAddress; foreground: Foreground | null }
   /** The program reported a new status (OSC 7501), or null: cleared, or its program ended. */
   | { type: "status"; address: TerminalAddress; status: ProgramStatus | null }
   /** A doc changed: read it again. */

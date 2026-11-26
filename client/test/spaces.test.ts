@@ -185,7 +185,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const space = await box.createSpace({ dir: project("viewer"), agent: "claude" });
     const [agent, viewer] = space.tiles;
     expect(space.tiles).toHaveLength(2);
-    expect(viewer).toEqual({ id: expect.any(String), type: "viewer", terminal: null, order: 1, pinned: false, address: null, status: { state: "live" }, agentStatus: null, parent: null });
+    expect(viewer).toEqual({ id: expect.any(String), type: "viewer", terminal: null, order: 1, pinned: false, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null });
     // A viewer of its own, next to the shell: nothing runs on the box for it.
     const shell = await box.addShell(space.id, { after: agent!.id });
     const before = box.spaces()[0]!.tiles.length;
@@ -288,6 +288,13 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const a = await rt.attach(shell.address!, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
     a.input("sleep 300\r");
     await expect.poll(() => box.closeCheck(shell.id)).toEqual({ ask: true, program: "sleep" });
+    // The tile names it too, kept current from the box's events (its label: `shell · sleep`).
+    const program = () => box.spaces()[0]!.tiles.find((t) => t.id === shell.id)?.program;
+    await expect.poll(program).toBe("sleep");
+    a.input("\x03");
+    await expect.poll(program).toBeNull();
+    a.input("sleep 300\r");
+    await expect.poll(program).toBe("sleep");
 
     await box.closeTile(shell.id);
     expect(await rt.get(shell.address!)).toBeNull();

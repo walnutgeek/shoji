@@ -22,6 +22,7 @@ import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { AGENT_KINDS, spaceName } from "../space/doc";
+import { stripLabel, tileLabel } from "../space/label";
 import type { AgentKind, BoxLink, BoxState, ShojiApi, SpaceView, TileStatus, TileView, UnplacedView } from "../shared/api";
 
 declare global {
@@ -422,7 +423,7 @@ function renderStrip(): void {
         title: (shown ? "Visible" : "Folded: click to unfold") + (status ? ` · ${statusTitle(tile, status)}` : ""),
       },
       el("span", { class: "sdot", "data-status": status ?? "" }),
-      `${tile.parent ? "↳ " : ""}${tile.type}${tile.terminal ? ` ${tile.terminal}` : ""}${tile.pinned ? " ·pinned" : ""}`,
+      `${tile.parent ? "↳ " : ""}${stripLabel(tile)}`,
     );
     if (tile.parent) b.dataset.parent = tile.parent;
     if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
@@ -844,7 +845,7 @@ function update(tile: TileView, t: TileUi): void {
     t.el.dataset.state = "live";
     return;
   }
-  t.label.textContent = tile.type + (tile.pinned ? " · pinned" : "") + (parent ? ` · from ${parent.terminal}` : "");
+  t.label.textContent = tileLabel(tile, parent?.terminal);
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
