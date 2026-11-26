@@ -136,9 +136,11 @@ test("a shell whose program exited stays as a tile showing the exit status", asy
 
 test("close asks first while a program other than the shell runs, then ends the terminal", async () => {
   const shell = tileOf("shell");
+  await expect(shell.locator("header > span").first()).toHaveText("shell");
   await typeInto(shell, "sleep 300\n");
-  // hc samples the foreground about twice a second: give it a few samples to see `sleep`.
-  await page.waitForTimeout(1500);
+  // The header and strip name what runs in the shell, from hc's foreground events.
+  await expect(shell.locator("header > span").first()).toHaveText("shell · sleep");
+  await expect(page.getByTestId("strip-tile").filter({ hasText: "shell · sleep" })).toHaveCount(1);
   await shell.getByTestId("close").click();
   await expect(shell.getByTestId("confirm")).toContainText("sleep is still running");
   await shell.getByTestId("cancel-close").click();

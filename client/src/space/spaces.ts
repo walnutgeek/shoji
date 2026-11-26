@@ -9,6 +9,7 @@ import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } f
 import { DocConflict } from "../runtime/runtime";
 import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
 import { GATEWAY_TERMINAL } from "./gateway";
+import { programOf } from "./label";
 import { completeDir, resolveProject } from "./project";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
@@ -31,6 +32,8 @@ export interface TileView {
    * attached or not.
    */
   agentStatus: ProgramStatus | null;
+  /** What runs in its terminal's foreground, unless that is its own shell at the prompt (`programOf`); kept current from the box's events. */
+  program: string | null;
   /** The tile whose terminal started this one's (an agent's sub-agent, dev server, ...), in any space; null for none. */
   parent: string | null;
 }
@@ -70,8 +73,6 @@ export type CloseCheck = { ask: false } | { ask: true; program: string };
 const DEFAULT_AGENTS: Record<AgentKind, string[]> = { claude: ["claude"], pi: ["pi"] };
 /** Terminals Shoji runs for itself, never tiles nor unplaced: the gateway (`gateway.ts`). */
 export const OWN_TERMINALS: ReadonlySet<string> = new Set([GATEWAY_TERMINAL]);
-/** A shell sitting at its prompt: closing its tile needs no yes. */
-const SHELLS = new Set(["bash", "zsh", "sh", "dash", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh"]);
 /** A write retried this many times without winning gives up. */
 const MAX_WRITES = 50;
 
@@ -145,6 +146,12 @@ export class BoxSpaces {
             const t = s.terminals.get(e.address);
             if (!t) return;
             s.terminals.set(e.address, { ...t, status: e.status });
+          } else if (e.type === "foreground") {
+            const t = s.terminals.get(e.address);
+            if (!t || t.state === "finished") return;
+            const next = { ...t, foreground: e.foreground };
+            s.terminals.set(e.address, next);
+            if (programOf(next) === programOf(t)) return; // nothing a tile shows changed
           } else if (e.type === "removed") s.terminals.delete(e.address);
           else return;
           s.changed();
@@ -318,9 +325,9 @@ export class BoxSpaces {
     if (!t || t.state === "finished") return { ask: false };
     // A shell at its prompt is its own foreground. A tile an agent started may run its program
     // directly (a dev server): that is its own foreground too, but not a shell.
-    const shellIdle = t.foreground === null || (t.foreground.pid === t.pid && SHELLS.has(t.foreground.name));
-    if (tile.type === "shell" && shellIdle) return { ask: false };
-    return { ask: true, program: t.foreground?.name ?? tile.type };
+    const program = programOf(t);
+    if (tile.type === "shell" && !program) return { ask: false };
+    return { ask: true, program: program ?? t.foreground?.name ?? tile.type };
   }
 
   /** Ends the tile's terminal (a viewer tile has none) and removes the tile. Doesn't ask: see `closeCheck`. */
@@ -467,11 +474,11 @@ export class BoxSpaces {
   }
 
   private view(tile: Tile, byTerminal?: Map<TerminalAddress, string>): TileView {
-    if (!isTerminalTile(tile)) return { ...tile, terminal: null, address: null, status: { state: "live" }, agentStatus: null, parent: null };
+    if (!isTerminalTile(tile)) return { ...tile, terminal: null, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null };
     const address = this.address(tile);
     const t = this.terminals.get(address);
     const tiles = byTerminal ?? this.tilesByTerminal();
-    return { ...tile, address, status: statusOf(t), agentStatus: t?.status ?? null, parent: (t?.parent && tiles.get(t.parent)) || null };
+    return { ...tile, address, status: statusOf(t), agentStatus: t?.status ?? null, program: programOf(t), parent: (t?.parent && tiles.get(t.parent)) || null };
   }
 
   /** Each terminal tile's id, by its terminal's address. */

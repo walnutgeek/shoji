@@ -11,6 +11,7 @@ import type {
   BoxRuntime,
   Doc,
   ExecResult,
+  Foreground,
   LinkState,
   ProgramStatus,
   RunOptions,
@@ -194,7 +195,7 @@ export class HcBoxRuntime implements BoxRuntime {
       state: t.state === "finished" ? "finished" : "live",
       size: { cols: t.cols, rows: t.rows },
       pid: typeof t.pid === "number" ? t.pid : null,
-      foreground: t.foreground && typeof t.foreground.pid === "number" ? { pid: t.foreground.pid, name: String(t.foreground.name) } : null,
+      foreground: foreground(t.foreground),
       reason: typeof t.reason === "string" ? t.reason : null,
       exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
       status: programStatus(t.status),
@@ -423,6 +424,8 @@ class Watcher {
         return typeof data.title === "string" ? { type: "title", address, title: data.title } : null;
       case "status":
         return { type: "status", address, status: programStatus(data.status) };
+      case "foreground":
+        return { type: "foreground", address, foreground: foreground(p.data) };
       default:
         return null;
     }
@@ -472,6 +475,11 @@ function programStatus(s: unknown): ProgramStatus | null {
   if (!isRecord(s) || typeof s.state !== "string") return null;
   const text = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
   return { state: s.state, app: text(s.app), kind: text(s.kind), message: text(s.msg) };
+}
+
+/** hc's foreground (its process group leader: `{pid, name, argv, cwd}`), as `{pid, name}`; null when unknown. */
+function foreground(f: unknown): Foreground | null {
+  return isRecord(f) && typeof f.pid === "number" ? { pid: f.pid, name: String(f.name) } : null;
 }
 
 function base64Text(b64: string): string {
