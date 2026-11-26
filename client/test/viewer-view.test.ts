@@ -32,7 +32,7 @@ describe("the viewer tile", () => {
     expect(viewBounds({ x: 100, y: 50, width: 700, height: 400 }, 0.8)).toEqual({ x: 80, y: 40, width: 560, height: 320 });
   });
 
-  test("its keys go through the same key map: Ctrl+Space and the next key are Shoji's, the rest is the page's", () => {
+  test("its keys go through the same key map: Ctrl+B and the next key are Shoji's, the rest is the page's", () => {
     let s: KeyState = idle();
     const feed = (i: ViewInput) => {
       const k = keyPressOf(i);
@@ -42,12 +42,12 @@ describe("the viewer tile", () => {
       return r.outcome;
     };
     expect(feed(key("a", "KeyA"))).toEqual({ type: "pass", consume: false });
-    expect(feed(key(" ", "Space", { control: true }))).toMatchObject({ type: "armed", consume: true });
-    expect(feed({ ...key(" ", "Space", { control: true }), type: "keyUp" })).toBeNull();
+    expect(feed(key("b", "KeyB", { control: true }))).toMatchObject({ type: "armed", consume: true });
+    expect(feed({ ...key("b", "KeyB", { control: true }), type: "keyUp" })).toBeNull();
     expect(feed(key("Control", "ControlLeft", { control: true }))).toMatchObject({ type: "waiting", consume: true });
     expect(feed(key("h", "KeyH", { control: true }))).toEqual({ type: "command", consume: true, command: { type: "focus", dir: "left" } });
     expect(feed(key("h", "KeyH"))).toEqual({ type: "pass", consume: false });
-    expect(feed(key(" ", "Space", { control: true }))).toMatchObject({ consume: true });
+    expect(feed(key("b", "KeyB", { control: true }))).toMatchObject({ consume: true });
     expect(feed(key("q", "KeyQ"))).toMatchObject({ type: "unknown", consume: true });
     expect(feed(key("x", "KeyX", { isComposing: true }))).toEqual({ type: "pass", consume: false });
   });

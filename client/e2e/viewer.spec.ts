@@ -3,7 +3,7 @@
 // prints the answer. The gateway is this repo's `shoji gateway --supervise`, run by the client as
 // `shoji-gateway` on the scratch hc, with a temp SHOJI_HOME and a free port (never 7717). `show`
 // in the shell is this repo's CLI too, found first on the terminals' PATH. Then: the viewer tile
-// keeps Ctrl+Space working while it has the keyboard, follows the layout (fold, unfold, a new
+// keeps Ctrl+B working while it has the keyboard, follows the layout (fold, unfold, a new
 // tile, a resize, a space switch), and each viewer tile has its own session.
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -194,7 +194,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await viewerPage.screenshot({ path: test.info().outputPath("answered-viewer.png") });
 });
 
-test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its page; other keys do", async () => {
+test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page; other keys do", async () => {
   // Make the window the OS's key window if it can be, so Chromium's own focus is checked too.
   const key = await app.evaluate(({ app, BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]!;
@@ -206,8 +206,8 @@ test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its p
   await inViewer(ids.viewer, `window.__keys = []; addEventListener("keydown", (e) => __keys.push(e.key), true); 0`);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
-  // Ctrl+Space ? shows the help over the tiles: the view steps aside; Esc (here) closes it.
-  await keyInViewer(ids.viewer, "Space", ["control"]);
+  // Ctrl+B ? shows the help over the tiles: the view steps aside; Esc (here) closes it.
+  await keyInViewer(ids.viewer, "b", ["control"]);
   await expect(page.getByTestId("keys")).toBeVisible();
   await keyInViewer(ids.viewer, "?", ["shift"]);
   await expect(page.getByTestId("help")).toBeVisible();
@@ -219,9 +219,9 @@ test("with the viewer focused, Ctrl+Space keys are Shoji's and never reach its p
 
   // A key that is no command goes to the page; the prefix and its key never do.
   await keyInViewer(ids.viewer, "q");
-  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "h", ["control"]);
-  // Ctrl+Space h: focus to the tile on the left (the shell, used last), and the keyboard with it.
+  // Ctrl+B h: focus to the tile on the left (the shell, used last), and the keyboard with it.
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.shell);
   await expect.poll(async () => { const v = await view(ids.viewer); return [v?.keyboard, v?.focused]; }).toEqual([false, false]);
   expect(await inViewer(ids.viewer, `__keys`)).toEqual(["q"]);
@@ -233,7 +233,7 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
   // Focus it with a click in its page, then fold it with its keys: the view is hidden.
   await clickInViewer(ids.viewer, 300, 10);
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
-  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "f");
   await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([ids.viewer]);
   await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
@@ -249,9 +249,9 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2.4));
   await expectOnBody(ids.viewer);
 
-  // Ctrl+Space v, from the viewer: a second viewer tile, stacked under it (no room beside).
+  // Ctrl+B v, from the viewer: a second viewer tile, stacked under it (no room beside).
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
-  await keyInViewer(ids.viewer, "Space", ["control"]);
+  await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "v");
   await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(2);
   ids.viewer2 = (await page.locator(`${SHOWN_TILES}[data-type=viewer]`).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).find((i) => i !== ids.viewer)!;

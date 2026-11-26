@@ -4,7 +4,7 @@
 // adapter; a finished one shows its last screen and exit status. Only the shown space's tiles and
 // those of the space used just before it stay attached (`src/space/attachment.ts`). The engine's state is this client's own (saved per box through
 // `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
-// Shoji's own commands are Ctrl+Space keys (`src/keys/keymap.ts`), handled before xterm sees them.
+// Shoji's own commands are Ctrl+B keys (`src/keys/keymap.ts`), handled before xterm sees them.
 // A tile an agent started (`hc run` from its terminal) is placed next to that agent by rules 6 and
 // 7: visible if it fits, else folded with a badge, never folding anything or taking focus. The
 // sidebar lists the box's unplaced terminals, which you add to the shown space from there.
@@ -442,7 +442,7 @@ function userUnfold(id: string): void {
   commit(unfold(layout, layoutTiles(), s, id, Date.now()));
 }
 
-/** You fold a tile (its header's fold button, or Ctrl+Space f). */
+/** You fold a tile (its header's fold button, or Ctrl+B f). */
 function userFold(id: string): void {
   commit(fold(layout, id));
 }
@@ -485,7 +485,7 @@ function renderBar(space: SpaceView | null): void {
   bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
 }
 
-// --- Sidebar: the box's spaces, in the box's order (the order Ctrl+Space 1–9 follow) ----------------
+// --- Sidebar: the box's spaces, in the box's order (the order Ctrl+B 1–9 follow) --------------------
 
 interface EntryUi {
   li: HTMLElement;
@@ -567,7 +567,7 @@ function placeTerminal(terminal: string): void {
 
 function makeEntry(id: string): EntryUi {
   const name = el("span", { class: "name", "data-testid": "space-name" });
-  const num = el("span", { class: "num", title: "Ctrl+Space and this number" });
+  const num = el("span", { class: "num", title: "Ctrl+B and this number" });
   const remove = el("button", { class: "remove", "data-testid": "space-remove", title: "Remove space", type: "button" }, "×");
   const sub = el("span", { class: "sub" });
   // The space's most urgent agent status.
@@ -597,7 +597,7 @@ function makeEntry(id: string): EntryUi {
   return e;
 }
 
-/** Shows a space, as Ctrl+Space n/p/1–9 do; the keyboard goes back to its focused tile. */
+/** Shows a space, as Ctrl+B n/p/1–9 do; the keyboard goes back to its focused tile. */
 function selectSpace(id: string): void {
   chosenSpace = id;
   appliedFocus = null;
@@ -879,7 +879,7 @@ function activate(tile: TileView, t: TermUi): void {
   }
 }
 
-// --- Keys: Ctrl+Space, then one key (src/keys/keymap.ts) ------------------------------------------
+// --- Keys: Ctrl+B, then one key (src/keys/keymap.ts) ----------------------------------------------
 
 let keys: KeyState = idle();
 // Capture on the window runs before xterm's own listener on its textarea: a consumed key is
@@ -922,8 +922,8 @@ function hint(text: string, ms = 2500): void {
 }
 
 function showOutcome(o: Outcome): void {
-  if (o.type === "armed" || o.type === "waiting") hint("Ctrl+Space … (? for keys, Esc to cancel)", 0);
-  else if (o.type === "unknown") hint(`Ctrl+Space ${o.key}: no such key (Ctrl+Space ? lists them)`);
+  if (o.type === "armed" || o.type === "waiting") hint("Ctrl+B … (? for keys, Esc to cancel)", 0);
+  else if (o.type === "unknown") hint(`Ctrl+B ${o.key}: no such key (Ctrl+B ? lists them)`);
   else hint("");
 }
 
@@ -1023,7 +1023,7 @@ function openFind(id: string, t: TermUi): void {
 
 function openHelp(): void {
   const rows = BINDINGS.map((b) => el("tr", {}, el("td", { class: "keys" }, b.keys.length > 2 ? `${b.keys[0]}–${b.keys[b.keys.length - 1]}` : b.keys.join("  ")), el("td", {}, b.help)));
-  help.replaceChildren(el("h2", {}, "Ctrl+Space, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
+  help.replaceChildren(el("h2", {}, "Ctrl+B, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
   help.hidden = false;
   // The help is shown over the tiles: viewer views (over this page) step aside, and the keyboard comes here for Esc.
   placeViewers();

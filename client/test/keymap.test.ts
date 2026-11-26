@@ -1,10 +1,10 @@
-// The Ctrl+Space prefix and its one-key commands: a pure state machine from key presses to
+// The Ctrl+B prefix and its one-key commands: a pure state machine from key presses to
 // commands, deciding for every key whether it may reach the terminal. No DOM.
 import { describe, expect, test } from "vitest";
 import { BINDINGS, idle, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
 
 const key = (k: string, mods: Partial<Omit<KeyPress, "key">> = {}): KeyPress => ({ key: k, code: mods.code ?? "", ctrl: false, alt: false, shift: false, meta: false, ...mods });
-const PREFIX = key(" ", { code: "Space", ctrl: true });
+const PREFIX = key("b", { code: "KeyB", ctrl: true });
 
 /** Presses keys in order from idle; returns each outcome and the state at the end. */
 function run(...keys: KeyPress[]) {
@@ -23,14 +23,14 @@ const cmd = (k: KeyPress): Command | null => {
 };
 
 describe("the prefix", () => {
-  test("Ctrl+Space arms the prefix and never reaches the terminal", () => {
+  test("Ctrl+B arms the prefix and never reaches the terminal", () => {
     const { out, state } = run(PREFIX);
     expect(out[0]).toEqual({ type: "armed", consume: true });
     expect(state.armed).toBe(true);
   });
 
   test("without the prefix, keys reach the terminal untouched", () => {
-    for (const k of [key("f"), key("x"), key("?", { shift: true }), key("Escape"), key("c", { ctrl: true }), key(" ", { code: "Space" }), key("1")]) {
+    for (const k of [key("f"), key("x"), key("?", { shift: true }), key("Escape"), key("c", { ctrl: true }), key(" ", { code: "Space" }), key("b", { code: "KeyB" }), key("1")]) {
       expect(run(k).out[0]).toEqual({ type: "pass", consume: false });
     }
   });
@@ -42,9 +42,9 @@ describe("the prefix", () => {
     expect(state.armed).toBe(false);
   });
 
-  test("pressing the prefix twice sends one literal Ctrl+Space (NUL) and disarms", () => {
+  test("pressing the prefix twice sends one literal Ctrl+B (\\x02) and disarms", () => {
     const { out, state } = run(PREFIX, PREFIX);
-    expect(out[1]).toEqual({ type: "command", consume: true, command: { type: "literal", data: "\x00" } });
+    expect(out[1]).toEqual({ type: "command", consume: true, command: { type: "literal", data: "\x02" } });
     expect(state.armed).toBe(false);
   });
 
@@ -84,14 +84,26 @@ describe("the prefix", () => {
     expect(s).toEqual({ armed: true });
   });
 
-  test("Ctrl+Space with Alt, Shift or Meta is not the prefix", () => {
-    for (const k of [key(" ", { code: "Space", ctrl: true, alt: true }), key(" ", { code: "Space", ctrl: true, meta: true }), key(" ", { code: "Space", ctrl: true, shift: true })]) {
+  test("Ctrl+B with Alt, Shift or Meta is not the prefix", () => {
+    for (const k of [key("b", { code: "KeyB", ctrl: true, alt: true }), key("b", { code: "KeyB", ctrl: true, meta: true }), key("B", { code: "KeyB", ctrl: true, shift: true })]) {
       expect(run(k).out[0]!.type).toBe("pass");
     }
   });
 
   test("the prefix is recognised by its physical key, whatever the layout reports as its character", () => {
-    expect(run(key("Unidentified", { code: "Space", ctrl: true })).out[0]!.type).toBe("armed");
+    expect(run(key("и", { code: "KeyB", ctrl: true })).out[0]!.type).toBe("armed");
+    expect(run(key("b", { code: "KeyX", ctrl: true })).out[0]!.type).toBe("pass");
+  });
+
+  test("Ctrl+Space is no longer the prefix: it reaches the terminal", () => {
+    const { out, state } = run(key(" ", { code: "Space", ctrl: true }), key("f"));
+    expect(out).toEqual([{ type: "pass", consume: false }, { type: "pass", consume: false }]);
+    expect(state.armed).toBe(false);
+  });
+
+  test("Ctrl+B then Ctrl+B, holding Ctrl throughout, is the literal; a plain b after the prefix is no command", () => {
+    expect(cmd(PREFIX)).toEqual({ type: "literal", data: "\x02" });
+    expect(after(key("b", { code: "KeyB" }))).toMatchObject({ type: "unknown", key: "b" });
   });
 });
 
@@ -135,7 +147,7 @@ describe("the commands", () => {
     expect(cmd(key("?", { shift: true }))).toEqual({ type: "help" });
   });
 
-  test("holding Ctrl on the second key is the same command (Ctrl+Space, Ctrl+f folds)", () => {
+  test("holding Ctrl on the second key is the same command (Ctrl+B, Ctrl+f folds)", () => {
     expect(cmd(key("f", { ctrl: true }))).toEqual({ type: "fold" });
     expect(cmd(key("l", { ctrl: true }))).toEqual({ type: "focus", dir: "right" });
     expect(cmd(key("1", { ctrl: true }))).toEqual({ type: "space", to: 1 });
@@ -145,7 +157,7 @@ describe("the commands", () => {
     const keys = BINDINGS.flatMap((b) => b.keys);
     expect(new Set(keys).size).toBe(keys.length);
     for (const b of BINDINGS) expect(b.help.length).toBeGreaterThan(0);
-    expect(keys).toEqual(expect.arrayContaining(["h", "ArrowLeft", "a", "s", "v", "f", "u", "t", "x", "n", "p", "1", "9", "/", "?", "Ctrl+Space"]));
+    expect(keys).toEqual(expect.arrayContaining(["h", "ArrowLeft", "a", "s", "v", "f", "u", "t", "x", "n", "p", "1", "9", "/", "?", "Ctrl+B"]));
   });
 });
 
