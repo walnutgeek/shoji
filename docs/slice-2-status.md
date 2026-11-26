@@ -8,7 +8,7 @@ Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md)
 |---|---|---|
 | hc pin and install | `mise.toml` `HC_VERSION` (0.1.21), `scripts/install-hc.sh` | `scripts/install.sh <box>` installs shoji, hc, the claude hooks and the pi extension |
 | hc adapter | `client/src/runtime/` (`runtime.ts` interface, `hc/` implementation, `connect.ts`) | Only `runtime/` knows hc; everything else uses the interface (ADR 0001) |
-| Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json` |
+| Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json`, plus `.boxes.json` (the box list, collapse, new-space dirs; ticket 18) |
 | Layout engine | `client/src/layout/` | Pure TS, 7 rules from DESIGN.md; numbers in `limits.ts` |
 | Keys | `client/src/keys/keymap.ts` | `Ctrl+B` then one key; `Ctrl+B ?` lists them |
 | Renderer, main process | `client/src/renderer/`, `client/src/main/` | Viewer tiles are `WebContentsView`s (`main/viewers.ts`) |
@@ -16,19 +16,19 @@ Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md)
 | Gateway in hc | `client/src/space/gateway.ts`, `shoji gateway --supervise` in `src/cli.ts` | Terminal `shoji-gateway`, port 7717 forwarded on the same ssh |
 | Nudge over hc | `src/nudge.ts`, `src/gateway.ts` | Waits for idle or done via `herdr-core events`, then `herdr-core send` |
 
-Run it: see the README's "Client (step 2)" section. `SHOJI_BOX` defaults to `local`; `SHOJI_BOX=oma` goes over ssh.
+Run it: see the README's "Client (step 2)" section. One window reaches several boxes (ticket 18): the list is the one remembered (+ box, × in the sidebar), else `local`; `SHOJI_BOX=local,oma` sets it for one run.
 
 ### Client environment variables
 
 | Variable | Meaning |
 |---|---|
-| `SHOJI_BOX` | ssh host of the box, or `local` (default) |
+| `SHOJI_BOX` | comma list of boxes, each an ssh host or `local`; overrides (and never rewrites) the remembered list. Unset: the remembered list, else `local` |
 | `SHOJI_SSH` | ssh binary to use (tests use a fake) |
 | `SHOJI_HC`, `SHOJI_HC_HOME`, `SHOJI_HC_KEEP` | hc binary, scratch hc home, keep a scratch core running (tests and local dev) |
 | `SHOJI_AGENTS` | JSON override for how agent kinds are started |
 | `SHOJI_CONFIG_DIR` | where per-client state goes (default `~/.config/shoji`) |
 | `SHOJI_GATEWAY=off` | don't start the gateway terminal (most e2e specs) |
-| `SHOJI_GATEWAY_PORT`, `SHOJI_GATEWAY_LOCAL_PORT` | gateway port on the box (7717), local forward port (random per run by default) |
+| `SHOJI_GATEWAY_PORT`, `SHOJI_GATEWAY_LOCAL_PORT` | gateway port on each box (7717), local forward port of the first ssh box (random per run by default; other ssh boxes always random) |
 | `SHOJI_SPACE_VIEWER=off` | new spaces get no viewer tile |
 
 ## Findings worth keeping
@@ -61,7 +61,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Window popups over a viewer tile are hidden under the view (the key help is handled).
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
 - Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
-- One client reaches one box. Ticket 18 adds several.
+- One window reaches several boxes (ticket 18). A box down at startup lists no spaces until it answers (last known names are kept only within a run).
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - claude and pi must be on the PATH of the hc core's environment, or agent tiles fail to start.
@@ -73,7 +73,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 **Code quality (judgement calls from the review)**
 - Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client).
 - e2e helpers copied between specs (`prefix`, `createSpace`, `spaceOf`); move them into `e2e/app.ts`.
-- `client/src/renderer/main.ts` (~1,140 lines) mixes sidebar, tiles, search, keys, viewer and status; split it before step 3 adds to it.
+- `client/src/renderer/main.ts` (~990 lines; the sidebar moved to `sidebar.ts` in ticket 18) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
 - `client/src/main/index.ts` knows hc details (path, `server stop`) that belong behind the adapter.
 - Two Linux CI flakes: the root viewer test's Chromium launch, and the window sizing in `e2e/agents.spec.ts`.
 

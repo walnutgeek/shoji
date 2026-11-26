@@ -10,7 +10,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -51,7 +51,7 @@ test.afterAll(async () => {
   }
 });
 
-const spaces = (): Promise<SpaceView[]> => page.evaluate(async () => (await window.shoji.spaces.state()).spaces);
+const spaces = (): Promise<SpaceView[]> => page.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
 const spaceOf = async (project: string) => (await spaces()).find((s) => s.project === project)!;
 const layout = () => page.evaluate(() => window.shojiLayout());
 const tile = (id: string) => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
@@ -72,6 +72,7 @@ async function agentRuns(tileId: string, cmd: string): Promise<void> {
 }
 
 async function createSpace(path: string): Promise<SpaceView> {
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(path);
   await page.getByTestId("create-space").click();
   await expect.poll(async () => (await spaces()).some((s) => s.dir === path)).toBe(true);

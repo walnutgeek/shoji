@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit, SHOWN_TILES } from "./app";
+import { launchApp, openNewSpace, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit, SHOWN_TILES } from "./app";
 
 
 const hc = findHc();
@@ -60,6 +60,7 @@ test("tiles are at least their minimum width in real cells: agent 90 columns, sh
   const est = await minimums();
   await zoomToFit(app, page, Math.ceil(row(est, 3) * 1.05), Math.ceil(est.height * 2.5));
 
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("create-space").click();
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);

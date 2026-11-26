@@ -117,6 +117,11 @@ export class Viewers {
     );
   }
 
+  /** Every view's tile, for the e2e tests. */
+  tiles(): string[] {
+    return [...this.views.keys()];
+  }
+
   /** The view's page, for the e2e tests. */
   contents(tileId: string): WebContents | undefined {
     return this.views.get(tileId)?.view.webContents;

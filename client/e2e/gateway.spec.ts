@@ -84,7 +84,7 @@ test("offline at startup the window shows reconnecting; once the box answers, it
   await expect(banner).toBeHidden();
 
   // The forwarded port, as the renderer (ticket 12's viewer tile) gets it.
-  const link = (await page.evaluate(() => window.shoji.box.link())) as BoxLink;
+  const link = (await page.evaluate(() => window.shoji.box.link("devbox"))) as BoxLink;
   expect(link).toMatchObject({ box: "devbox", link: "connected", problem: null });
   const lp = link.gatewayPort!;
   expect(lp).toBeGreaterThan(0);
@@ -108,7 +108,7 @@ test("offline at startup the window shows reconnecting; once the box answers, it
   const calls = ssh.calls();
   expect(calls.length).toBeGreaterThanOrEqual(3);
   for (const c of calls) expect(c.args).toEqual(forward);
-  expect((await page.evaluate(() => window.shoji.box.link())).gatewayPort).toBe(lp);
+  expect((await page.evaluate(() => window.shoji.box.link("devbox"))).gatewayPort).toBe(lp);
   // Reconnecting started no second gateway terminal.
   expect((await gateways(rt)).map((t) => t.address)).toEqual([g!.address]);
 });

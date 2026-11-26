@@ -9,7 +9,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -65,6 +65,7 @@ test("prefix + s makes a new shell tile next to the focused one and focuses it; 
   // Room for the agent and one shell side by side, and for two tiles stacked.
   const est = await minimums(page);
   await zoomToFit(app, page, Math.ceil(row(est, 1) * 1.05), Math.ceil(est.height * 2.6));
+  await openNewSpace(page);
   await page.getByTestId("space-dir").fill(projectDir);
   await page.getByTestId("create-space").click();
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);

@@ -10,7 +10,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, Size } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -48,7 +48,7 @@ test.afterAll(async () => {
 const entries = (p: Page = page) => p.getByTestId("space");
 const entry = (project: string, p: Page = page) => p.locator("[data-testid=space]", { hasText: project });
 const selected = (p: Page = page) => p.locator("[data-testid=space][data-selected=true]");
-const state = (p: Page = page): Promise<SpaceView[]> => p.evaluate(async () => (await window.shoji.spaces.state()).spaces);
+const state = (p: Page = page): Promise<SpaceView[]> => p.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
 const spaceOf = async (project: string) => (await state()).find((s) => s.project === project)!;
 /** Tile ids the window's main process holds an attachment for. */
 const attached = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached().sort());
@@ -61,6 +61,7 @@ async function prefix(key: string): Promise<void> {
 }
 
 async function createSpace(p: Page, path: string, agent: "claude" | "pi"): Promise<void> {
+  await openNewSpace(p);
   await p.getByTestId("space-dir").fill(path);
   await p.getByTestId("space-agent").selectOption(agent);
   await p.getByTestId("create-space").click();
@@ -73,6 +74,7 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   await expect(page.getByTestId("unplaced")).toBeAttached(); // ticket 10's place in the sidebar
 
   // Completion from the box: directories only (alpine-notes is one, so it is offered too).
+  await openNewSpace(page);
   const input = page.getByTestId("space-dir");
   await input.fill(`${root}/alp`);
   const options = page.locator("#space-dir-options option");

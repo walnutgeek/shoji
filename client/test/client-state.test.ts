@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { clientStatePath, configDir, loadClientState, saveClientState } from "../src/main/client-state";
+import { clientStatePath, configDir, loadClientState, loadPrefs, prefsPath, saveClientState, savePrefs } from "../src/main/client-state";
 import { emptyLayout } from "../src/layout/engine";
 
 const dirs: string[] = [];
@@ -67,5 +67,26 @@ describe("per-client layout state", () => {
     saveClientState(base, "box", { s1: emptyLayout() });
     expect(existsSync(clientStatePath(base, "box") + ".tmp")).toBe(false);
     expect(loadClientState(base, "box")).toEqual({ s1: emptyLayout() });
+  });
+});
+
+describe("per-client prefs (ticket 18): the boxes, collapse and new-space directories", () => {
+  test("round-trip in <base>/.boxes.json, a name no box's own file can have", () => {
+    const base = temp();
+    const prefs = { boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" } };
+    savePrefs(base, prefs);
+    expect(prefsPath(base)).toBe(join(base, ".boxes.json"));
+    expect(loadPrefs(base)).toEqual(prefs);
+    for (const box of [".boxes", ".boxes.json", "..boxes"]) expect(clientStatePath(base, box)).not.toBe(prefsPath(base));
+    expect(existsSync(prefsPath(base) + ".tmp")).toBe(false);
+  });
+
+  test("a missing or broken file is nothing remembered: boxes null (so local), nothing collapsed", () => {
+    const base = temp();
+    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {} });
+    savePrefs(base, { boxes: [], collapsed: [], lastDir: {} });
+    expect(loadPrefs(base).boxes).toEqual([]);
+    writeFileSync(prefsPath(base), "{oops");
+    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {} });
   });
 });
