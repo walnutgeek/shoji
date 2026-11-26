@@ -1,6 +1,6 @@
 # Step 2 status: where we are
 
-Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done) and `14` (the trial, for you). Read this file first when you pick up step 2 or start step 3.
+Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box). Read this file first when you pick up step 2 or start step 3.
 
 ## What exists
 
@@ -44,7 +44,7 @@ These were learned while building and are not obvious from the code.
 - **hc shrinks a terminal to 200x120 when its last viewer detaches,** which can redraw wrapped prompts. That's why the previous space stays attached (`KEEP_PREVIOUS_SPACES = 1`) and e2e shells use `PS1='$ '`.
 - **Attach a tile only once it's laid out and sized.** Attaching at 80x24 first hard-wraps lines.
 - **macOS:** socket paths must be short (`/tmp`, see `shortTempDir`). The CI screen is 1024x679, so e2e windows are sized from the minimums. A macOS runner may never make the window active, so Chromium focus can't be asserted there.
-- **The gateway supervisor never kills a gateway it didn't start**; it waits on it instead, since killing it would break a `show --await` in progress.
+- **The gateway supervisor never kills a gateway it didn't start**; it waits on it instead, since killing it would break a `show --await` in progress. That let a Nov 20 gateway outlive a reinstall and serve viewer pages without the project filter; ticket 17 replaces a gateway whose build differs.
 
 ## Known issues and follow-ups
 
@@ -60,7 +60,9 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - The viewer page is cramped at 640 px (its sidebar stacks over the card). Its layout is step 3.
 - Window popups over a viewer tile are hidden under the view (the key help is handled).
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
-- The macOS `Ctrl+Space` may be taken by the input-source switcher (System Settings → Keyboard → Shortcuts → Input Sources).
+- The macOS `Ctrl+Space` may be taken by the input-source switcher (System Settings → Keyboard → Shortcuts → Input Sources). Ticket 15 moves the prefix to `Ctrl+B`.
+- One client reaches one box. Ticket 18 adds several.
+- Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - claude and pi must be on the PATH of the hc core's environment, or agent tiles fail to start.
 
