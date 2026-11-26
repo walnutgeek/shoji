@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } from "./store";
 import { renderCard, validateCard } from "./templates/card";
 import { renderDiff, validateDiff } from "./templates/diff";
-import { SHELL_HTML } from "./viewer/shell";
+import { shellHtml } from "./viewer/shell";
 import { BUILD_ID } from "./build";
 import { hcBin, hcRunner, herdrBin, herdrRunner, nudge, nudgeHc, validHcTarget, validTarget, type HcApi, type HerdrRun } from "./nudge";
 
@@ -41,7 +41,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
   const store = new Store(opts.home);
   const build = opts.build ?? BUILD_ID;
   // The page knows which build served it, so after a reconnect it can tell a replaced gateway.
-  const shellHtml = SHELL_HTML.replace("const BUILD = null;", `const BUILD = ${JSON.stringify(build)};`);
+  const shellPage = shellHtml(build);
   const nudgeOpts = opts.nudge === false ? undefined : {
     run: opts.nudge?.run ?? herdrRunner(herdrBin()),
     hc: opts.nudge?.hc ?? hcRunner(hcBin()),
@@ -198,7 +198,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     async fetch(req) {
       const url = new URL(req.url);
       const p = url.pathname;
-      if (p === "/") return new Response(shellHtml, { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (p === "/") return new Response(shellPage, { headers: { "content-type": "text/html; charset=utf-8" } });
       // `home` tells a gateway starting up whether the one already on its port shares its store;
       // `build` whether it runs the same code (see build.ts), and `pid` which process to stop if not.
       if (p === "/api/health") return json({ ok: true, home: opts.home, build, pid: process.pid });

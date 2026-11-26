@@ -2,19 +2,24 @@
 // chevron, the box's name, its line's dot, its most urgent agent status (shown collapsed too),
 // and "+ new space", which opens the new space form under it (one form at a time; completion
 // runs on that box). A collapsed box shows "N spaces"; a box that's down says "reconnecting…" and
-// greys its spaces, which stay listed with their last known names. Under the header: the box's
+// greys its spaces, which stay listed with their last known names (remembered across runs, so
+// also for a box that is down at startup). Under the header: the box's
 // spaces (numbered across the spaces you can see, as Ctrl+B 1–9 counts them), then its unplaced
 // terminals. "+ box" at the bottom adds a box; the × on a header forgets one on this client.
 import { AGENT_KINDS, spaceName } from "../space/doc";
-import { boxUrgency, defaultDir, refKey } from "../space/box-set";
-import type { Shown } from "../space/attention";
+import { defaultDir, refKey } from "../space/box-set";
+import { mostUrgent, type Shown } from "../space/attention";
 import type { AgentKind, BoxApi, BoxLink, BoxState, SpacesApi, SpaceView, TileStatus, UnplacedView } from "../shared/api";
 
-/** A box as the sidebar shows it. `state` is its last known one (kept while it's down); null before it first answered. */
+/**
+ * A box as the sidebar shows it. `state` is its last known one (kept while it's down); null before
+ * it first answered this run. `spaces`: the state's, else those known from an earlier run (no tiles).
+ */
 export interface SidebarBox {
   box: string;
   link: BoxLink | null;
   state: BoxState | null;
+  spaces: readonly SpaceView[];
   collapsed: boolean;
 }
 
@@ -103,7 +108,7 @@ export class Sidebar {
       const ui = this.boxUis.get(b.box) ?? this.makeBox(b.box);
       if (this.boxList.children[i] !== ui.section) this.boxList.insertBefore(ui.section, this.boxList.children[i] ?? null);
       this.renderBox(b, ui);
-      for (const s of b.state?.spaces ?? []) goneEntries.delete(refKey(b.box, s.id));
+      for (const s of b.spaces) goneEntries.delete(refKey(b.box, s.id));
     });
     for (const box of goneBoxes) {
       if (this.formBox === box) this.closeForm();
@@ -123,7 +128,7 @@ export class Sidebar {
   renderStatus(): void {
     for (const b of this.model.boxes) {
       const shown: (Shown | null)[] = [];
-      for (const s of b.state?.spaces ?? []) {
+      for (const s of b.spaces) {
         const st = this.host.spaceStatus(b.box, s);
         shown.push(st.shown);
         const e = this.entries.get(refKey(b.box, s.id));
@@ -135,7 +140,7 @@ export class Sidebar {
       }
       const ui = this.boxUis.get(b.box);
       if (!ui) continue;
-      const agg = boxUrgency(shown);
+      const agg = mostUrgent(shown);
       ui.agg.dataset.status = agg ?? "";
       ui.agg.title = agg ? `Most urgent on ${b.box}: ${agg}` : "";
     }
@@ -150,7 +155,7 @@ export class Sidebar {
     ui.plus.setAttribute("aria-expanded", "true");
     for (const [other, o] of this.boxUis) if (other !== box) o.plus.setAttribute("aria-expanded", "false");
     ui.section.querySelector(".box")!.after(this.form.el);
-    this.form.open(box, defaultDir(this.model.lastDir[box], b.state?.spaces ?? []));
+    this.form.open(box, defaultDir(this.model.lastDir[box], b.spaces));
   }
 
   closeForm(): void {
@@ -161,7 +166,9 @@ export class Sidebar {
 
   private renderBox(b: SidebarBox, ui: BoxUi): void {
     const down = b.link?.link === "reconnecting";
-    const spaces = b.state?.spaces ?? [];
+    const spaces = b.spaces;
+    // Greyed while down, and while only known from an earlier run (not reached yet).
+    const offline = down || !b.state;
     ui.section.dataset.collapsed = String(b.collapsed);
     ui.section.dataset.link = b.link?.link ?? "";
     ui.chev.textContent = b.collapsed ? "▸" : "▾";
@@ -187,7 +194,7 @@ export class Sidebar {
       if (this.renaming !== key) e.name.textContent = spaceName(s);
       e.sub.textContent = s.name ? `${s.agent} · ${s.project}` : s.agent;
       e.root.title = `${b.box}: ${s.dir}`;
-      e.root.dataset.offline = String(down);
+      e.root.dataset.offline = String(offline);
       e.root.dataset.selected = String(key === this.model.shown);
       if (key === this.model.shown) e.root.setAttribute("aria-current", "true");
       else e.root.removeAttribute("aria-current");

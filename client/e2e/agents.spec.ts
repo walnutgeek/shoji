@@ -2,7 +2,6 @@
 // that runs each line the test types into it (from the test's own line to the box, so the window's
 // focus is left alone) as a shell command, the way an agent's tool runs `hc run`. Rule 6: its tile
 // opens next to it if it fits, else folded with a badge, folding nothing; rule 7: focus stays.
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -10,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -44,9 +43,7 @@ test.afterAll(async () => {
   rt?.close();
   await app?.close();
   if (dir) {
-    try {
-      execFileSync(hcPath, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc(hcPath, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -71,12 +68,9 @@ async function agentRuns(tileId: string, cmd: string): Promise<void> {
   a.input(`${cmd}\r`);
 }
 
-async function createSpace(path: string): Promise<SpaceView> {
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(path);
-  await page.getByTestId("create-space").click();
-  await expect.poll(async () => (await spaces()).some((s) => s.dir === path)).toBe(true);
-  const s = (await spaces()).find((x) => x.dir === path)!;
+/** A new space, once its agent tile is shown. */
+async function newSpace(path: string): Promise<SpaceView> {
+  const s = await createSpace(page, path);
   await expect(tile(s.tiles[0]!.id)).toBeVisible();
   return s;
 }
@@ -86,7 +80,7 @@ let shell: string;
 let child: string;
 
 test("an `hc run` from the agent tile opens a tile next to it, visible since it fits; focus stays on your shell", async () => {
-  const alpha = await createSpace(join(root, "alpha"));
+  const alpha = await newSpace(join(root, "alpha"));
   agent = alpha.tiles[0]!.id;
   await page.getByTestId("add-shell").click();
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(2);
@@ -156,7 +150,7 @@ test("an agent's tile in a space you aren't looking at badges that space; it lan
   await inStrip(badged).click();
   await expect.poll(async () => (await layout()).badged).toEqual([]);
   const before = await layout();
-  await createSpace(join(root, "beta"));
+  await newSpace(join(root, "beta"));
   await expect(entry("beta")).toHaveAttribute("data-selected", "true");
   const flag = entry("alpha").getByTestId("space-badge");
   await expect(flag).toHaveAttribute("data-badged", "false");

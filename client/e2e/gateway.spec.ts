@@ -13,7 +13,7 @@ import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
 import { GATEWAY_TERMINAL } from "../src/space/gateway";
 import type { BoxLink } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
-import { launchApp, ready } from "./app";
+import { launchApp, ready, stopHc } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -50,10 +50,8 @@ test.afterAll(async () => {
   rt?.close();
   const pidFile = join(gatewayHome, "gateway.pid");
   const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
-  try {
-    // Ends every terminal: the supervisor and its gateway go with theirs.
-    execFileSync((hc as { path: string }).path, ["server", "stop"], { env, stdio: "ignore", timeout: 10_000 });
-  } catch {}
+  // Ends every terminal: the supervisor and its gateway go with theirs.
+  stopHc((hc as { path: string }).path, env);
   ssh?.cleanup();
   // In case the gateway outlived its terminal: only if the pid is still this repo's gateway.
   try {

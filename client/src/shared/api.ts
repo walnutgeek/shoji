@@ -7,11 +7,12 @@
 import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind } from "../space/doc";
+import type { KnownSpace } from "../space/box-set";
 import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 
-export type { AgentKind, ClientLayout, CloseCheck, Outcome, Rect, SpaceView, UnplacedView };
+export type { AgentKind, ClientLayout, CloseCheck, KnownSpace, Outcome, Rect, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -43,6 +44,11 @@ export interface BoxList {
   collapsed: string[];
   /** Per box: where the new space form starts (the parent of the last space made there from here). */
   lastDir: Record<string, string>;
+  /**
+   * Per box: its spaces as last seen by this client (this run or an earlier one). The sidebar
+   * lists them greyed until the box's state comes in, so a box down at startup still shows them.
+   */
+  known: Record<string, KnownSpace[]>;
 }
 
 export interface BoxApi {

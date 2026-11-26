@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startGateway, type Gateway } from "../src/gateway";
 import type { HcApi } from "../src/nudge";
 import { BUILD_ID } from "../src/build";
+import { shellHtml } from "../src/viewer/shell";
 
 let home: string;
 let gw: Gateway;
@@ -53,6 +54,13 @@ test("the shell page carries the build it was served by, to notice a new gateway
     const html = await (await fetch(`http://127.0.0.1:${other.port}/`)).text();
     expect(html).toContain('const BUILD = "b-test-7"');
   } finally { other.stop(); }
+});
+
+test("the build goes into the page's script as a literal that can't end it", () => {
+  expect(shellHtml(null)).toContain("const BUILD = null;");
+  const page = shellHtml("x</script><b>");
+  expect(page).toContain('const BUILD = "x\\u003c/script>\\u003cb>";');
+  expect(page.match(/<\/script>/g)).toHaveLength(1);
 });
 
 test("a card review is pending until answered, then the waiter gets the answer", async () => {

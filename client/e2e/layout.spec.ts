@@ -2,14 +2,12 @@
 // least recently used unpinned tile when the window shrinks (terminal output not counting as use),
 // the strip, unfolding from it, and this client's layout kept across a restart in its own config
 // dir. Same setup as tile.spec.ts: scratch local hc, stand-in agent, headless ozone or xvfb.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit, SHOWN_TILES } from "./app";
-
+import { launchApp, minimums as minimumsOf, row, screen as screenOf, setMainSize, typeInto as typeIn, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -33,9 +31,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close();
   if (dir) {
-    try {
-      execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -60,9 +56,7 @@ test("tiles are at least their minimum width in real cells: agent 90 columns, sh
   const est = await minimums();
   await zoomToFit(app, page, Math.ceil(row(est, 3) * 1.05), Math.ceil(est.height * 2.5));
 
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(projectDir);
-  await page.getByTestId("create-space").click();
+  await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await page.locator(SHOWN_TILES).getAttribute("data-tile-id")) ?? "";
   ids.s1 = await addShell();

@@ -1,8 +1,11 @@
 // Launching the built client for e2e tests, on a scratch local hc, with its own config dir (the
 // per-client layout is saved there, never in the real ~/.config).
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
-import { _electron as electron, type ElectronApplication, type Locator, type Page } from "@playwright/test";
+import { scratchHcEnv } from "../src/runtime/connect";
+import type { AgentKind, SpaceView } from "../src/shared/api";
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 
 export interface Launched {
   app: ElectronApplication;
@@ -208,6 +211,42 @@ export async function openNewSpace(page: Page, box?: string): Promise<void> {
   if ((await form.isVisible()) && (box === undefined || on === box)) return;
   await header.getByTestId("new-space-open").click();
   await form.waitFor({ state: "visible" });
+}
+
+/** Fills in the new space form under `box` (the first box by default) and submits it, without waiting for the space. */
+export async function submitNewSpace(page: Page, path: string, opts: { box?: string; agent?: AgentKind } = {}): Promise<void> {
+  await openNewSpace(page, opts.box);
+  await page.getByTestId("space-dir").fill(path);
+  if (opts.agent) await page.getByTestId("space-agent").selectOption(opts.agent);
+  await page.getByTestId("create-space").click();
+}
+
+/** Creates a space from the form on `box` (default `local`, the first box in single-box specs) and gives it once the box lists it. */
+export async function createSpace(page: Page, path: string, opts: { box?: string; agent?: AgentKind } = {}): Promise<SpaceView> {
+  const box = opts.box ?? "local";
+  const spaces = () => page.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
+  const before = (await spaces()).length;
+  await submitNewSpace(page, path, opts);
+  await expect.poll(async () => (await spaces()).length).toBe(before + 1);
+  return (await spaces()).at(-1)!;
+}
+
+/** The prefix (`Ctrl+B`), then `key`. */
+export async function prefix(page: Page, key: string): Promise<void> {
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press(key);
+}
+
+/** The environment of the scratch hc `launchApp` runs for the local box, under the test's `dir`. */
+export const appHcEnv = (dir: string): NodeJS.ProcessEnv => scratchHcEnv(process.env, join(dir, "hc"));
+
+/** Stops each scratch hc (by its environment), ignoring one that isn't running. */
+export function stopHc(hc: string, ...envs: NodeJS.ProcessEnv[]): void {
+  for (const env of envs) {
+    try {
+      execFileSync(hc, ["server", "stop"], { env, stdio: "ignore", timeout: 10_000 });
+    } catch {}
+  }
 }
 
 /** Room for the agent and `shells` shell columns side by side, exactly. */

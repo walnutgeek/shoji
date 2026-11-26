@@ -2,7 +2,6 @@
 // strip, and per space in the sidebar (most urgent wins), live from hc's events; `done` means a turn
 // ended while you weren't looking, and reads idle once you look. The agent is a stand-in that
 // reports whatever state the test types into it (from its own line to the box, not the window).
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -10,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, SHOWN_TILES, zoomToFit, setMainSize } from "./app";
+import { launchApp, minimums, row, SHOWN_TILES, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -46,9 +45,7 @@ test.afterAll(async () => {
   rt?.close();
   await app?.close();
   if (dir) {
-    try {
-      execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -86,23 +83,8 @@ async function focusWindow(): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.hasFocus()), { message: "the window never got the focus" }).toBe(true);
 }
 
-async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+b");
-  await page.keyboard.press(key);
-}
-
-async function createSpace(path: string): Promise<SpaceView> {
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(path);
-  await page.getByTestId("space-agent").selectOption("claude");
-  const before = (await spaces()).length;
-  await page.getByTestId("create-space").click();
-  await expect.poll(async () => (await spaces()).length).toBe(before + 1);
-  return (await spaces()).at(-1)!;
-}
-
 test("an agent's status shows on its tile, in the strip and on its space, and follows it live", async () => {
-  const alpha = await createSpace(join(root, "alpha"));
+  const alpha = await createSpace(page, join(root, "alpha"), { agent: "claude" });
   const agent = alpha.tiles[0]!.id;
   await expect(onTile(agent)).toHaveAttribute("data-status", "idle");
   await expect(inStrip(agent)).toHaveAttribute("data-status", "idle");
@@ -116,7 +98,7 @@ test("an agent's status shows on its tile, in the strip and on its space, and fo
 
   // A plain shell says nothing, and the space follows its agents.
   await tile(agent).locator(".term").click();
-  await prefix("s");
+  await prefix(page, "s");
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(2);
   const shell = (await spaceOf("alpha")).tiles[1]!.id;
   await expect(tile(shell)).toBeVisible();
@@ -137,7 +119,7 @@ test("a space shows its most urgent agent: blocked over working; and status keep
   const alpha = await spaceOf("alpha");
   const agent = alpha.tiles[0]!.id;
   await tile(agent).locator(".term").click();
-  await prefix("a");
+  await prefix(page, "a");
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(3);
   const second = (await spaceOf("alpha")).tiles.find((t) => t.type === "agent" && t.id !== agent)!.id;
   await expect(inStrip(second)).toHaveAttribute("data-status", "idle");
@@ -147,7 +129,7 @@ test("a space shows its most urgent agent: blocked over working; and status keep
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "working");
 
   // Beta is shown now; alpha's tiles are another space's, and its status still arrives.
-  await createSpace(join(root, "beta"));
+  await createSpace(page, join(root, "beta"), { agent: "claude" });
   await expect(page.locator("[data-testid=space][data-selected=true]")).toContainText("beta");
   await expect(dotOf("beta")).toHaveAttribute("data-status", "idle");
   await report(second, "blocked", "approve Edit");

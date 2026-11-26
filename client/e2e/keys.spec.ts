@@ -2,14 +2,13 @@
 // close, search, help and spaces, and that nothing typed after the prefix reaches the terminal
 // except the literal Ctrl+B you ask for. Same setup as layout.spec.ts: scratch local hc,
 // stand-in agent, headless ozone or xvfb, sizes derived from what the window actually got.
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES, createSpace, prefix, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -31,9 +30,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close();
   if (dir) {
-    try {
-      execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -48,15 +45,11 @@ const keyboardIn = () => page.evaluate(() => (document.activeElement?.closest("[
 const screen = (id: string) => screenOf(page, tile(id));
 
 /** Ctrl+B, then one key. */
-async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+b");
-  await page.keyboard.press(key);
-}
 
 /** Runs a key command that adds a tile, and returns the new tile's id. */
 async function added(key: string): Promise<string> {
   const before = new Set(await tileIds());
-  await prefix(key);
+  await prefix(page, key);
   await expect.poll(async () => (await tileIds()).filter((i) => !before.has(i))).toHaveLength(1);
   return (await tileIds()).find((i) => !before.has(i))!;
 }
@@ -65,9 +58,7 @@ test("prefix + s makes a new shell tile next to the focused one and focuses it; 
   // Room for the agent and one shell side by side, and for two tiles stacked.
   const est = await minimums(page);
   await zoomToFit(app, page, Math.ceil(row(est, 1) * 1.05), Math.ceil(est.height * 2.6));
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(projectDir);
-  await page.getByTestId("create-space").click();
+  await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await tileIds())[0]!;
   await expect.poll(focused).toBe(ids.agent);
@@ -84,33 +75,33 @@ test("prefix + s makes a new shell tile next to the focused one and focuses it; 
 });
 
 test("prefix + h j k l and the arrows move focus to the neighbouring tile, keyboard included", async () => {
-  await prefix("k");
+  await prefix(page, "k");
   await expect.poll(focused).toBe(ids.s1);
   await expect.poll(keyboardIn).toBe(ids.s1);
-  await prefix("h");
+  await prefix(page, "h");
   await expect.poll(focused).toBe(ids.agent);
   await expect.poll(keyboardIn).toBe(ids.agent);
   // Back right: to the tile beside the agent you used last (s1, not s2).
-  await prefix("ArrowRight");
+  await prefix(page, "ArrowRight");
   await expect.poll(focused).toBe(ids.s1);
-  await prefix("j");
+  await prefix(page, "j");
   await expect.poll(focused).toBe(ids.s2);
   // At an edge nothing moves.
-  await prefix("ArrowDown");
-  await prefix("l");
+  await prefix(page, "ArrowDown");
+  await prefix(page, "l");
   await page.waitForTimeout(200);
   expect(await focused()).toBe(ids.s2);
   await expect.poll(keyboardIn).toBe(ids.s2);
 });
 
 test("prefix + f folds the focused tile, and prefix + u unfolds it again", async () => {
-  await prefix("f");
+  await prefix(page, "f");
   await expect(stripItem(ids.s2)).toHaveAttribute("data-state", "folded");
   await expect(tile(ids.s2)).toBeHidden();
   // Focus goes to the visible tile used last.
   await expect.poll(focused).toBe(ids.s1);
   await expect.poll(keyboardIn).toBe(ids.s1);
-  await prefix("u");
+  await prefix(page, "u");
   await expect(stripItem(ids.s2)).toHaveAttribute("data-state", "visible");
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.s1, ids.s2]], focus: ids.s2 });
   await expect.poll(keyboardIn).toBe(ids.s2);
@@ -120,15 +111,15 @@ test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Esca
   // The shell reads three bytes, unbuffered, and prints them.
   await page.keyboard.type("stty -icanon min 1; head -c 3 | od -An -c; stty icanon\n");
   await page.waitForTimeout(500);
-  await prefix("Control+b"); // the literal: \x02
-  await prefix("q"); // no such command
+  await prefix(page, "Control+b"); // the literal: \x02
+  await prefix(page, "q"); // no such command
   await expect(page.getByTestId("keys")).toContainText("q");
   await page.keyboard.press("Control+b");
   await page.keyboard.press("Escape"); // cancels
   // Pin the tile and unpin it again: commands, and the strip shows the shared flag.
-  await prefix("t");
+  await prefix(page, "t");
   await expect(stripItem(ids.s2)).toContainText("pinned");
-  await prefix("t");
+  await prefix(page, "t");
   await expect(stripItem(ids.s2)).not.toContainText("pinned");
   await page.keyboard.type("ab");
   // od shows exactly 002 (Ctrl+B), a, b: nothing else was read.
@@ -140,7 +131,7 @@ test("prefix + / searches the focused terminal: the find bar selects the match, 
   await page.keyboard.type("echo needle-$((6*7))\n");
   await expect.poll(() => screen(ids.s2)).toMatch(/^needle-42$/m);
   const before = (await screen(ids.s2)).split("needle-42").length;
-  await prefix("/");
+  await prefix(page, "/");
   const find = tile(ids.s2).getByTestId("find");
   await expect(find).toBeVisible();
   await expect(find).toBeFocused();
@@ -163,13 +154,13 @@ test("prefix + v makes a viewer tile next to the focused one, which prefix + x c
   // Its page's view (this spec runs no gateway, so the page itself doesn't load); closing ends it.
   const views = () => app.evaluate(() => Object.keys((globalThis as unknown as { shojiViewers: () => object }).shojiViewers()));
   await expect.poll(views).toEqual([viewer]);
-  await prefix("x");
+  await prefix(page, "x");
   await expect(tile(viewer)).toHaveCount(0);
   await expect.poll(views).toEqual([]);
   expect((await tileIds()).length).toBe(n);
   await expect.poll(focused).toBe(ids.s2);
   await expect.poll(keyboardIn).toBe(ids.s2);
-  await prefix("?");
+  await prefix(page, "?");
   const help = page.getByTestId("help");
   await expect(help).toBeVisible();
   await expect(help).toContainText("fold the focused tile");
@@ -185,7 +176,7 @@ test("prefix + a makes a new agent tile; prefix + x on it asks first, and on an 
   await expect.poll(focused).toBe(ids.agent2);
   await expect(tile(ids.agent2)).toHaveAttribute("data-type", "agent");
   await expect.poll(() => screen(ids.agent2)).toContain(`stand-in-agent-in-${projectDir}`);
-  await prefix("x");
+  await prefix(page, "x");
   await expect(tile(ids.agent2).getByTestId("confirm")).toBeVisible();
   await tile(ids.agent2).getByTestId("cancel-close").click();
   await expect(tile(ids.agent2)).toBeVisible();
@@ -194,7 +185,7 @@ test("prefix + a makes a new agent tile; prefix + x on it asks first, and on an 
   if ((await layout()).folded.includes(ids.s1)) await stripItem(ids.s1).click();
   else await tile(ids.s1).locator(".term").click();
   await expect.poll(focused).toBe(ids.s1);
-  await prefix("x");
+  await prefix(page, "x");
   await expect(tile(ids.s1)).toHaveCount(0);
   await expect(stripItem(ids.s1)).toHaveCount(0);
 });
@@ -214,23 +205,23 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   const bar = page.getByTestId("bar");
   await expect(bar).toContainText("keys-project");
   const first = await layout();
-  await prefix("n");
+  await prefix(page, "n");
   await expect(bar).toContainText("other-project");
   // The shown tiles (the first space's stay mounted, hidden: it is the space used last).
   const shown = page.locator(`${SHOWN_TILES}:visible`);
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("data-type", "agent");
   await expect.poll(async () => screen((await shown.getAttribute("data-tile-id"))!)).toContain("second-space");
-  await prefix("1");
+  await prefix(page, "1");
   await expect(bar).toContainText("keys-project");
   // The first space comes back as this client left it.
   await expect.poll(async () => (await layout()).columns).toEqual(first.columns);
   await expect.poll(focused).toBe(first.focus);
   for (const id of first.columns.flat()) await expect(tile(id)).toBeVisible();
-  await prefix("p"); // wraps around to the last
+  await prefix(page, "p"); // wraps around to the last
   await expect(bar).toContainText("other-project");
-  await prefix("2"); // already shown: nothing changes
+  await prefix(page, "2"); // already shown: nothing changes
   await expect(bar).toContainText("other-project");
-  await prefix("9"); // no ninth space
+  await prefix(page, "9"); // no ninth space
   await expect(bar).toContainText("other-project");
 });

@@ -9,11 +9,11 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { freeLocalPort, scratchHcEnv } from "../src/runtime/connect";
+import { freeLocalPort } from "../src/runtime/connect";
 import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit } from "./app";
+import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -71,10 +71,8 @@ test.afterAll(async () => {
   if (!dir) return;
   const pidFile = join(gatewayHome, "gateway.pid");
   const pid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
-  try {
-    // Ends every terminal: the supervisor and its gateway go with theirs.
-    execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-  } catch {}
+  // Ends every terminal: the supervisor and its gateway go with theirs.
+  stopHc((hc as { path: string }).path, appHcEnv(dir));
   // In case the gateway outlived its terminal: only if the pid is still this repo's gateway.
   try {
     if (pid && execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(`${CLI} gateway`)) process.kill(pid, "SIGKILL");
@@ -145,9 +143,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await zoomToFit(app, page, Math.ceil((est.agent + GAP_PX + VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
 
   // A new space opens its agent and a viewer tile.
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(projectDir);
-  await page.getByTestId("create-space").click();
+  await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
   const shown = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => [e.getAttribute("data-type"), e.getAttribute("data-tile-id")]));
   expect(shown.map(([type]) => type)).toEqual(["agent", "viewer"]);
@@ -278,9 +274,7 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
 test("another space's viewer is hidden while that space isn't shown; closing a viewer tile ends its view", async () => {
   const other = join(realpathSync(dir), "other-proj");
   mkdirSync(other);
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(other);
-  await page.getByTestId("create-space").click();
+  await createSpace(page, other);
   await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(1);
   const otherViewer = (await page.locator(`${SHOWN_TILES}[data-type=viewer]`).getAttribute("data-tile-id"))!;
   await expect.poll(async () => (await view(otherViewer))?.url, { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/?project=other-proj`);

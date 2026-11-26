@@ -1,7 +1,7 @@
 // The set of boxes one client is connected to (ticket 18), and the window state keyed by box:
 // pure, no Electron, DOM or hc.
 import { describe, expect, test } from "vitest";
-import { addBox, boxUrgency, checkBoxName, defaultDir, parseBoxList, parentDir, parsePrefs, pickShown, refKey, removeBox, splitRef, startingBoxes, visibleSpaces } from "../src/space/box-set";
+import { addBox, checkBoxName, defaultDir, knownSpaces, parseBoxList, parentDir, parsePrefs, pickShown, refKey, removeBox, splitRef, startingBoxes, visibleSpaces } from "../src/space/box-set";
 
 describe("box names and the box list", () => {
   test("SHOJI_BOX is a comma list: trimmed, empty entries and repeats dropped; unset is null", () => {
@@ -24,6 +24,7 @@ describe("box names and the box list", () => {
     expect(checkBoxName("  oma ")).toBe("oma");
     expect(checkBoxName("me@oma.lan")).toBe("me@oma.lan");
     for (const bad of ["", "  ", "a b", "-oProxyCommand=x", "a/b", "a,b", "a\nb"]) expect(() => checkBoxName(bad)).toThrow();
+    expect(() => checkBoxName("a b")).toThrow(`"a b" isn't a box name: a host from your ssh config, or local`);
   });
 
   test("boxes keep the order added; adding one twice or forgetting one not there is refused", () => {
@@ -44,9 +45,24 @@ describe("addresses", () => {
 
 describe("per-client prefs", () => {
   test("parses what was saved, dropping what doesn't fit", () => {
-    expect(parsePrefs({ schema: 1, boxes: ["local", "oma", 3], collapsed: ["oma"], lastDir: { oma: "/home/u/w/", x: 1 } })).toEqual({ boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" } });
-    expect(parsePrefs(null)).toEqual({ boxes: null, collapsed: [], lastDir: {} });
-    expect(parsePrefs({ boxes: "oma" })).toEqual({ boxes: null, collapsed: [], lastDir: {} });
+    expect(parsePrefs({ schema: 1, boxes: ["local", "oma", 3], collapsed: ["oma"], lastDir: { oma: "/home/u/w/", x: 1 } })).toEqual({ boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" }, known: {} });
+    expect(parsePrefs(null)).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
+    expect(parsePrefs({ boxes: "oma" })).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
+  });
+
+  test("each box's last known spaces: what the sidebar lists while it can't be reached", () => {
+    const s1 = { id: "s1", dir: "/w/shoji", project: "shoji", agent: "claude" };
+    const s2 = { id: "s2", dir: "/w/x", project: "x", agent: "pi", name: "Build" };
+    expect(parsePrefs({ known: { oma: [s1, s2], bad: "x", odd: [{ id: "s3" }, 4, { ...s1, agent: "vim" }] } }).known).toEqual({ oma: [s1, s2], odd: [] });
+  });
+
+  test("a box's known spaces keep only what a sidebar row needs, not tiles", () => {
+    const tiles = [{ id: "t1" }];
+    const spaces = [{ id: "s1", dir: "/w/shoji", project: "shoji", agent: "claude" as const, tiles }, { id: "s2", dir: "/w/x", project: "x", agent: "pi" as const, name: "Build", tiles }];
+    expect(knownSpaces(spaces)).toEqual([
+      { id: "s1", dir: "/w/shoji", project: "shoji", agent: "claude" },
+      { id: "s2", dir: "/w/x", project: "x", agent: "pi", name: "Build" },
+    ]);
   });
 });
 
@@ -87,10 +103,4 @@ describe("the window over several boxes", () => {
     expect(pickShown([{ box: "oma", collapsed: false, spaces: [] }], "oma/b")).toBeNull();
   });
 
-  test("a box header shows its most urgent space: blocked > done > working > idle", () => {
-    expect(boxUrgency(["idle", "done", null, "working"])).toBe("done");
-    expect(boxUrgency(["working", "blocked"])).toBe("blocked");
-    expect(boxUrgency([null])).toBeNull();
-    expect(boxUrgency([])).toBeNull();
-  });
 });

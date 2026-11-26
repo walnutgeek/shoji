@@ -2,14 +2,13 @@
 // through a fake ssh. Each box keeps its own line, doc, layout file and gateway port; the same
 // project on both is two spaces. A box that drops greys only its own spaces. Space keys count
 // the spaces you can see. "+ box" and × are remembered per client; SHOJI_BOX overrides them.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceView } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit } from "./app";
+import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -56,11 +55,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close();
   ssh?.cleanup();
-  for (const env of [scratchHcEnv(process.env, join(dir, "hc")), omaEnv]) {
-    try {
-      execFileSync(hcPath(), ["server", "stop"], { env, stdio: "ignore", timeout: 10_000 });
-    } catch {}
-  }
+  stopHc(hcPath(), appHcEnv(dir), omaEnv);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -68,20 +63,6 @@ const boxEl = (box: string, p: Page = page) => p.locator(`[data-testid=box][data
 const entry = (box: string, project: string, p: Page = page) => boxEl(box, p).locator("[data-testid=space]", { hasText: project });
 const stateOf = (box: string, p: Page = page): Promise<SpaceView[]> => p.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
 const views = () => app!.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, { url: string }> }).shojiViewers());
-
-async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+b");
-  await page.keyboard.press(key);
-}
-
-async function createOn(box: string, path: string): Promise<SpaceView> {
-  await openNewSpace(page, box);
-  const before = (await stateOf(box)).length;
-  await page.getByTestId("space-dir").fill(path);
-  await page.getByTestId("create-space").click();
-  await expect.poll(async () => (await stateOf(box)).length).toBe(before + 1);
-  return (await stateOf(box)).at(-1)!;
-}
 
 test("two boxes connect at once, each under its header; the same project on both is two spaces with their own tiles, layout and viewer", async () => {
   await expect(page.getByTestId("box")).toHaveCount(2);
@@ -102,9 +83,9 @@ test("two boxes connect at once, each under its header; the same project on both
   await page.getByTestId("cancel-space").click();
   await expect(page.getByTestId("new-space")).toBeHidden();
 
-  const l = await createOn("local", join(root, "local", "proj"));
+  const l = await createSpace(page, join(root, "local", "proj"), { box: "local" });
   await expect(page).toHaveTitle("Shoji — local · proj");
-  const o = await createOn("oma", join(root, "oma", "proj"));
+  const o = await createSpace(page, join(root, "oma", "proj"), { box: "oma" });
   await expect(page).toHaveTitle("Shoji — oma · proj");
   expect(l.project).toBe("proj");
   expect(o.project).toBe("proj");
@@ -155,7 +136,7 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await expect(boxEl("local").locator(".num")).toHaveText(["1"]);
   await expect(boxEl("oma").locator(".num")).toHaveText(["2"]);
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
-  await prefix("1");
+  await prefix(page, "1");
   await expect(page).toHaveTitle("Shoji — local · proj");
 
   await boxEl("oma").getByTestId("box-collapse").click();
@@ -165,8 +146,8 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await expect(boxEl("oma").getByTestId("new-space-open")).toBeHidden();
   await expect(boxEl("oma").getByTestId("box-status")).toHaveAttribute("data-status", "blocked");
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
-  await prefix("2");
-  await prefix("n");
+  await prefix(page, "2");
+  await prefix(page, "n");
   await expect(page).toHaveTitle("Shoji — local · proj");
   // Collapse is remembered per client.
   await expect.poll(() => JSON.parse(readFileSync(join(dir, "config", ".boxes.json"), "utf8")).collapsed).toEqual(["oma"]);
@@ -174,7 +155,7 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await boxEl("oma").getByTestId("box-collapse").click();
   await expect(boxEl("oma").getByTestId("space")).toBeVisible();
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
-  await prefix("2");
+  await prefix(page, "2");
   await expect(page).toHaveTitle("Shoji — oma · proj");
 });
 
@@ -247,4 +228,38 @@ test("+ box and × are remembered per client; SHOJI_BOX overrides the list and l
   } finally {
     await second.app.close().catch(() => {});
   }
+});
+
+test("a box that's down at startup lists its spaces greyed, by their last known names; opening one shows it reconnecting", async () => {
+  // The title names the space as the sidebar does: renamed, its name.
+  const o = (await stateOf("oma"))[0]!;
+  await page.evaluate(([id]) => window.shoji.spaces.rename("oma", id!, "Server"), [o.id]);
+  await entry("oma", "Server").click();
+  await expect(page).toHaveTitle("Shoji — oma · Server");
+  // What a sidebar row needs is remembered per client, for a later run.
+  await expect.poll(() => JSON.parse(readFileSync(join(dir, "config", ".boxes.json"), "utf8")).known?.oma).toEqual([{ id: o.id, dir: o.dir, project: "proj", agent: "claude", name: "Server" }]);
+
+  await app!.close();
+  ssh.setDown(true);
+  ({ app, page } = await launch("", { noWait: true }));
+  await expect(boxEl("local").getByTestId("box-link")).toHaveAttribute("data-link", "connected");
+  await expect(boxEl("oma").getByTestId("box-reconnecting-note")).toBeVisible({ timeout: 15_000 });
+  await expect(entry("oma", "Server")).toHaveAttribute("data-offline", "true");
+  await expect(entry("oma", "Server").getByTestId("space-name")).toHaveText("Server");
+  await expect(entry("local", "proj")).toHaveAttribute("data-offline", "false");
+  // No stale status while it's down.
+  await expect(boxEl("oma").getByTestId("box-status")).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath("oma-down-at-startup.png") });
+
+  await entry("oma", "Server").click();
+  await expect(page).toHaveTitle("Shoji — oma · Server");
+  await expect(page.getByTestId("space-reconnecting")).toContainText("Reconnecting to oma…");
+  await expect(page.getByTestId("box-reconnecting")).toContainText("Reconnecting to oma…");
+
+  ssh.setDown(false);
+  await expect(boxEl("oma").getByTestId("box-link")).toHaveAttribute("data-link", "connected", { timeout: 20_000 });
+  await expect(entry("oma", "Server")).toHaveAttribute("data-offline", "false");
+  await expect(page.getByTestId("space-reconnecting")).toBeHidden();
+  await expect(page.locator(`${SHOWN_TILES}[data-type=agent]`)).toHaveAttribute("data-box", "oma");
+  await expect(boxEl("oma").getByTestId("box-status")).toHaveAttribute("data-status", "blocked");
 });

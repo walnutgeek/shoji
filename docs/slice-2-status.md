@@ -8,7 +8,7 @@ Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md)
 |---|---|---|
 | hc pin and install | `mise.toml` `HC_VERSION` (0.1.21), `scripts/install-hc.sh` | `scripts/install.sh <box>` installs shoji, hc, the claude hooks and the pi extension |
 | hc adapter | `client/src/runtime/` (`runtime.ts` interface, `hc/` implementation, `connect.ts`) | Only `runtime/` knows hc; everything else uses the interface (ADR 0001) |
-| Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json`, plus `.boxes.json` (the box list, collapse, new-space dirs; ticket 18) |
+| Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json`, plus `.boxes.json` (the box list, collapse, new-space dirs, each box's last known spaces; ticket 18) |
 | Layout engine | `client/src/layout/` | Pure TS, 7 rules from DESIGN.md; numbers in `limits.ts` |
 | Keys | `client/src/keys/keymap.ts` | `Ctrl+B` then one key; `Ctrl+B ?` lists them |
 | Renderer, main process | `client/src/renderer/`, `client/src/main/` | Viewer tiles are `WebContentsView`s (`main/viewers.ts`) |
@@ -61,7 +61,6 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Window popups over a viewer tile are hidden under the view (the key help is handled).
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
 - Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
-- One window reaches several boxes (ticket 18). A box down at startup lists no spaces until it answers (last known names are kept only within a run).
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - claude and pi must be on the PATH of the hc core's environment, or agent tiles fail to start.
@@ -72,7 +71,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 
 **Code quality (judgement calls from the review)**
 - Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client).
-- e2e helpers copied between specs (`prefix`, `createSpace`, `spaceOf`); move them into `e2e/app.ts`.
+- e2e helpers: `prefix`, `createSpace` and the hc stop are in `e2e/app.ts` now; `spaceOf` is still per spec (each reads its own box).
 - `client/src/renderer/main.ts` (~990 lines; the sidebar moved to `sidebar.ts` in ticket 18) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
 - `client/src/main/index.ts` knows hc details (path, `server stop`) that belong behind the adapter.
 - Two Linux CI flakes: the root viewer test's Chromium launch, and the window sizing in `e2e/agents.spec.ts`.

@@ -84,6 +84,10 @@ _Avoid_: Components, widgets, library
 
 ## Machines
 
+**Box**:
+A machine a Shoji client connects to, over ssh (by a host name from your ssh config) or `local` for this one, where hc, the shared doc and the gateway run. A space's home machine is a box.
+_Avoid_: Host, server, remote
+
 **Gateway**:
 The per-machine service that serves artifacts, runs live artifacts, and collects feedback.
 _Avoid_: Artifact server, proxy, bridge

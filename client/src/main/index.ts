@@ -27,7 +27,7 @@ import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/run
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
-import { addBox, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
+import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
 import type { BoxLink, BoxList, BoxState } from "../shared/api";
 import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type ClientState } from "./client-state";
 import { parseLayout, type ClientLayout } from "../layout/engine";
@@ -70,7 +70,7 @@ class Box {
   closed = false;
 
   constructor(readonly name: string) {
-    if (name === "local") localUsed = true;
+    if (isLocal(name)) localUsed = true;
   }
 
   /**
@@ -79,7 +79,7 @@ class Box {
    */
   private transportOf(): Promise<Transport> {
     this.transport ??= (async (): Promise<Transport> => {
-      if (this.name === "local") return { kind: "local", command: localHc, env: hcEnv, gateway: { port: gatewayPort } };
+      if (isLocal(this.name)) return { kind: "local", command: localHc, env: hcEnv, gateway: { port: gatewayPort } };
       const fixed = !fixedPortTaken ? Number(process.env.SHOJI_GATEWAY_LOCAL_PORT || 0) : 0;
       fixedPortTaken = true;
       const localPort = await freeLocalPort(fixed);
@@ -117,7 +117,9 @@ class Box {
         throw new Error(`${this.name} was forgotten`);
       }
       this.now = s;
+      this.remember(s);
       s.onChange(() => {
+        this.remember(s);
         const state = this.state(s);
         for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
         keepViewers();
@@ -130,6 +132,14 @@ class Box {
       if (this.spP === sp) this.spP = null;
     });
     return sp;
+  }
+
+  /** Keeps the box's spaces as last seen, for a later run that can't reach it at startup. Written only when they change. */
+  private remember(s: BoxSpaces): void {
+    const known = knownSpaces(s.spaces());
+    if (this.closed || JSON.stringify(known) === JSON.stringify(prefs.known[this.name] ?? null)) return;
+    prefs.known[this.name] = known;
+    savePrefsNow();
   }
 
   state(s: BoxSpaces): BoxState {
@@ -177,7 +187,8 @@ function boxOf(name: string): Box {
 
 function listOf(): BoxList {
   const names = [...boxes.keys()];
-  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir };
+  const known = Object.fromEntries(names.flatMap((b) => (prefs.known[b] ? [[b, prefs.known[b]]] : [])));
+  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir, known };
 }
 
 function broadcast(channel: string, ...args: unknown[]): void {
@@ -291,6 +302,7 @@ ipcMain.handle("boxes:remove", async (_e, name: string) => {
   }
   b.close();
   prefs.collapsed = removeBox(prefs.collapsed, name);
+  delete prefs.known[name];
   keepViewers();
   listChanged();
 });

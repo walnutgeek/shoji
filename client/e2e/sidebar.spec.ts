@@ -2,7 +2,6 @@
 // agent kind), switching by click and by key, which spaces' terminals stay attached, and a second
 // client of the same box following along. Same setup as the other specs: scratch local hc,
 // stand-in agents, headless ozone or xvfb, sizes derived from what the window actually got.
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -10,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, Size } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -38,9 +37,7 @@ test.afterAll(async () => {
   rt?.close();
   await app?.close();
   if (dir) {
-    try {
-      execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -54,18 +51,6 @@ const spaceOf = async (project: string) => (await state()).find((s) => s.project
 const attached = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached().sort());
 const sizeOf = async (address: string) => (await rt.get(address))?.size;
 const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
-
-async function prefix(key: string): Promise<void> {
-  await page.keyboard.press("Control+b");
-  await page.keyboard.press(key);
-}
-
-async function createSpace(p: Page, path: string, agent: "claude" | "pi"): Promise<void> {
-  await openNewSpace(p);
-  await p.getByTestId("space-dir").fill(path);
-  await p.getByTestId("space-agent").selectOption(agent);
-  await p.getByTestId("create-space").click();
-}
 
 test("the sidebar creates spaces: a directory completed from the box, its agent kind; a missing directory is refused", async () => {
   const est = await minimums(page);
@@ -88,11 +73,11 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   await expect(input).toHaveValue(`${root}/alpha-project/`);
   await expect(input).toBeFocused();
 
-  await createSpace(page, join(root, "nowhere"), "claude");
+  await submitNewSpace(page, join(root, "nowhere"), { agent: "claude" });
   await expect(page.getByTestId("space-error")).toContainText("nowhere");
   await expect(entries()).toHaveCount(0);
 
-  await createSpace(page, join(root, "alpha-project"), "claude");
+  await createSpace(page, join(root, "alpha-project"), { agent: "claude" });
   await expect(entries()).toHaveCount(1);
   await expect(page.getByTestId("space-error")).toBeHidden();
   await expect(selected()).toContainText("alpha-project");
@@ -101,7 +86,7 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   const m = await minimums(page);
   await setMainSize(app, page, row(m, 1), Math.ceil(m.height * 2.3));
 
-  await createSpace(page, join(root, "beta-project"), "pi");
+  await createSpace(page, join(root, "beta-project"), { agent: "pi" });
   await expect(entries()).toHaveCount(2);
   // The new space is shown: its own agent kind runs in it.
   await expect(selected()).toContainText("beta-project");
@@ -129,10 +114,10 @@ test("selecting a space by click or by key switches the main area and the strip,
   // The keyboard goes back to the space's focused tile, so keys work right after a click.
   await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[data-tile-id]")?.getAttribute("data-tile-id") ?? null)).toBe(alpha.tiles[0]!.id);
 
-  await prefix("n");
+  await prefix(page, "n");
   await expect(selected()).toContainText("beta-project");
   await expect.poll(stripIds).toEqual(beta.tiles.map((t) => t.id));
-  await prefix("1");
+  await prefix(page, "1");
   await expect(selected()).toContainText("alpha-project");
   await expect.poll(stripIds).toEqual(alpha.tiles.map((t) => t.id));
   await expect(selected()).toHaveCount(1);
@@ -152,7 +137,7 @@ test("only the shown space and the one used just before it stay attached; switch
   const rows = await page.evaluate((id) => window.shojiTerms[id]!.rows, shell.id);
   expect(rows).toBeLessThan(150); // row-1 is history, not on the screen
 
-  await createSpace(page, join(root, "gamma-project"), "claude");
+  await createSpace(page, join(root, "gamma-project"), { agent: "claude" });
   await expect(selected()).toContainText("gamma-project");
   const beta = await spaceOf("beta-project");
   const gamma = await spaceOf("gamma-project");
@@ -192,7 +177,7 @@ test("a second client of the box lists the same spaces, and sees one created, re
     await expect(entries(p2)).toHaveCount(3);
     expect(await entries(p2).evaluateAll((es) => es.map((e) => e.querySelector("[data-testid=space-name]")!.textContent))).toEqual(["alpha-project", "beta-project", "gamma-project"]);
 
-    await createSpace(page, join(root, "delta-project"), "pi");
+    await createSpace(page, join(root, "delta-project"), { agent: "pi" });
     await expect(entries(p2)).toHaveCount(4);
     await expect(entry("delta-project", p2)).toContainText("pi");
     const delta = await spaceOf("delta-project");

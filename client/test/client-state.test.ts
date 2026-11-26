@@ -73,7 +73,7 @@ describe("per-client layout state", () => {
 describe("per-client prefs (ticket 18): the boxes, collapse and new-space directories", () => {
   test("round-trip in <base>/.boxes.json, a name no box's own file can have", () => {
     const base = temp();
-    const prefs = { boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" } };
+    const prefs = { boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" }, known: { oma: [{ id: "s1", dir: "/home/u/w/shoji", project: "shoji", agent: "claude" as const, name: "Build" }] } };
     savePrefs(base, prefs);
     expect(prefsPath(base)).toBe(join(base, ".boxes.json"));
     expect(loadPrefs(base)).toEqual(prefs);
@@ -83,10 +83,10 @@ describe("per-client prefs (ticket 18): the boxes, collapse and new-space direct
 
   test("a missing or broken file is nothing remembered: boxes null (so local), nothing collapsed", () => {
     const base = temp();
-    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {} });
-    savePrefs(base, { boxes: [], collapsed: [], lastDir: {} });
+    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
+    savePrefs(base, { boxes: [], collapsed: [], lastDir: {}, known: {} });
     expect(loadPrefs(base).boxes).toEqual([]);
     writeFileSync(prefsPath(base), "{oops");
-    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {} });
+    expect(loadPrefs(base)).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
   });
 });

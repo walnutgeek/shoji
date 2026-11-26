@@ -25,6 +25,7 @@ import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
+import { spaceName } from "../space/doc";
 import { stripLabel, tileLabel } from "../space/label";
 import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { el, Sidebar, statusText } from "./sidebar";
@@ -145,7 +146,7 @@ tileApi.onLink((key, state) => termUi(key)?.overlay.classList.toggle("shown", st
 
 // --- Boxes: the list, each one's line and state ---------------------------------------------------
 
-let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {} };
+let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {}, known: {} };
 /** Each box's state as last known (kept while it's down), and its line. */
 const states = new Map<string, BoxState>();
 const links = new Map<string, BoxLink>();
@@ -156,6 +157,8 @@ const loading = new Set<string>();
 // A box's line: while the shown space's box is down (also when it couldn't be reached at
 // startup, which is retried like a drop), a banner says so, and its tiles show their overlay.
 const linkBanner = document.getElementById("link")!;
+const spaceWait = el("div", { class: "reconnecting", "data-testid": "space-reconnecting", "aria-live": "polite" }, el("span", {}, ""));
+main.append(spaceWait);
 function showLink(l: BoxLink): void {
   if (!boxList.boxes.includes(l.box)) return;
   links.set(l.box, l);
@@ -168,7 +171,8 @@ function showLink(l: BoxLink): void {
   }
   renderBanner();
   placeViewers();
-  if (loaded.has(l.box)) render();
+  // Also for a box not read yet: its header and known spaces show the line.
+  render();
 }
 boxApi.onLink(showLink);
 
@@ -179,6 +183,11 @@ function renderBanner(): void {
   const l = box ? links.get(box) : undefined;
   linkBanner.hidden = !l;
   if (l) linkBanner.textContent = `Reconnecting to ${l.box}…${l.problem ? ` (${l.problem})` : ""}`;
+  // A space known only from an earlier run (its box not reached yet) has no tiles to show their
+  // own overlays: the main area shows one for it.
+  const waiting = space && spaceBox && !states.has(spaceBox) ? spaceBox : null;
+  spaceWait.classList.toggle("shown", waiting !== null);
+  if (waiting) spaceWait.firstElementChild!.textContent = `${down(waiting) ? "Reconnecting" : "Connecting"} to ${waiting}…`;
 }
 
 function takeList(list: BoxList): void {
@@ -237,9 +246,13 @@ window.addEventListener("focus", () => apply());
 // A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
 new ResizeObserver(() => relayout()).observe(main);
 
-/** The boxes as the sidebar and the space keys see them, in the order added. */
+/** The boxes as the sidebar and the space keys see them, in the order added: a box not reached yet lists its known spaces. */
 function boxesNow() {
-  return boxList.boxes.map((box) => ({ box, collapsed: boxList.collapsed.includes(box), state: states.get(box) ?? null, link: links.get(box) ?? null, spaces: states.get(box)?.spaces ?? [] }));
+  return boxList.boxes.map((box) => {
+    const state = states.get(box) ?? null;
+    const spaces = state?.spaces ?? (boxList.known[box] ?? []).map((k): SpaceView => ({ ...k, tiles: [] }));
+    return { box, collapsed: boxList.collapsed.includes(box), state, link: links.get(box) ?? null, spaces };
+  });
 }
 
 const sidebar = new Sidebar(document.getElementById("sidebar")!, {
@@ -252,21 +265,25 @@ const sidebar = new Sidebar(document.getElementById("sidebar")!, {
 });
 
 let barFor = "";
+/** Whether `layout` came from the shown space's box's saved layouts (false while they are still being read). */
+let layoutRead = false;
 function render(): void {
   const boxes = boxesNow();
   const key = pickShown(boxes, chosenSpace);
   const at = key ? splitRef(key) : null;
   const box = at ? at.box : null;
-  const shown = at ? (states.get(at.box)?.spaces.find((s) => s.id === at.id) ?? null) : null;
+  const shown = at ? (boxes.find((b) => b.box === at.box)?.spaces.find((s) => s.id === at.id) ?? null) : null;
   const focused = key && key === shownSpace ? layout.focus : null;
   for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
-  document.title = shown ? `Shoji — ${box} · ${shown.project}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
+  document.title = shown ? `Shoji — ${box} · ${spaceName(shown)}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
   const barKey = shown ? `${key}\n${shown.name ?? ""}` : "";
   if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown);
   barFor = barKey;
-  if (key !== shownSpace) {
+  // A space shown before its box's layouts were read (known from an earlier run) takes its saved layout once they are.
+  if (key !== shownSpace || (!layoutRead && at && loaded.has(at.box))) {
     layout = (at && saved.get(at.box)?.[at.id]) || emptyLayout();
+    layoutRead = !!at && loaded.has(at.box);
     appliedFocus = null;
   }
   shownSpace = key;
@@ -381,7 +398,8 @@ function isNewAgentTile(s: SpaceView, l: ClientLayout, t: TileView): boolean {
 
 /** Takes a new layout: saves it if it changed, and shows it. */
 function commit(next: ClientLayout, show = true): void {
-  if (JSON.stringify(next) !== JSON.stringify(layout) && space && spaceBox) {
+  // Not before the box's saved layouts are read: an empty one would overwrite them.
+  if (JSON.stringify(next) !== JSON.stringify(layout) && space && spaceBox && loaded.has(spaceBox)) {
     layout = next;
     const mine = saved.get(spaceBox) ?? {};
     mine[space.id] = next;

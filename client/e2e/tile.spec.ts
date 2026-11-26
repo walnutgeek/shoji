@@ -2,13 +2,11 @@
 // dropped line, finished and closed tiles, and the space restored after quitting and reopening.
 // Run `bun run build` first (`bun run test:e2e` does). Linux without a display uses Chromium's
 // headless ozone platform; CI runs under xvfb instead. The agent is a stand-in command.
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { scratchHcEnv } from "../src/runtime/connect";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit } from "./app";
+import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 
@@ -51,9 +49,7 @@ test.afterAll(async () => {
   await app?.close();
   line?.cleanup();
   if (dir) {
-    try {
-      execFileSync((hc as { path: string }).path, ["server", "stop"], { env: scratchHcEnv(process.env, join(dir, "hc")), stdio: "ignore", timeout: 10_000 });
-    } catch {}
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -65,10 +61,7 @@ const screen = (tile: ReturnType<typeof tileOf>) => screenOf(page, tile);
 const typeInto = (tile: ReturnType<typeof tileOf>, text: string) => typeIn(page, tile, text);
 
 test("creating a space starts its agent as a pinned tile; a shell tile takes typing and its size", async () => {
-  await openNewSpace(page);
-  await page.getByTestId("space-dir").fill(projectDir);
-  await page.getByTestId("space-agent").selectOption("claude");
-  await page.getByTestId("create-space").click();
+  await createSpace(page, projectDir, { agent: "claude" });
   await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps-around/);
   await expect(tiles()).toHaveCount(1);
   const agent = tileOf("agent");

@@ -3,7 +3,13 @@
 // can only postMessage. Answers are accepted solely from the frame showing the matching review.
 // `/?project=<p>` shows (and follows) only that project's artifacts and reviews: a Shoji space's
 // viewer tile opens it so for the space's project.
-export const SHELL_HTML = /* html */ `<!doctype html>
+//
+// `build` is the gateway build serving the page (null: don't check), written into the page's
+// script here, so the page and the gateway can't disagree on how it gets there.
+export function shellHtml(build: string | null): string {
+  // As a JS literal inside <script>: no "<" in it, so it can't end the script.
+  const buildLiteral = JSON.stringify(build).replace(/</g, "\\u003c");
+  return /* html */ `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shoji</title>
 <style>
@@ -51,7 +57,7 @@ iframe { border: 0; width: 100%; height: 100%; display: block; background: var(-
   <iframe id="frame" sandbox="allow-scripts allow-popups allow-forms allow-modals" hidden></iframe></main>
 <script>
 const $ = (id) => document.getElementById(id);
-const BUILD = null;            // the gateway build that served this page; filled in by the gateway
+const BUILD = ${buildLiteral}; // the gateway build that served this page
 const frame = $("frame");
 const project = new URLSearchParams(location.search).get("project");
 const mine = (x) => project === null || x.project === project;
@@ -228,3 +234,4 @@ setInterval(() => {
 }, 5000);
 connect();
 </script></body></html>`;
+}
