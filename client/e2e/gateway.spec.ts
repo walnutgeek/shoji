@@ -89,7 +89,7 @@ test("offline at startup the window shows reconnecting; once the box answers, it
   const lp = link.gatewayPort!;
   expect(lp).toBeGreaterThan(0);
   expect(lp).not.toBe(port);
-  await expect.poll(() => health(lp), { timeout: 20_000 }).toEqual({ ok: true, home: gatewayHome });
+  await expect.poll(() => health(lp), { timeout: 20_000 }).toMatchObject({ ok: true, home: gatewayHome });
 
   // One gateway terminal, no parent, and never listed as unplaced.
   rt = await connectBox("local", { kind: "local", command: (hc as { path: string }).path, env });
@@ -102,7 +102,7 @@ test("offline at startup the window shows reconnecting; once the box answers, it
   // The line drops: the forward goes with it, and comes back on the same local port.
   ssh.kill();
   await expect.poll(() => health(lp)).toBeNull();
-  await expect.poll(() => health(lp), { timeout: 20_000 }).toEqual({ ok: true, home: gatewayHome });
+  await expect.poll(() => health(lp), { timeout: 20_000 }).toMatchObject({ ok: true, home: gatewayHome });
   await expect(banner).toBeHidden();
   const forward = sshArgs({ kind: "ssh", target: "devbox", gateway: { port, localPort: lp } });
   const calls = ssh.calls();

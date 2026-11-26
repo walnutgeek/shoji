@@ -21,3 +21,12 @@ test("a gateway too old to report its build (or its home) is replaced", () => {
   expect(judgeGateway({ ok: true, home }, home, "b2")).toBe("stale");
   expect(judgeGateway({ ok: true }, home, "b2")).toBe("stale");
 });
+
+test("a gateway run from source (dev) never replaces another, so `bun src/cli.ts show` can't stop the installed one", () => {
+  expect(judgeGateway({ ok: true, home, build: "b1", pid: 1 }, home, "dev")).toBe("same");
+  expect(judgeGateway({ ok: true, home }, home, "dev")).toBe("same");
+});
+
+test("an installed build still replaces a dev gateway", () => {
+  expect(judgeGateway({ ok: true, home, build: "dev", pid: 1 }, home, "b2")).toBe("stale");
+});

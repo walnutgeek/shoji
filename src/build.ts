@@ -18,9 +18,13 @@ export interface Health { ok?: boolean; home?: string; build?: string; pid?: num
  * - `none`: nothing answers there, or a gateway of another home (it isn't ours to judge);
  * - `same`: this home's gateway, of this build: use it (or, as a supervisor, wait on it);
  * - `stale`: this home's gateway of another build, or one too old to report its build: replace it.
+ *
+ * A `dev` build (run from source) never judges another gateway stale: an agent running
+ * `bun src/cli.ts show` in this repo would otherwise stop the installed gateway.
  */
 export function judgeGateway(found: Health | null, home: string, build: string): "none" | "same" | "stale" {
   if (!found) return "none";
   if (found.home !== undefined && found.home !== home) return "none";
-  return found.build === build ? "same" : "stale";
+  if (build === "dev" || found.build === build) return "same";
+  return "stale";
 }
