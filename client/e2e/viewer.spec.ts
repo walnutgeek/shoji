@@ -239,6 +239,22 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect(body).not.toHaveClass(/covered/);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
+  // Ctrl+B A (ticket 21): the agent picker is a popup too. Over the viewer it shows the snapshot;
+  // keys come to it, not the page; Esc closes it and the keyboard goes back to the viewer.
+  await keyInViewer(ids.viewer, "b", ["control"]);
+  await keyInViewer(ids.viewer, "A", ["shift"]);
+  const pickerEl = page.getByTestId("agent-picker");
+  await expect(pickerEl).toBeVisible();
+  const [p, v] = [(await pickerEl.boundingBox())!, (await body.boundingBox())!];
+  const over = p.x < v.x + v.width && v.x < p.x + p.width && p.y < v.y + v.height && v.y < p.y + p.height;
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(!over);
+  if (over) await expect(snapshot).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(pickerEl).toBeHidden();
+  await expectOnBody(ids.viewer);
+  await expect(snapshot).toHaveCount(0);
+  await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
+
   // A key that is no command goes to the page; the prefix and its key never do.
   await keyInViewer(ids.viewer, "q");
   await keyInViewer(ids.viewer, "b", ["control"]);

@@ -1,12 +1,12 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
+import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, SPACE_AGENTS, spaceAgentKind, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
 describe("the shoji doc", () => {
   test("a doc never written reads as no spaces", () => {
-    expect(parseDoc(null)).toEqual({ schema: SCHEMA, spaces: [], unplaced: [] });
+    expect(parseDoc(null)).toEqual({ schema: 1, spaces: [], unplaced: [] });
   });
 
   test("spaces and their tiles round-trip through JSON", () => {
@@ -82,7 +82,7 @@ describe("the shoji doc", () => {
       spaces: [
         "junk",
         { id: "s1", dir: "/d", project: "d", agent: "claude", tiles: [{ id: "a", type: "agent", terminal: "t1", order: 0, pinned: true }, { id: 5 }] },
-        { id: "s2", dir: "/e", project: "e", agent: "emacs", tiles: [] },
+        { id: "s2", dir: "/e", project: "e", agent: null, tiles: [] },
       ],
     });
     expect(doc.spaces.map((s) => s.id)).toEqual(["s1"]);
@@ -246,5 +246,35 @@ describe("terminals agents start, and the unplaced list", () => {
     expect(agentKindOf(["sleep", "600"])).toBe(null);
     expect(agentKindOf(["npm", "run", "dev"])).toBe(null);
     expect(agentKindOf(null)).toBe(null);
+  });
+});
+
+describe("shell spaces (ticket 21)", () => {
+  test("a space whose agent is shell round-trips, and has no agent kind", () => {
+    const doc = addSpace(emptyDoc(), { ...space, agent: "shell", tiles: [{ id: "a", type: "shell", terminal: "t1", order: 0, pinned: true }] });
+    const back = parseDoc(JSON.parse(JSON.stringify(doc)));
+    expect(back).toEqual(doc);
+    expect(back.spaces[0]!.agent).toBe("shell");
+    expect(spaceAgentKind(back.spaces[0]!)).toBeNull();
+    expect(spaceAgentKind({ agent: "pi" })).toBe("pi");
+    expect(SPACE_AGENTS).toEqual(["claude", "pi", "shell"]);
+  });
+
+  test("a doc gets schema 2 once it holds a shell space (older clients then refuse to write it), and keeps it", () => {
+    expect(emptyDoc().schema).toBe(1);
+    expect(parseDoc({ spaces: [] }).schema).toBe(1);
+    const agents = addSpace(emptyDoc(), { ...space, tiles: [] });
+    expect(agents.schema).toBe(1);
+    const shell = addSpace(agents, { ...space, id: "s2", agent: "shell", tiles: [] });
+    expect(shell.schema).toBe(2);
+    expect(SCHEMA).toBe(2);
+    expect(removeSpace(shell, "s2").schema).toBe(2);
+  });
+
+  test("an agent value this client doesn't know is kept, not dropped, and reads as no agent kind", () => {
+    const doc = parseDoc({ schema: 2, spaces: [{ ...space, agent: "codex", tiles: [] }, { ...space, id: "s2", agent: 7, tiles: [] }], unplaced: [] });
+    expect(doc.spaces.map((s) => s.id)).toEqual(["s1"]);
+    expect(doc.spaces[0]!.agent).toBe("codex");
+    expect(spaceAgentKind(doc.spaces[0]!)).toBeNull();
   });
 });

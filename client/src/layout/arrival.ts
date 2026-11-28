@@ -4,7 +4,8 @@
 //   unfolds next to the agent tile if it fits, else stays folded with a badge; a closed one is
 //   opened again right after the agent tile, and the engine then places it the same way (the
 //   caller adds the tile with origin "agent", anchored to `open.after`). Focus never moves (rule 7)
-//   and nothing else folds.
+//   and nothing else folds. A shell space (ticket 21) has no agent tile: its pinned shell tile
+//   stands in for it.
 // - A plain artifact only badges a folded viewer.
 // - A visible viewer needs nothing here: its own page follows what was shown.
 import { isVisible, reveal, type ClientLayout, type LayoutTile, type Screen } from "./engine";
@@ -22,7 +23,8 @@ export interface Arrival {
 export function arrived(l: ClientLayout, tiles: LayoutTile[], screen: Screen, what: Shown, now: number): Arrival {
   const viewers = tiles.filter((t) => t.type === "viewer");
   if (viewers.some((t) => isVisible(l, t.id))) return { layout: l, open: null };
-  const agent = tiles.find((t) => t.type === "agent" && t.pinned) ?? tiles.find((t) => t.type === "agent");
+  // Beside the agent; in a shell space (ticket 21: no agent) beside its own pinned shell tile.
+  const agent = tiles.find((t) => t.type === "agent" && t.pinned) ?? tiles.find((t) => t.type === "agent") ?? tiles.find((t) => t.type === "shell" && t.pinned);
   const v = viewers.find((t) => l.folded.includes(t.id));
   if (!v) return { layout: l, open: what === "review" ? { after: agent?.id ?? null } : null };
   if (what === "review") {

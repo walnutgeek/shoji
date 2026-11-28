@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, type AgentKind, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceAgentKind, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
 import { completeDir, resolveProject } from "./project";
@@ -216,10 +216,15 @@ export class BoxSpaces {
     return completeDir(this.rt, typed);
   }
 
-  /** Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile, and a viewer tile after it. */
-  async createSpace(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<SpaceView> {
+  /**
+   * Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile, and a
+   * viewer tile after it. A shell space (`agent: "shell"`) gets a pinned shell tile there instead.
+   */
+  async createSpace(opts: { dir: string; agent: SpaceAgent; size?: Size }): Promise<SpaceView> {
+    const kind = spaceAgentKind(opts);
+    if (!kind && opts.agent !== "shell") throw new Error(`no agent kind ${opts.agent}`);
     const { dir, project } = await resolveProject(this.rt, opts.dir);
-    const t = await this.rt.run({ argv: this.agents[opts.agent], cwd: dir, size: opts.size, loginShell: true });
+    const t = await this.rt.run({ argv: kind ? this.agents[kind] : undefined, cwd: dir, size: opts.size, loginShell: true });
     this.learn(t);
     const space: Space = {
       id: this.newId(),
@@ -227,7 +232,7 @@ export class BoxSpaces {
       project,
       agent: opts.agent,
       tiles: [
-        { id: this.newId(), type: "agent", terminal: this.relative(t.address), order: 0, pinned: true },
+        { id: this.newId(), type: kind ? "agent" : "shell", terminal: this.relative(t.address), order: 0, pinned: true },
         ...(this.withViewer ? [{ id: this.newId(), type: "viewer" as const, order: 1, pinned: false }] : []),
       ],
     };
@@ -250,10 +255,11 @@ export class BoxSpaces {
   }
 
   /**
-   * Runs another of the space's agent (its kind, in its directory) as a new tile, placed like
-   * `addShell`. Unlike the space's first agent it is not pinned: you pin it if you want.
+   * Runs another agent in the space's directory as a new tile, placed like `addShell`: of `kind`
+   * (the picker's choice), else the space's own (a shell space has none, so it needs `kind`).
+   * Unlike the space's first agent it is not pinned: you pin it if you want.
    */
-  addAgent(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
+  addAgent(spaceId: string, opts: { size?: Size; id?: string; after?: string; kind?: AgentKind } = {}): Promise<TileView> {
     return this.addTerminal(spaceId, "agent", opts);
   }
 
@@ -301,10 +307,12 @@ export class BoxSpaces {
     await this.update((doc) => removeSpace(doc, spaceId));
   }
 
-  private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string }): Promise<TileView> {
+  private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string; kind?: AgentKind }): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
-    const t = await this.rt.run({ argv: type === "agent" ? this.agents[space.agent] : undefined, cwd: space.dir, size: opts.size, loginShell: true });
+    const kind = type === "agent" ? (opts.kind ?? spaceAgentKind(space)) : null;
+    if (type === "agent" && !kind) throw new Error(`${spaceName(space)} has no agent kind of its own: pick one (Ctrl+B A)`);
+    const t = await this.rt.run({ argv: kind ? this.agents[kind] : undefined, cwd: space.dir, size: opts.size, loginShell: true });
     this.learn(t);
     const id = opts.id ?? this.newId();
     const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {

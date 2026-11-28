@@ -1,7 +1,7 @@
 // The set of boxes one client is connected to (ticket 18), and the window state keyed by box:
 // pure, no Electron, DOM or hc.
 import { describe, expect, test } from "vitest";
-import { addBox, checkBoxName, defaultDir, knownSpaces, parseBoxList, parentDir, parsePrefs, pickShown, refKey, removeBox, splitRef, startingBoxes, visibleSpaces } from "../src/space/box-set";
+import { addBox, checkBoxName, defaultAgent, defaultDir, knownSpaces, parseBoxList, parentDir, parsePrefs, pickShown, refKey, removeBox, splitRef, startingBoxes, visibleSpaces } from "../src/space/box-set";
 
 describe("box names and the box list", () => {
   test("SHOJI_BOX is a comma list: trimmed, empty entries and repeats dropped; unset is null", () => {
@@ -45,15 +45,15 @@ describe("addresses", () => {
 
 describe("per-client prefs", () => {
   test("parses what was saved, dropping what doesn't fit", () => {
-    expect(parsePrefs({ schema: 1, boxes: ["local", "oma", 3], collapsed: ["oma"], lastDir: { oma: "/home/u/w/", x: 1 } })).toEqual({ boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" }, known: {} });
-    expect(parsePrefs(null)).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
-    expect(parsePrefs({ boxes: "oma" })).toEqual({ boxes: null, collapsed: [], lastDir: {}, known: {} });
+    expect(parsePrefs({ schema: 1, boxes: ["local", "oma", 3], collapsed: ["oma"], lastDir: { oma: "/home/u/w/", x: 1 } })).toEqual({ boxes: ["local", "oma"], collapsed: ["oma"], lastDir: { oma: "/home/u/w/" }, lastAgent: {}, known: {} });
+    expect(parsePrefs(null)).toEqual({ boxes: null, collapsed: [], lastDir: {}, lastAgent: {}, known: {} });
+    expect(parsePrefs({ boxes: "oma" })).toEqual({ boxes: null, collapsed: [], lastDir: {}, lastAgent: {}, known: {} });
   });
 
   test("each box's last known spaces: what the sidebar lists while it can't be reached", () => {
     const s1 = { id: "s1", dir: "/w/shoji", project: "shoji", agent: "claude" };
     const s2 = { id: "s2", dir: "/w/x", project: "x", agent: "pi", name: "Build" };
-    expect(parsePrefs({ known: { oma: [s1, s2], bad: "x", odd: [{ id: "s3" }, 4, { ...s1, agent: "vim" }] } }).known).toEqual({ oma: [s1, s2], odd: [] });
+    expect(parsePrefs({ known: { oma: [s1, s2], bad: "x", odd: [{ id: "s3" }, 4, { ...s1, agent: 3 }] } }).known).toEqual({ oma: [s1, s2], odd: [] });
   });
 
   test("a box's known spaces keep only what a sidebar row needs, not tiles", () => {
@@ -63,6 +63,18 @@ describe("per-client prefs", () => {
       { id: "s1", dir: "/w/shoji", project: "shoji", agent: "claude" },
       { id: "s2", dir: "/w/x", project: "x", agent: "pi", name: "Build" },
     ]);
+  });
+});
+
+describe("the new space form's agent (ticket 21)", () => {
+  test("each box remembers its last choice: an agent kind or shell; anything else is dropped", () => {
+    expect(parsePrefs({ lastAgent: { oma: "shell", local: "pi", x: "vim", y: 2 } }).lastAgent).toEqual({ oma: "shell", local: "pi" });
+  });
+
+  test("the form starts at the box's last choice, else claude", () => {
+    expect(defaultAgent("shell")).toBe("shell");
+    expect(defaultAgent("pi")).toBe("pi");
+    expect(defaultAgent(undefined)).toBe("claude");
   });
 });
 

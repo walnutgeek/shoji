@@ -95,6 +95,22 @@ describe("a new review", () => {
     expect(arrived(l, tiles, s, "review", 3000).open).toEqual({ after: null });
   });
 
+  test("a shell space (ticket 21: its pinned shell tile, no agent) brings its viewer back beside that shell", () => {
+    const own: LayoutTile = { id: "sh", type: "shell", pinned: true };
+    const tiles = [own, shell("b")];
+    const s = screen([S, V, S]);
+    const l = focus(sync(emptyLayout(), tiles, s, 1000), "b", 2000);
+    const r = arrived(l, tiles, s, "review", 3000);
+    expect(r.open).toEqual({ after: "sh" });
+    const placed = sync(r.layout, [own, viewer("n"), shell("b")], s, 4000, { n: "agent" }, { n: "sh" });
+    expect(placed.columns).toEqual([["sh"], ["n"], ["b"]]);
+    expect(placed.focus).toBe("b");
+    // A folded one unfolds beside it too.
+    const withViewer = [own, viewer("v"), shell("b")];
+    const f = folded(withViewer, s, "v", "b");
+    expect(arrived(f, withViewer, s, "review", 3000).layout.columns).toEqual([["sh"], ["v"], ["b"]]);
+  });
+
   test("with two viewers, one of them visible is enough; else the first folded one comes back", () => {
     const tiles = [agent("a"), viewer("v"), viewer("w")];
     const s = screen([A, V]);

@@ -1,7 +1,7 @@
 // The boxes one client is connected to (ticket 18), and the window's state across them. Pure: no
 // Electron, DOM or hc. Each box keeps its own connection, doc, gateway and per-client layout; a
 // space belongs to one box, so spaces and tiles are addressed by box and id (`refKey`).
-import { AGENT_KINDS, type Space } from "./doc";
+import { SPACE_AGENTS, type Space, type SpaceAgent } from "./doc";
 
 /** The box a client reaches when nothing else is asked for: hc on this machine. */
 export const DEFAULT_BOX = "local";
@@ -68,6 +68,8 @@ export interface ClientPrefs {
   boxes: string[] | null;
   collapsed: string[];
   lastDir: Record<string, string>;
+  /** Per box: the agent choice of the last space made there from here (ticket 21), where the form starts. */
+  lastAgent: Record<string, SpaceAgent>;
   /** Per box: its spaces as last seen, listed greyed while it can't be reached (at startup too). */
   known: Record<string, KnownSpace[]>;
 }
@@ -82,7 +84,7 @@ export function knownSpaces(spaces: readonly KnownSpace[]): KnownSpace[] {
 function parseKnown(v: unknown): KnownSpace[] | null {
   if (!Array.isArray(v)) return null;
   const str = (x: unknown) => typeof x === "string";
-  const ok = (s: Record<string, unknown>) => str(s.id) && str(s.dir) && str(s.project) && AGENT_KINDS.includes(s.agent as KnownSpace["agent"]) && (s.name === undefined || str(s.name));
+  const ok = (s: Record<string, unknown>) => str(s.id) && str(s.dir) && str(s.project) && str(s.agent) && (s.name === undefined || str(s.name));
   return knownSpaces(v.filter((s): s is KnownSpace => typeof s === "object" && s !== null && ok(s as Record<string, unknown>)));
 }
 
@@ -91,6 +93,8 @@ export function parsePrefs(raw: unknown): ClientPrefs {
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
   const lastDir: Record<string, string> = {};
   if (typeof o.lastDir === "object" && o.lastDir !== null) for (const [k, v] of Object.entries(o.lastDir)) if (typeof v === "string") lastDir[k] = v;
+  const lastAgent: Record<string, SpaceAgent> = {};
+  if (typeof o.lastAgent === "object" && o.lastAgent !== null) for (const [k, v] of Object.entries(o.lastAgent)) if (SPACE_AGENTS.includes(v as SpaceAgent)) lastAgent[k] = v as SpaceAgent;
   const known: Record<string, KnownSpace[]> = {};
   if (typeof o.known === "object" && o.known !== null) {
     for (const [k, v] of Object.entries(o.known)) {
@@ -98,7 +102,12 @@ export function parsePrefs(raw: unknown): ClientPrefs {
       if (list) known[k] = list;
     }
   }
-  return { boxes: strings(o.boxes), collapsed: strings(o.collapsed) ?? [], lastDir, known };
+  return { boxes: strings(o.boxes), collapsed: strings(o.collapsed) ?? [], lastDir, lastAgent, known };
+}
+
+/** What the new space form's agent choice starts at on a box: its last choice there, else claude. */
+export function defaultAgent(remembered: SpaceAgent | undefined): SpaceAgent {
+  return remembered && SPACE_AGENTS.includes(remembered) ? remembered : "claude";
 }
 
 /** The directory holding `dir`, with a trailing `/` so completion carries on from it. */

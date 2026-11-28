@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
 import { scratchHcEnv } from "../src/runtime/connect";
-import type { AgentKind, SpaceView } from "../src/shared/api";
+import type { SpaceAgent, SpaceView } from "../src/shared/api";
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 
 export interface Launched {
@@ -214,7 +214,7 @@ export async function openNewSpace(page: Page, box?: string): Promise<void> {
 }
 
 /** Fills in the new space form under `box` (the first box by default) and submits it, without waiting for the space. */
-export async function submitNewSpace(page: Page, path: string, opts: { box?: string; agent?: AgentKind } = {}): Promise<void> {
+export async function submitNewSpace(page: Page, path: string, opts: { box?: string; agent?: SpaceAgent } = {}): Promise<void> {
   await openNewSpace(page, opts.box);
   await page.getByTestId("space-dir").fill(path);
   if (opts.agent) await page.getByTestId("space-agent").selectOption(opts.agent);
@@ -222,7 +222,7 @@ export async function submitNewSpace(page: Page, path: string, opts: { box?: str
 }
 
 /** Creates a space from the form on `box` (default `local`, the first box in single-box specs) and gives it once the box lists it. */
-export async function createSpace(page: Page, path: string, opts: { box?: string; agent?: AgentKind } = {}): Promise<SpaceView> {
+export async function createSpace(page: Page, path: string, opts: { box?: string; agent?: SpaceAgent } = {}): Promise<SpaceView> {
   const box = opts.box ?? "local";
   const spaces = () => page.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
   const before = (await spaces()).length;

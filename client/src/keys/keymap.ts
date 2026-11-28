@@ -30,6 +30,8 @@ export type NewTile = "agent" | "shell" | "viewer";
 export type Command =
   | { type: "focus"; dir: Direction }
   | { type: "new"; tile: NewTile }
+  /** Opens the picker of agent kinds, to start another kind than the space's own. */
+  | { type: "pick-agent" }
   | { type: "fold" }
   | { type: "unfold" }
   | { type: "pin" }
@@ -68,7 +70,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["j", "ArrowDown"], help: "focus the tile below", command: run({ type: "focus", dir: "down" }) },
   { keys: ["k", "ArrowUp"], help: "focus the tile above", command: run({ type: "focus", dir: "up" }) },
   { keys: ["l", "ArrowRight"], help: "focus the tile on the right", command: run({ type: "focus", dir: "right" }) },
-  { keys: ["a"], help: "new agent tile", command: run({ type: "new", tile: "agent" }) },
+  { keys: ["a"], help: "new agent tile, of the space's kind (in a shell space: pick one)", command: run({ type: "new", tile: "agent" }) },
+  { keys: ["A"], help: "new agent tile: pick its kind", command: run({ type: "pick-agent" }) },
   { keys: ["s", "c"], help: "new shell tile", command: run({ type: "new", tile: "shell" }) },
   { keys: ["v"], help: "new viewer tile", command: run({ type: "new", tile: "viewer" }) },
   { keys: ["f"], help: "fold the focused tile", command: run({ type: "fold" }) },
