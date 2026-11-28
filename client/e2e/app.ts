@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
 import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceAgent, SpaceView } from "../src/shared/api";
+import type { Rect } from "../src/viewer/view";
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 
 export interface Launched {
@@ -224,11 +225,45 @@ export async function submitNewSpace(page: Page, path: string, opts: { box?: str
 /** Creates a space from the form on `box` (default `local`, the first box in single-box specs) and gives it once the box lists it. */
 export async function createSpace(page: Page, path: string, opts: { box?: string; agent?: SpaceAgent } = {}): Promise<SpaceView> {
   const box = opts.box ?? "local";
-  const spaces = () => page.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
-  const before = (await spaces()).length;
+  const before = (await spaces(page, box)).length;
   await submitNewSpace(page, path, opts);
-  await expect.poll(async () => (await spaces()).length).toBe(before + 1);
-  return (await spaces()).at(-1)!;
+  await expect.poll(async () => (await spaces(page, box)).length).toBe(before + 1);
+  return (await spaces(page, box)).at(-1)!;
+}
+
+/** The box's spaces (default `local`), as the window reads them. */
+export function spaces(page: Page, box = "local"): Promise<SpaceView[]> {
+  return page.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
+}
+
+/** A tile of the shown space, by id. */
+export const tile = (page: Page, id: string): Locator => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
+/** A tile of any space still mounted (the one shown before stays mounted, hidden), by id. */
+export const anyTile = (page: Page, id: string): Locator => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
+/** A tile's item in the strip, by id. */
+export const inStrip = (page: Page, id: string): Locator => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
+
+/** What the main process reports for each viewer tile's view (`Viewers.info`). */
+export interface ViewInfo {
+  url: string;
+  visible: boolean;
+  bounds: Rect;
+  partition: string;
+  zoom: number;
+  focused: boolean;
+  keyboard: boolean;
+}
+/** The window's viewer views, by tile id. */
+export const views = (app: ElectronApplication): Promise<Record<string, ViewInfo>> =>
+  app.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, ViewInfo> }).shojiViewers());
+
+/** The bun on PATH, to run this repo's gateway and `show` with; empty if there is none (those specs skip). */
+export function bunPath(): string {
+  try {
+    return execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
 }
 
 /** The prefix (`Ctrl+B`), then `key`. */

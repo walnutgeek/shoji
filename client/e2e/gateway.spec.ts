@@ -13,17 +13,11 @@ import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
 import { GATEWAY_TERMINAL } from "../src/space/gateway";
 import type { BoxLink } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
-import { launchApp, ready, stopHc } from "./app";
+import { launchApp, ready, stopHc, bunPath } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
-const bun = (() => {
-  try {
-    return execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
-  } catch {
-    return "";
-  }
-})();
+const bun = bunPath();
 
 test.skip("missing" in hc || !bun, "missing" in hc ? hc.missing : "no bun to run the gateway with");
 

@@ -2,12 +2,15 @@
 // (`/api/feed`, server-sent events), read in the main process through the box's forwarded gateway
 // port, so a space learns of a new review while it has no viewer tile open. One feed per box for
 // all its spaces: each show names its project. Reconnects on its own when the feed drops (the
-// gateway restarting, the line dropping) or goes silent (the gateway pings every 15 s).
+// gateway restarting, the line dropping) or goes silent (the gateway pings every 15 s). The feed
+// keeps no backlog, so on each (re)connect the gateway's pending reviews are read too, and those
+// not heard yet are told as shows: a review shown while the feed was down still brings its viewer back.
 
-/** One show: an artifact for `project`, with a review (`show … --review`) or without. */
+/** One show: an artifact for `project`, with a review (`show … --review`, its `rid`) or without. */
 export interface FeedShown {
   project: string;
   review: boolean;
+  rid?: string;
 }
 
 export interface FeedEvent {
@@ -46,7 +49,15 @@ export function shownOf(data: string): FeedShown | null {
   }
   const a = ev?.type === "artifact" ? ev.artifact : undefined;
   if (!a || typeof a.project !== "string") return null;
-  return { project: a.project, review: typeof a.rid === "string" && a.rid !== "" };
+  return typeof a.rid === "string" && a.rid !== "" ? { project: a.project, review: true, rid: a.rid } : { project: a.project, review: false };
+}
+
+/** The reviews in the gateway's `/api/reviews?state=pending` answer, as shows; anything malformed is left out. */
+export function pendingOf(body: unknown): FeedShown[] {
+  if (!Array.isArray(body)) return [];
+  return body.flatMap((r: { rid?: unknown; project?: unknown; state?: unknown }) =>
+    typeof r?.rid === "string" && r.rid !== "" && typeof r.project === "string" && r.state === "pending" ? [{ project: r.project, review: true, rid: r.rid }] : [],
+  );
 }
 
 export interface WatchOptions {
@@ -55,17 +66,37 @@ export interface WatchOptions {
   /** A feed that sent nothing (not even a ping) for this long is read again (ms, default 40 000). */
   silenceMs?: number;
   /**
-   * The feed is being read (true) or dropped (false). A show made while it is down is not heard:
-   * the gateway keeps no backlog of its feed.
+   * The feed is being read (true) or dropped (false). A plain artifact shown while it is down is
+   * not heard (the gateway keeps no backlog of its feed); a review still pending is, on the next connect.
    */
   onLine?: (up: boolean) => void;
 }
 
-/** Reads `http://127.0.0.1:<port>/api/feed` until stopped, calling `onShown` for each show. Returns a stop. */
+/**
+ * Reads `http://127.0.0.1:<port>/api/feed` until stopped, calling `onShown` for each show. On each
+ * connect it also reads the pending reviews and tells those it hasn't told yet. Each review is
+ * told once per watch, by its rid, whether heard on the feed or read as pending; an answered or
+ * superseded one is not pending, so it is never told late. Returns a stop.
+ */
 export function watchFeed(port: number, onShown: (s: FeedShown) => void, options: WatchOptions = {}): () => void {
   const retryMs = options.retryMs ?? 1000;
   const silenceMs = options.silenceMs ?? 40_000;
   let stopped = false;
+  const told = new Set<string>();
+  const tell = (s: FeedShown) => {
+    if (stopped || (s.rid && told.has(s.rid))) return;
+    if (s.rid) told.add(s.rid);
+    onShown(s);
+  };
+  // After the feed is open, so a review shown meanwhile is on one or the other (or both: told once).
+  const catchUp = async (signal: AbortSignal) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/reviews?state=pending`, { signal });
+      if (res.ok) for (const s of pendingOf(await res.json())) tell(s);
+    } catch {
+      // Not read this time: the next connect tries again.
+    }
+  };
   let ctl: AbortController | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
 
@@ -84,6 +115,7 @@ export function watchFeed(port: number, onShown: (s: FeedShown) => void, options
       if (!res.ok || !res.body) throw new Error(`feed: ${res.status}`);
       up = true;
       if (!stopped) options.onLine?.(true);
+      void catchUp(mine.signal);
       const decoder = new TextDecoder();
       let buf = "";
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
@@ -93,7 +125,7 @@ export function watchFeed(port: number, onShown: (s: FeedShown) => void, options
         for (const e of r.events) {
           if (e.event !== "message") continue;
           const s = shownOf(e.data);
-          if (s && !stopped) onShown(s);
+          if (s) tell(s);
         }
       }
     } catch {

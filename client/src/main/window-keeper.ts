@@ -14,11 +14,11 @@ export class WindowKeeper {
   }
 
   /** The space shown at the last quit. */
-  get shown(): string | null {
+  get lastSpace(): string | null {
     return this.prefs.shown;
   }
 
-  setShown(key: string | null): void {
+  setLastSpace(key: string | null): void {
     if (key === this.prefs.shown) return;
     this.prefs.shown = key;
     this.later();

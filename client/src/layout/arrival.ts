@@ -11,7 +11,7 @@
 import { isVisible, reveal, type ClientLayout, type LayoutTile, type Screen } from "./engine";
 
 /** What was shown: a new review (`show … --review`), or a plain artifact. */
-export type Shown = "review" | "artifact";
+export type ShowKind = "review" | "artifact";
 
 export interface Arrival {
   layout: ClientLayout;
@@ -20,7 +20,7 @@ export interface Arrival {
 }
 
 /** `l` must be in line with `tiles` (after `sync`): each tile is visible or folded. */
-export function arrived(l: ClientLayout, tiles: LayoutTile[], screen: Screen, what: Shown, now: number): Arrival {
+export function arrived(l: ClientLayout, tiles: LayoutTile[], screen: Screen, what: ShowKind, now: number): Arrival {
   const viewers = tiles.filter((t) => t.type === "viewer");
   if (viewers.some((t) => isVisible(l, t.id))) return { layout: l, open: null };
   // Beside the agent; in a shell space (ticket 21: no agent) beside its own pinned shell tile.

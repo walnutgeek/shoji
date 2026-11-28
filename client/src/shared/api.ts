@@ -8,7 +8,7 @@ import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind, SpaceAgent } from "../space/doc";
 import type { KnownSpace } from "../space/box-set";
-import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
+import type { AgentTileOpts, CloseCheck, SpaceView, TileOpts, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
@@ -64,9 +64,9 @@ export interface BoxApi {
   remove(box: string): Promise<void>;
   setCollapsed(box: string, collapsed: boolean): void;
   /** The space (key) this client showed when it last quit, to show again; null if none. */
-  shown(): Promise<string | null>;
-  /** The space now shown, kept for the next start. */
-  setShown(key: string | null): void;
+  lastSpace(): Promise<string | null>;
+  /** The space now on screen, kept for the next start. */
+  setLastSpace(key: string | null): void;
   /** Resolves once the first attempt to reach the box is made, whether or not it got through. */
   link(box: string): Promise<BoxLink>;
   /** Each change of a box's line. */
@@ -76,7 +76,6 @@ export interface BoxApi {
 }
 
 /** Tile options: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
-type TileOpts = { size?: Size; id?: string; after?: string };
 
 export interface SpacesApi {
   /** The box's spaces, once it answers (rejects if it cannot be reached). Later changes come through `onState`. */
@@ -94,7 +93,7 @@ export interface SpacesApi {
   /** A new shell tile, placed by `opts`. */
   addShell(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
   /** Another agent as a new tile (unpinned), placed like `addShell`: of `kind`, else the space's own (a shell space has none). */
-  addAgent(box: string, spaceId: string, opts?: TileOpts & { kind?: AgentKind }): Promise<void>;
+  addAgent(box: string, spaceId: string, opts?: AgentTileOpts): Promise<void>;
   /**
    * A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`.
    * `unlessOne`: only if the space has no viewer tile yet (one reopened for a review, ticket 22).

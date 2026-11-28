@@ -10,17 +10,11 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { freeLocalPort } from "../src/runtime/connect";
 import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, minimums, setMainSize, SHOWN_TILES, stopHc, zoomToFit } from "./app";
+import { appHcEnv, createSpace, launchApp, minimums, setMainSize, SHOWN_TILES, stopHc, zoomToFit, bunPath, spaces, tile, inStrip, views } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
-const bun = (() => {
-  try {
-    return execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
-  } catch {
-    return "";
-  }
-})();
+const bun = bunPath();
 
 test.skip("missing" in hc || !bun, "missing" in hc ? hc.missing : "no bun to run the gateway with");
 test.describe.configure({ mode: "serial" });
@@ -34,6 +28,13 @@ let root: string;
 const ids = { agent: "", viewer: "" };
 const VIEWER_MIN = MIN_WIDTH.viewer.px + VIEWER_CHROME.x;
 
+const launch = async () =>
+  ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", {
+    gateway: { argv: [bun, CLI, "gateway", "--supervise", "--port", String(port)], port },
+    viewer: true,
+    env: { SHOJI_HOME: gatewayHome, SHOJI_PORT: String(port), SHOJI_HERDR: "/bin/false" },
+  }));
+
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-rv-");
   port = await freeLocalPort();
@@ -41,11 +42,7 @@ test.beforeAll(async () => {
   // Not in a git repo: each space's project is its directory's name.
   root = realpathSync(dir);
   for (const p of ["rev-one", "rev-two"]) mkdirSync(join(root, p));
-  ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", {
-    gateway: { argv: [bun, CLI, "gateway", "--supervise", "--port", String(port)], port },
-    viewer: true,
-    env: { SHOJI_HOME: gatewayHome, SHOJI_PORT: String(port), SHOJI_HERDR: "/bin/false" },
-  }));
+  await launch();
 });
 
 test.afterAll(async () => {
@@ -61,8 +58,6 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const tile = (id: string) => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
-const inStrip = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
 const entry = (project: string) => page.locator("[data-testid=space]", { hasText: project });
 const layout = () => page.evaluate(() => window.shojiLayout());
 const viewers = () => page.locator(`${SHOWN_TILES}[data-type=viewer]`);
@@ -77,7 +72,6 @@ async function show(project: string, review: boolean): Promise<void> {
   });
   expect(res.status).toBe(201);
 }
-const views = () => app.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, { url: string; visible: boolean }> }).shojiViewers());
 
 test("a folded viewer: a plain artifact badges it; a review unfolds it, if it fits, without taking focus", async () => {
   const est = await minimums(page);
@@ -89,17 +83,17 @@ test("a folded viewer: a plain artifact badges it; a review unfolds it, if it fi
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height + 2));
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]] });
   // The gateway is up once the viewer's page is.
-  await expect.poll(async () => (await views())[ids.viewer]?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
+  await expect.poll(async () => (await views(app))[ids.viewer]?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
   // The client reads the box's gateway feed (a show made before that isn't heard).
   await expect.poll(() => app.evaluate(() => (globalThis as unknown as { shojiFeeds: () => Record<string, boolean> }).shojiFeeds().local), { timeout: 30_000 }).toBe(true);
 
   // You fold the viewer: focus goes back to the agent.
-  await tile(ids.viewer).getByTestId("fold").click();
+  await tile(page, ids.viewer).getByTestId("fold").click();
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
 
   // A plain artifact: the viewer's strip item and the space's row get a badge; nothing moves.
   await show("rev-one", false);
-  await expect(inStrip(ids.viewer)).toHaveAttribute("data-badged", "true");
+  await expect(inStrip(page, ids.viewer)).toHaveAttribute("data-badged", "true");
   await expect(entry("rev-one").getByTestId("space-badge")).toHaveAttribute("data-badged", "true");
   expect(await layout()).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
 
@@ -111,26 +105,26 @@ test("a folded viewer: a plain artifact badges it; a review unfolds it, if it fi
   // A review: the viewer is back beside the agent, unbadged; the focus and keyboard stay on the agent.
   await show("rev-one", true);
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]], folded: [], badged: [], focus: ids.agent });
-  await expect.poll(async () => (await views())[ids.viewer]?.visible).toBe(true);
+  await expect.poll(async () => (await views(app))[ids.viewer]?.visible).toBe(true);
   await expect(entry("rev-one").getByTestId("space-badge")).toHaveAttribute("data-badged", "false");
 });
 
 test("a folded viewer with no room stays folded with a badge, and nothing else folds", async () => {
-  await tile(ids.viewer).getByTestId("fold").click();
+  await tile(page, ids.viewer).getByTestId("fold").click();
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer] });
   const m = await minimums(page);
   await setMainSize(app, page, Math.ceil(m.agent + 10), Math.ceil(m.height + 2));
   await show("rev-one", true);
-  await expect(inStrip(ids.viewer)).toHaveAttribute("data-badged", "true");
+  await expect(inStrip(page, ids.viewer)).toHaveAttribute("data-badged", "true");
   expect(await layout()).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
   // Unfold it yourself, with room again.
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height + 2));
-  await inStrip(ids.viewer).click();
+  await inStrip(page, ids.viewer).click();
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]], badged: [] });
 });
 
 test("a closed viewer: a review opens one again next to the agent, without taking focus; an artifact doesn't", async () => {
-  await tile(ids.viewer).getByTestId("close").click();
+  await tile(page, ids.viewer).getByTestId("close").click();
   await expect(viewers()).toHaveCount(0);
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], focus: ids.agent });
 
@@ -143,16 +137,15 @@ test("a closed viewer: a review opens one again next to the agent, without takin
   const id = (await viewers().getAttribute("data-tile-id"))!;
   expect(id).not.toBe(ids.viewer);
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [id]], badged: [], focus: ids.agent });
-  await expect.poll(async () => (await views())[id]?.url, { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
-  await expect.poll(async () => (await views())[id]?.visible).toBe(true);
+  await expect.poll(async () => (await views(app))[id]?.url, { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
+  await expect.poll(async () => (await views(app))[id]?.visible).toBe(true);
   // One viewer in the shared row, right after the agent.
-  const spaces = await page.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
-  expect(spaces.find((s) => s.project === "rev-one")!.tiles.map((t) => t.type)).toEqual(["agent", "viewer"]);
+  expect((await spaces(page)).find((s) => s.project === "rev-one")!.tiles.map((t) => t.type)).toEqual(["agent", "viewer"]);
   ids.viewer = id;
 });
 
 test("another space's review badges its sidebar row; showing that space then brings its viewer back", async () => {
-  await tile(ids.viewer).getByTestId("close").click();
+  await tile(page, ids.viewer).getByTestId("close").click();
   await expect(viewers()).toHaveCount(0);
   await createSpace(page, join(root, "rev-two"));
   await expect(entry("rev-two")).toHaveAttribute("data-selected", "true");
@@ -170,4 +163,37 @@ test("another space's review badges its sidebar row; showing that space then bri
   const id = (await viewers().getAttribute("data-tile-id"))!;
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [id]], focus: ids.agent });
   await expect(flag).toHaveAttribute("data-badged", "false");
+});
+
+const feedUp = () => app.evaluate(() => (globalThis as unknown as { shojiFeeds: () => Record<string, boolean> }).shojiFeeds().local);
+const tilesOf = async (project: string) =>
+  (await spaces(page)).find((s) => s.project === project)!.tiles.map((t) => t.type);
+
+test("a review shown while the client wasn't listening brings the viewer back on connect; answered ones don't", async () => {
+  // Every review so far answered, and the viewer closed: a restart reopens nothing.
+  const pending = (await (await fetch(`http://127.0.0.1:${port}/api/reviews?state=pending&project=rev-one`)).json()) as { rid: string }[];
+  expect(pending.length).toBeGreaterThan(0);
+  for (const r of pending) {
+    const res = await fetch(`http://127.0.0.1:${port}/api/reviews/${r.rid}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pick: "A" }) });
+    expect(res.status).toBe(200);
+  }
+  await viewers().getByTestId("close").click();
+  await expect(viewers()).toHaveCount(0);
+  await app.close();
+  await launch();
+  await expect(entry("rev-one")).toHaveAttribute("data-selected", "true");
+  await expect.poll(feedUp, { timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(1000);
+  expect(await tilesOf("rev-one")).toEqual(["agent"]);
+
+  // A review shown while the client is closed (its feed down, the gateway still up on the box).
+  await app.close();
+  await show("rev-one", true);
+  await launch();
+  await expect.poll(feedUp, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => tilesOf("rev-one"), { timeout: 15_000 }).toEqual(["agent", "viewer"]);
+  await expect(viewers()).toHaveCount(1);
+  const id = (await viewers().getAttribute("data-tile-id"))!;
+  await expect.poll(layout).toMatchObject({ focus: ids.agent });
+  expect((await layout()).columns.flat()).toContain(id);
 });

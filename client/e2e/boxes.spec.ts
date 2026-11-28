@@ -8,7 +8,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceView } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv, views, spaces } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -61,8 +61,7 @@ test.afterAll(async () => {
 
 const boxEl = (box: string, p: Page = page) => p.locator(`[data-testid=box][data-box="${box}"]`);
 const entry = (box: string, project: string, p: Page = page) => boxEl(box, p).locator("[data-testid=space]", { hasText: project });
-const stateOf = (box: string, p: Page = page): Promise<SpaceView[]> => p.evaluate(async (b) => (await window.shoji.spaces.state(b)).spaces, box);
-const views = () => app!.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, { url: string }> }).shojiViewers());
+const stateOf = (box: string, p: Page = page): Promise<SpaceView[]> => spaces(p, box);
 
 test("two boxes connect at once, each under its header; the same project on both is two spaces with their own tiles, layout and viewer", async () => {
   await expect(page.getByTestId("box")).toHaveCount(2);
@@ -111,9 +110,9 @@ test("two boxes connect at once, each under its header; the same project on both
   const viewerOf = (s: SpaceView) => s.tiles.find((t) => t.type === "viewer")!.id;
   const lv = viewerOf((await stateOf("local"))[0]!);
   const ov = viewerOf((await stateOf("oma"))[0]!);
-  await expect.poll(async () => (await views())[lv]?.url).toContain(`127.0.0.1:${ports[0]}/?project=proj`);
+  await expect.poll(async () => (await views(app!))[lv]?.url).toContain(`127.0.0.1:${ports[0]}/?project=proj`);
   await entry("oma", "proj").click();
-  await expect.poll(async () => (await views())[ov]?.url).toContain(`127.0.0.1:${ports[1]}/?project=proj`);
+  await expect.poll(async () => (await views(app!))[ov]?.url).toContain(`127.0.0.1:${ports[1]}/?project=proj`);
 
   // Each box's layout goes to its own file.
   const saved = (box: string) => {

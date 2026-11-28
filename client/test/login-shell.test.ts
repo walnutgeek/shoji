@@ -39,8 +39,13 @@ describe("quoting", () => {
 describe("loginArgv", () => {
   const argv = ["pi", "--say", "it's"];
 
-  test("bash, zsh and sh-likes: -lic 'exec …'", () => {
-    expect(loginArgv("/bin/bash", argv)).toEqual(["/bin/bash", "-lic", `exec pi --say 'it'\\''s'`]);
+  test("bash, zsh and sh-likes: -lic 'exec …'; bash reads .bashrc first if the program isn't found", () => {
+    expect(loginArgv("/bin/bash", argv)).toEqual([
+      "/bin/bash",
+      "-lic",
+      `command -v pi >/dev/null 2>&1 || { [ -r ~/.bashrc ] && . ~/.bashrc; }; exec pi --say 'it'\\''s'`,
+    ]);
+    expect(loginArgv("/bin/bash", ["two words"])![2]).toBe(`command -v 'two words' >/dev/null 2>&1 || { [ -r ~/.bashrc ] && . ~/.bashrc; }; exec 'two words'`);
     expect(loginArgv("/usr/bin/zsh", argv)).toEqual(["/usr/bin/zsh", "-lic", `exec pi --say 'it'\\''s'`]);
     expect(loginArgv("/bin/dash", ["pi"])).toEqual(["/bin/dash", "-lic", "exec pi"]);
     expect(loginArgv("/bin/ksh", ["pi"])).toEqual(["/bin/ksh", "-lic", "exec pi"]);
@@ -95,5 +100,12 @@ describe("startedProgram", () => {
     expect(startedProgram(["bash", "-lic", "exec pi; ls"])).toEqual(["bash", "-lic", "exec pi; ls"]);
     expect(startedProgram(["bash", "-lic", "exec 'unclosed"])).toEqual(["bash", "-lic", "exec 'unclosed"]);
     expect(startedProgram(["bash", "-c", "exec pi"])).toEqual(["bash", "-c", "exec pi"]);
+    // A guard for another program, or with something else in it, isn't ours.
+    const guarded = loginArgv("/bin/bash", ["pi"])!;
+    const other = [guarded[0]!, guarded[1]!, guarded[2]!.replace("exec pi", "exec claude")];
+    expect(startedProgram(other)).toEqual(other);
+    const extra = [guarded[0]!, guarded[1]!, `rm -rf x; ${guarded[2]}`];
+    expect(startedProgram(extra)).toEqual(extra);
+    expect(startedProgram(["bash", "-lic", "command -v pi; exec pi"])).toEqual(["bash", "-lic", "command -v pi; exec pi"]);
   });
 });

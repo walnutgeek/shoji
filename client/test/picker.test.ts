@@ -5,7 +5,7 @@ import { openPicker, pickerKey, type PickerOutcome, type PickerState } from "../
 
 const key = (k: string, mods: Partial<Omit<KeyPress, "key">> = {}): KeyPress => ({ key: k, code: "", ctrl: false, alt: false, shift: false, meta: false, ...mods });
 
-function run(state: PickerState, ...keys: KeyPress[]): { state: PickerState; out: PickerOutcome[] } {
+function run(state: PickerState<string>, ...keys: KeyPress[]): { state: PickerState<string>; out: PickerOutcome<string>[] } {
   const out = keys.map((k) => {
     const r = pickerKey(state, k);
     state = r.state;

@@ -8,21 +8,21 @@
 // - Escape cancels, and so does the Ctrl+B prefix. Any other key does nothing.
 import { isPrefix, type KeyPress } from "./keymap";
 
-export interface PickerState {
-  items: readonly string[];
+export interface PickerState<T extends string> {
+  items: readonly T[];
   /** The selected item. */
   index: number;
 }
 
-export type PickerOutcome = { type: "moved" } | { type: "chosen"; item: string } | { type: "cancelled" } | { type: "ignored" };
+export type PickerOutcome<T extends string> = { type: "moved" } | { type: "chosen"; item: T } | { type: "cancelled" } | { type: "ignored" };
 
 /** A picker over `items` (not empty), on `selected` when it is one of them, else the first. */
-export function openPicker(items: readonly string[], selected?: string): PickerState {
+export function openPicker<T extends string>(items: readonly T[], selected?: T): PickerState<T> {
   const i = selected === undefined ? -1 : items.indexOf(selected);
   return { items, index: Math.max(0, i) };
 }
 
-export function pickerKey(state: PickerState, k: KeyPress): { state: PickerState; outcome: PickerOutcome } {
+export function pickerKey<T extends string>(state: PickerState<T>, k: KeyPress): { state: PickerState<T>; outcome: PickerOutcome<T> } {
   const ignored = { state, outcome: { type: "ignored" } as const };
   if (k.composing) return ignored;
   if (isPrefix(k) || (k.key === "Escape" && !k.ctrl && !k.alt && !k.meta)) return { state, outcome: { type: "cancelled" } };

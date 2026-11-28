@@ -1,5 +1,6 @@
 // Ticket 20 against a real hc: an agent that is on PATH only through the box's `.bashrc` starts,
-// reads as itself (agent detection, the program label), and a shell tile reads its rc once.
+// reads as itself (agent detection, the program label), and a shell tile reads its rc once. Both
+// with a `.bash_profile` that sources `.bashrc` (distro skeletons, omarchy) and with only a `.bashrc`.
 // The "agent" is a stand-in script named `pi`, never a real pi.
 import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +15,14 @@ import { findHc, scratchHc } from "./hc";
 const hc = findHc();
 if ("missing" in hc) console.warn(`skipping login shell tests: ${hc.missing}`);
 
-describe.skipIf("missing" in hc)("terminals start through the box's login shell", () => {
+const PROFILES = [
+  // Like omarchy's: a login bash reads .bashrc through .bash_profile.
+  { name: "a .bash_profile that sources .bashrc", profile: `[[ -f ~/.bashrc ]] && . ~/.bashrc\n` },
+  // No profile at all: a login bash reads no .bashrc by itself.
+  { name: "only a .bashrc", profile: null },
+];
+
+describe.skipIf("missing" in hc).each(PROFILES)("terminals start through the box's login shell, with $name", ({ profile }) => {
   const path = (hc as { path: string }).path;
   let scratch: ReturnType<typeof scratchHc>;
   let rt: BoxRuntime;
@@ -27,12 +35,12 @@ describe.skipIf("missing" in hc)("terminals start through the box's login shell"
     mkdirSync(join(home, "agents"));
     writeFileSync(join(home, "agents", "pi"), `#!/bin/sh\necho "fake-pi-in-$(pwd):" "$@"\nwhile :; do sleep 1; done\n`);
     chmodSync(join(home, "agents", "pi"), 0o755);
-    // Like omarchy's: .bashrc stops early unless interactive, and a login bash reads it through .bash_profile.
+    // Like omarchy's: .bashrc stops early unless interactive.
     writeFileSync(
       join(home, ".bashrc"),
       `[[ $- != *i* ]] && return\nexport PATH="$HOME/agents:$PATH"\nPS1='rc$ '\necho x >> "$HOME/rc.count"\n`,
     );
-    writeFileSync(join(home, ".bash_profile"), `[[ -f ~/.bashrc ]] && . ~/.bashrc\n`);
+    if (profile) writeFileSync(join(home, ".bash_profile"), profile);
     // The core's own PATH can't find it, and its shell is bash.
     scratch.env.PATH = "/usr/bin:/bin";
     scratch.env.SHELL = "/bin/bash";
@@ -72,7 +80,7 @@ describe.skipIf("missing" in hc)("terminals start through the box's login shell"
     expect(t.argv).toEqual(["/bin/bash"]);
     await expect.poll(async () => (await rt.get(shell.address!))?.foreground, { timeout: 5_000 }).toEqual({ pid: t.pid, name: "bash" });
     expect(programOf(await rt.get(shell.address!))).toBeNull();
-    // Each start appends one line: the agent's shell (exec'd away) and this one.
+    // Each start appends one line, never two: the agent's shell (exec'd away) and this one.
     expect(readFileSync(join(scratch.dir, "rc.count"), "utf8")).toBe("x\nx\n");
   });
 });

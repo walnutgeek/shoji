@@ -64,7 +64,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
-- Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. bash reads `.bashrc` there only through `.bash_profile` or `.profile`. Shell tiles are still hc's plain interactive shell: `$SHELL -l` made the keys e2e flaky on omarchy (systemd's OSC 3008 prompt hooks), cause not found.
+- Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are still hc's plain interactive shell: `$SHELL -l` made the keys e2e flaky on omarchy (systemd's OSC 3008 prompt hooks), cause not found.
 
 **Untested**
 - Real ssh drops and laptop sleep (only a fake ssh in tests).

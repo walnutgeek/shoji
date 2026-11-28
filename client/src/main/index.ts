@@ -26,7 +26,7 @@ import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
 import type { AgentKind, SpaceAgent } from "../space/doc";
-import { BoxSpaces, type SpacesOptions } from "../space/spaces";
+import { BoxSpaces, type AgentTileOpts, type SpacesOptions, type TileOpts } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
 import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
@@ -332,8 +332,8 @@ ipcMain.on("boxes:collapse", (_e, name: string, collapsed: boolean) => {
   savePrefsNow();
   broadcast("boxes:list", listOf());
 });
-ipcMain.handle("window:shown", () => windowKeeper.shown);
-ipcMain.on("window:set-shown", (_e, key: string | null) => windowKeeper.setShown(key));
+ipcMain.handle("window:last-space", () => windowKeeper.lastSpace);
+ipcMain.on("window:set-last-space", (_e, key: string | null) => windowKeeper.setLastSpace(key));
 ipcMain.handle("box:link",async (_e, box: string) => linkOf(box, await boxOf(box).runtime()));
 
 // --- Viewer tiles --------------------------------------------------------------------------------
@@ -361,8 +361,7 @@ ipcMain.on("viewer:place", (e, key: string, rect: Rect | null) => {
     () => {},
   );
 });
-// The e2e tests set `shojiSnapshotFails` to see a failed capture's fallback.
-ipcMain.handle("viewer:snapshot", (e, key: string) => ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails ? null : (viewers.get(e.sender)?.snapshot(key) ?? null)));
+ipcMain.handle("viewer:snapshot", (e, key: string) => viewers.get(e.sender)?.snapshot(key) ?? null);
 ipcMain.on("viewer:focus", (e, key: string | null) => viewers.get(e.sender)?.focus(key));
 ipcMain.on("viewer:drop", (e, key: string) => {
   placing.delete(key);
@@ -406,12 +405,10 @@ ipcMain.handle("spaces:remove", async (_e, box: string, spaceId: string) => {
   }
   await s.removeSpace(spaceId);
 });
-type TileOpts = { size?: Size; id?: string; after?: string };
-type AgentOpts = TileOpts & { kind?: AgentKind };
 ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
   await (await spacesOf(box)).addShell(spaceId, opts);
 });
-ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: AgentOpts = {}) => {
+ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: AgentTileOpts = {}) => {
   await (await spacesOf(box)).addAgent(spaceId, opts);
 });
 ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}) => {

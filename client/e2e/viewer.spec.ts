@@ -13,22 +13,15 @@ import { freeLocalPort } from "../src/runtime/connect";
 import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, inStrip } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
-const bun = (() => {
-  try {
-    return execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
-  } catch {
-    return "";
-  }
-})();
+const bun = bunPath();
 
 test.skip("missing" in hc || !bun, "missing" in hc ? hc.missing : "no bun to run the gateway and show with");
 test.describe.configure({ mode: "serial" });
 
-type ViewInfo = { url: string; visible: boolean; bounds: Rect; partition: string; zoom: number; focused: boolean; keyboard: boolean };
 
 let app: ElectronApplication;
 let page: Page;
@@ -80,9 +73,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
-const views = () => app.evaluate(() => (globalThis as unknown as { shojiViewers: () => Record<string, ViewInfo> }).shojiViewers());
-const view = async (id: string) => (await views())[id];
+const view = async (id: string) => (await views(app))[id];
 /**
  * Whether the tile's view has the keyboard: Shoji gave it the keyboard, and Chromium reports the
  * view focused. Chromium reports focus only inside the OS's key window, which a CI runner's macOS
@@ -100,7 +91,7 @@ const inViewer = (id: string, code: string) =>
 /** A viewer tile's body as this page lays it out, in window px (the view's bounds should match). */
 async function bodyRect(id: string): Promise<Rect> {
   const zoom = await page.evaluate(() => window.devicePixelRatio);
-  const r = await tile(id).getByTestId("viewer-body").evaluate((e) => e.getBoundingClientRect().toJSON() as Rect);
+  const r = await anyTile(page, id).getByTestId("viewer-body").evaluate((e) => e.getBoundingClientRect().toJSON() as Rect);
   const x = Math.round(r.x * zoom);
   const y = Math.round(r.y * zoom);
   return { x, y, width: Math.round((r.x + r.width) * zoom) - x, height: Math.round((r.y + r.height) * zoom) - y };
@@ -151,7 +142,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   ids.viewer = shown[1]![1]!;
   const m = await minimums(page);
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2 + GAP_PX + 2));
-  await expect(tile(ids.viewer)).toContainText("viewer · viewer-demo");
+  await expect(anyTile(page, ids.viewer)).toContainText("viewer · viewer-demo");
 
   // Its page: the viewer for this space's project, through the gateway's port, once the gateway is up.
   await expect.poll(async () => (await view(ids.viewer))?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=viewer-demo`);
@@ -167,7 +158,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await expectOnBody(ids.viewer);
 
   // Type into the shell: show the card as a review, which waits for the answer.
-  const shell = tile(ids.shell);
+  const shell = anyTile(page, ids.shell);
   await shell.locator(".term").click();
   await page.keyboard.type("echo typed-$((6*7)); show card --review < card.json\n");
   await expect.poll(() => screen(page, shell)).toContain("typed-42");
@@ -205,7 +196,7 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
 
   // Ctrl+B ? shows the help over the tiles: the view steps aside for a dimmed snapshot of its
   // page (ticket 25), never the "Loading…" note; Esc (here) closes it and the live view is back.
-  const body = tile(ids.viewer).getByTestId("viewer-body");
+  const body = anyTile(page, ids.viewer).getByTestId("viewer-body");
   await keyInViewer(ids.viewer, "b", ["control"]);
   await expect(page.getByTestId("keys")).toBeVisible();
   await keyInViewer(ids.viewer, "?", ["shift"]);
@@ -224,7 +215,14 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
   // A capture that fails leaves the body dimmed and empty, still never "Loading…".
-  await app.evaluate(() => void ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails = true));
+  // The view's own capture is stubbed in the main process, as clipboard.spec stubs the clipboard.
+  const failCaptures = (fail: boolean) =>
+    app.evaluate((_e, [id, fail]) => {
+      const wc = (globalThis as unknown as { shojiViewerContents: (id: string) => { capturePage?: unknown } }).shojiViewerContents(id as string);
+      if (fail) wc.capturePage = () => Promise.reject(new Error("capture stubbed to fail"));
+      else delete wc.capturePage; // back to WebContents.prototype's
+    }, [ids.viewer, fail] as const);
+  await failCaptures(true);
   await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "?", ["shift"]);
   await expect(page.getByTestId("help")).toBeVisible();
@@ -233,7 +231,7 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect(snapshot).toHaveCount(0);
   await expect(body).toHaveText("");
   await page.keyboard.press("Escape");
-  await app.evaluate(() => void ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails = false));
+  await failCaptures(false);
   await expect(page.getByTestId("help")).toBeHidden();
   await expectOnBody(ids.viewer);
   await expect(body).not.toHaveClass(/covered/);
@@ -264,7 +262,7 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect.poll(async () => { const v = await view(ids.viewer); return [v?.keyboard, v?.focused]; }).toEqual([false, false]);
   expect(await inViewer(ids.viewer, `__keys`)).toEqual(["q"]);
   await page.keyboard.type("echo back-in-shell\n");
-  await expect.poll(() => screen(page, tile(ids.shell))).toContain("back-in-shell");
+  await expect.poll(() => screen(page, anyTile(page, ids.shell))).toContain("back-in-shell");
 });
 
 test("the viewer folds and unfolds like any tile, follows a resize, and a second viewer has its own session", async () => {
@@ -275,10 +273,10 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
   await keyInViewer(ids.viewer, "f");
   await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([ids.viewer]);
   await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
-  await expect(tile(ids.viewer)).toBeHidden();
+  await expect(anyTile(page, ids.viewer)).toBeHidden();
 
   // Unfolding it from the strip: placed (and shown) again, on its body.
-  await page.locator(`[data-testid=strip-tile][data-tile-id="${ids.viewer}"]`).click();
+  await inStrip(page, ids.viewer).click();
   await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([]);
   await expectOnBody(ids.viewer);
 
@@ -329,8 +327,8 @@ test("another space's viewer is hidden while that space isn't shown; closing a v
   await expect.poll(async () => (await view(otherViewer))?.visible).toBe(false);
 
   // Closing one (its header's ×): no question asked, and its view is gone.
-  await tile(ids.viewer2).getByTestId("close").click();
-  await expect(tile(ids.viewer2)).toHaveCount(0);
-  await expect.poll(async () => Object.keys(await views()).includes(ids.viewer2)).toBe(false);
+  await anyTile(page, ids.viewer2).getByTestId("close").click();
+  await expect(anyTile(page, ids.viewer2)).toHaveCount(0);
+  await expect.poll(async () => Object.keys(await views(app)).includes(ids.viewer2)).toBe(false);
   await expectOnBody(ids.viewer);
 });

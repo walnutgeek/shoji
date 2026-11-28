@@ -4,9 +4,8 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, stopHc } from "./app";
+import { appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, stopHc, spaces } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -34,8 +33,7 @@ test.afterAll(async () => {
   }
 });
 
-const spaces = (): Promise<SpaceView[]> => page.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
-const spaceOf = async (project: string) => (await spaces()).find((s) => s.project === project)!;
+const spaceOf = async (project: string) => (await spaces(page)).find((s) => s.project === project)!;
 const shownTiles = () => page.locator(SHOWN_TILES);
 const picker = (p: Page) => p.getByTestId("agent-picker");
 const selected = () => page.locator("[data-testid=agent-picker-item][data-selected=true]").getAttribute("data-kind");

@@ -68,6 +68,11 @@ export interface SpacesOptions {
   viewer?: boolean;
 }
 
+/** Where a new tile goes and its size: `id` for the new tile, `after` the tile it follows. */
+export type TileOpts = { size?: Size; id?: string; after?: string };
+/** A new agent tile's: `kind` when it isn't the space's own. */
+export type AgentTileOpts = TileOpts & { kind?: AgentKind };
+
 export type CloseCheck = { ask: false } | { ask: true; program: string };
 
 const DEFAULT_AGENTS: Record<AgentKind, string[]> = { claude: ["claude"], pi: ["pi"] };
@@ -250,7 +255,7 @@ export class BoxSpaces {
    * the row (the focused one, rule 2), or at the end. `id`: the new tile's id, so the caller can
    * tell its own new tile from one another client added when the doc changes.
    */
-  addShell(spaceId: string, opts: { size?: Size; id?: string; after?: string } = {}): Promise<TileView> {
+  addShell(spaceId: string, opts: TileOpts = {}): Promise<TileView> {
     return this.addTerminal(spaceId, "shell", opts);
   }
 
@@ -259,7 +264,7 @@ export class BoxSpaces {
    * (the picker's choice), else the space's own (a shell space has none, so it needs `kind`).
    * Unlike the space's first agent it is not pinned: you pin it if you want.
    */
-  addAgent(spaceId: string, opts: { size?: Size; id?: string; after?: string; kind?: AgentKind } = {}): Promise<TileView> {
+  addAgent(spaceId: string, opts: AgentTileOpts = {}): Promise<TileView> {
     return this.addTerminal(spaceId, "agent", opts);
   }
 
@@ -307,7 +312,7 @@ export class BoxSpaces {
     await this.update((doc) => removeSpace(doc, spaceId));
   }
 
-  private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string; kind?: AgentKind }): Promise<TileView> {
+  private async addTerminal(spaceId: string, type: "agent" | "shell", opts: AgentTileOpts): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
     const kind = type === "agent" ? (opts.kind ?? spaceAgentKind(space)) : null;

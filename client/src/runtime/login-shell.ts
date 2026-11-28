@@ -1,12 +1,18 @@
 // Starting a terminal's program through the box's login, interactive shell (ticket 20), so a PATH
 // set in `.profile`/`.bashrc` (nvm, mise, ~/.local/bin) applies, as when it is typed in a shell:
 // `$SHELL -lic 'exec <argv…>'`. `-i` because many `.bashrc`s return early when not interactive.
+// bash also reads `.bashrc` itself when the program isn't found yet (see `bashrcGuard`).
 // `exec` replaces the shell, so the terminal's process (and its foreground) is the program itself.
 // Pure: the adapter learns `$SHELL` and calls these.
 
 /** Shells that take `-lic` (login, interactive, then the command) and POSIX quoting. */
 const POSIX = new Set(["bash", "zsh", "sh", "dash", "ksh", "mksh", "yash"]);
 const FALLBACK = "/bin/sh";
+
+/** The flags before the script, per shell: `loginArgv` adds them, `startedProgram` looks for them. */
+const POSIX_FLAGS = ["-lic"] as const;
+const FISH_FLAGS = ["-l", "-i", "-c"] as const;
+const FALLBACK_FLAGS = ["-lc"] as const;
 
 /** Words that mean the same quoted or not, in sh and in fish. */
 const BARE = /^[A-Za-z0-9_@%+=:,./-]+$/;
@@ -36,9 +42,22 @@ export function loginArgv(shell: string | null, argv: readonly string[] | undefi
   const known = shell?.startsWith("/") ? shell : null;
   const name = known ? basename(known) : "";
   if (!argv?.length) return undefined;
-  if (known && POSIX.has(name)) return [known, "-lic", `exec ${argv.map(shQuote).join(" ")}`];
-  if (known && name === "fish") return [known, "-l", "-i", "-c", `exec ${argv.map(fishQuote).join(" ")}`];
-  return [FALLBACK, "-lc", `exec ${argv.map(shQuote).join(" ")}`];
+  const exec = `exec ${argv.map(shQuote).join(" ")}`;
+  if (known && name === "bash") return [known, ...POSIX_FLAGS, bashrcGuard(argv[0]!) + exec];
+  if (known && POSIX.has(name)) return [known, ...POSIX_FLAGS, exec];
+  if (known && name === "fish") return [known, ...FISH_FLAGS, `exec ${argv.map(fishQuote).join(" ")}`];
+  return [FALLBACK, ...FALLBACK_FLAGS, exec];
+}
+
+/**
+ * A login bash reads `.bash_profile` (or `.profile`) but `.bashrc` only if that sources it, so a
+ * PATH set only in `.bashrc` (nvm's installer puts it there) would be missed on a box without
+ * such a profile. So before `exec`, bash reads `.bashrc` itself, but only when the program isn't
+ * found yet: with the usual profile that sources it, `.bashrc` is still read once. zsh, fish and
+ * the sh-likes read their interactive rc in a login, interactive shell already.
+ */
+function bashrcGuard(program: string): string {
+  return `command -v ${shQuote(program)} >/dev/null 2>&1 || { [ -r ~/.bashrc ] && . ~/.bashrc; }; `;
 }
 
 /**
@@ -49,12 +68,22 @@ export function startedProgram(argv: readonly string[]): string[] {
   const [, ...flags] = argv;
   const script = flags.at(-1);
   const head = flags.slice(0, -1).join(" ");
-  const fish = head === "-l -i -c";
-  if ((head === "-lic" || head === "-lc" || fish) && script?.startsWith("exec ")) {
-    const words = unquote(script.slice(5), fish);
+  const fish = head === FISH_FLAGS.join(" ");
+  if ((head === POSIX_FLAGS.join(" ") || head === FALLBACK_FLAGS.join(" ") || fish) && script) {
+    const words = execWords(script, fish);
     if (words?.length) return words;
   }
   return [...argv];
+}
+
+/** The words of `exec …`, after bash's `.bashrc` guard if it has one for that program; null if not ours. */
+function execWords(script: string, fish: boolean): string[] | null {
+  const guarded = !fish && script.startsWith("command -v ");
+  const at = guarded ? script.indexOf("; }; exec ") + "; }; ".length : 0;
+  if ((guarded && at < "; }; ".length) || !script.startsWith("exec ", at)) return null;
+  const words = unquote(script.slice(at + 5), fish);
+  if (!words?.length || (guarded && script.slice(0, at) !== bashrcGuard(words[0]!))) return null;
+  return words;
 }
 
 /** Splits what `shQuote` (or `fishQuote`) joined with spaces; null for anything else. */

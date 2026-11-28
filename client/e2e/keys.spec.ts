@@ -8,7 +8,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES, createSpace, prefix, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES, createSpace, prefix, stopHc, appHcEnv, anyTile, views, inStrip } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -35,14 +35,12 @@ test.afterAll(async () => {
   }
 });
 
-const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
-const stripItem = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
 const tileIds = () => page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")!));
 const layout = () => page.evaluate(() => window.shojiLayout());
 const focused = async () => (await layout()).focus;
 /** The tile holding the keyboard (its xterm's textarea, or anything else inside it). */
 const keyboardIn = () => page.evaluate(() => (document.activeElement?.closest("[data-tile-id]") as HTMLElement | null)?.dataset.tileId ?? null);
-const screen = (id: string) => screenOf(page, tile(id));
+const screen = (id: string) => screenOf(page, anyTile(page, id));
 
 /** Ctrl+B, then one key. */
 
@@ -96,13 +94,13 @@ test("prefix + h j k l and the arrows move focus to the neighbouring tile, keybo
 
 test("prefix + f folds the focused tile, and prefix + u unfolds it again", async () => {
   await prefix(page, "f");
-  await expect(stripItem(ids.s2)).toHaveAttribute("data-state", "folded");
-  await expect(tile(ids.s2)).toBeHidden();
+  await expect(inStrip(page, ids.s2)).toHaveAttribute("data-state", "folded");
+  await expect(anyTile(page, ids.s2)).toBeHidden();
   // Focus goes to the visible tile used last.
   await expect.poll(focused).toBe(ids.s1);
   await expect.poll(keyboardIn).toBe(ids.s1);
   await prefix(page, "u");
-  await expect(stripItem(ids.s2)).toHaveAttribute("data-state", "visible");
+  await expect(inStrip(page, ids.s2)).toHaveAttribute("data-state", "visible");
   await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.s1, ids.s2]], focus: ids.s2 });
   await expect.poll(keyboardIn).toBe(ids.s2);
 });
@@ -118,9 +116,9 @@ test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Esca
   await page.keyboard.press("Escape"); // cancels
   // Pin the tile and unpin it again: commands, and the strip shows the shared flag.
   await prefix(page, "t");
-  await expect(stripItem(ids.s2)).toContainText("pinned");
+  await expect(inStrip(page, ids.s2)).toContainText("pinned");
   await prefix(page, "t");
-  await expect(stripItem(ids.s2)).not.toContainText("pinned");
+  await expect(inStrip(page, ids.s2)).not.toContainText("pinned");
   await page.keyboard.type("ab");
   // od shows exactly 002 (Ctrl+B), a, b: nothing else was read.
   await expect.poll(() => screen(ids.s2)).toMatch(/002\s+a\s+b\s*$/m);
@@ -132,7 +130,7 @@ test("prefix + / searches the focused terminal: the find bar selects the match, 
   await expect.poll(() => screen(ids.s2)).toMatch(/^needle-42$/m);
   const before = (await screen(ids.s2)).split("needle-42").length;
   await prefix(page, "/");
-  const find = tile(ids.s2).getByTestId("find");
+  const find = anyTile(page, ids.s2).getByTestId("find");
   await expect(find).toBeVisible();
   await expect(find).toBeFocused();
   await page.keyboard.type("needle-42");
@@ -151,7 +149,7 @@ test("the find bar counts matches ('2 of 3'), steps with its ↑ ↓ buttons, sa
   await expect.poll(() => screen(ids.s2)).toMatch(/^hay-7 hay-7 hay-7$/m);
   const before = await screen(ids.s2);
   await prefix(page, "/");
-  const bar = tile(ids.s2).locator(".find");
+  const bar = anyTile(page, ids.s2).locator(".find");
   const count = bar.getByTestId("find-count");
   await expect(bar).toContainText("Enter / Shift+Enter");
   await page.keyboard.type("hay-7");
@@ -177,14 +175,14 @@ test("the find bar counts matches ('2 of 3'), steps with its ↑ ↓ buttons, sa
 test("prefix + v makes a viewer tile next to the focused one, which prefix + x closes at once; prefix + ? lists the keys", async () => {
   const n = (await tileIds()).length;
   const viewer = await added("v");
-  await expect(tile(viewer)).toHaveAttribute("data-type", "viewer");
+  await expect(anyTile(page, viewer)).toHaveAttribute("data-type", "viewer");
   await expect.poll(focused).toBe(viewer);
   // Its page's view (this spec runs no gateway, so the page itself doesn't load); closing ends it.
-  const views = () => app.evaluate(() => Object.keys((globalThis as unknown as { shojiViewers: () => object }).shojiViewers()));
-  await expect.poll(views).toEqual([viewer]);
+  const viewIds = async () => Object.keys(await views(app));
+  await expect.poll(viewIds).toEqual([viewer]);
   await prefix(page, "x");
-  await expect(tile(viewer)).toHaveCount(0);
-  await expect.poll(views).toEqual([]);
+  await expect(anyTile(page, viewer)).toHaveCount(0);
+  await expect.poll(viewIds).toEqual([]);
   expect((await tileIds()).length).toBe(n);
   await expect.poll(focused).toBe(ids.s2);
   await expect.poll(keyboardIn).toBe(ids.s2);
@@ -202,20 +200,20 @@ test("prefix + v makes a viewer tile next to the focused one, which prefix + x c
 test("prefix + a makes a new agent tile; prefix + x on it asks first, and on an idle shell closes at once", async () => {
   ids.agent2 = await added("a");
   await expect.poll(focused).toBe(ids.agent2);
-  await expect(tile(ids.agent2)).toHaveAttribute("data-type", "agent");
+  await expect(anyTile(page, ids.agent2)).toHaveAttribute("data-type", "agent");
   await expect.poll(() => screen(ids.agent2)).toContain(`stand-in-agent-in-${projectDir}`);
   await prefix(page, "x");
-  await expect(tile(ids.agent2).getByTestId("confirm")).toBeVisible();
-  await tile(ids.agent2).getByTestId("cancel-close").click();
-  await expect(tile(ids.agent2)).toBeVisible();
+  await expect(anyTile(page, ids.agent2).getByTestId("confirm")).toBeVisible();
+  await anyTile(page, ids.agent2).getByTestId("cancel-close").click();
+  await expect(anyTile(page, ids.agent2)).toBeVisible();
 
   // Close an idle shell by key: unfold s1 if the agent folded it, focus it, close.
-  if ((await layout()).folded.includes(ids.s1)) await stripItem(ids.s1).click();
-  else await tile(ids.s1).locator(".term").click();
+  if ((await layout()).folded.includes(ids.s1)) await inStrip(page, ids.s1).click();
+  else await anyTile(page, ids.s1).locator(".term").click();
   await expect.poll(focused).toBe(ids.s1);
   await prefix(page, "x");
-  await expect(tile(ids.s1)).toHaveCount(0);
-  await expect(stripItem(ids.s1)).toHaveCount(0);
+  await expect(anyTile(page, ids.s1)).toHaveCount(0);
+  await expect(inStrip(page, ids.s1)).toHaveCount(0);
 });
 
 test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
@@ -245,7 +243,7 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   // The first space comes back as this client left it.
   await expect.poll(async () => (await layout()).columns).toEqual(first.columns);
   await expect.poll(focused).toBe(first.focus);
-  for (const id of first.columns.flat()) await expect(tile(id)).toBeVisible();
+  for (const id of first.columns.flat()) await expect(anyTile(page, id)).toBeVisible();
   await prefix(page, "p"); // wraps around to the last
   await expect(bar).toContainText("other-project");
   await prefix(page, "2"); // already shown: nothing changes

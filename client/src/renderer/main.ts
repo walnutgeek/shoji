@@ -20,19 +20,19 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
-import { openPicker, pickerKey, type PickerState } from "../keys/picker";
 import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
-import { arrived, type Shown as ShowKind } from "../layout/arrival";
+import { arrived, type ShowKind } from "../layout/arrival";
 import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
-import { AGENT_KINDS, spaceAgentKind, spaceName, type AgentKind } from "../space/doc";
+import { spaceAgentKind, spaceName, type AgentKind } from "../space/doc";
 import { stripLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
-import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
+import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { takeCopies } from "./clipboard";
-import { onPopups, popup, popupRects } from "./popups";
+import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
+import { AgentPicker } from "./picker";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -73,13 +73,8 @@ interface TermUi extends TileParts {
  * A viewer tile: its view covers `body`, which shows a note only while there is no page over it,
  * and a dimmed snapshot of the page while a popup is over the tile (`cover`).
  */
-interface ViewerUi extends TileParts {
+interface ViewerUi extends TileParts, Coverable {
   kind: "viewer";
-  body: HTMLElement;
-  /** The rect last sent for its view (JSON), so it is sent only when it moves. */
-  placed: string;
-  /** While a popup is over it: its view's snapshot, until taken (`pending`) the view stays up. */
-  cover: { pending: boolean } | null;
 }
 
 type TileUi = TermUi | ViewerUi;
@@ -91,7 +86,6 @@ const strip = document.getElementById("strip")!;
 const keysHint = document.getElementById("keys")!;
 const help = document.getElementById("help")!;
 help.onclick = () => closeHelp();
-const pickerEl = document.getElementById("picker")!;
 /** Mounted tiles, by tile key (`box/id`). */
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
@@ -208,6 +202,7 @@ function takeList(list: BoxList): void {
   boxList = list;
   for (const b of gone) {
     states.delete(b);
+    early.delete(b);
     links.delete(b);
     saved.delete(b);
     loaded.delete(b);
@@ -221,7 +216,7 @@ function takeList(list: BoxList): void {
 }
 boxApi.onList(takeList);
 void boxApi
-  .shown()
+  .lastSpace()
   .then((k) => void (chosenSpace ??= k), () => {})
   .then(() => boxApi.list())
   .then(takeList);
@@ -229,6 +224,7 @@ void boxApi
 api.onState((state) => {
   if (!boxList.boxes.includes(state.box)) return;
   states.set(state.box, state);
+  markEarly(state.box);
   if (loaded.has(state.box)) render();
 });
 // A box's state arrives once it is reached (which may take retries). Reading it can still fail
@@ -242,6 +238,7 @@ function load(box: string): void {
       if (!boxList.boxes.includes(box)) return;
       saved.set(box, layouts);
       if (!states.has(box)) states.set(box, state);
+      markEarly(box);
       loaded.add(box);
       render();
       markReady();
@@ -307,7 +304,7 @@ function render(): void {
   // Kept for the next start, unless a space to restore is still missing only because its box isn't read yet.
   if (key && key !== reportedShown && (key === chosenSpace || !chosenSpace || boxList.boxes.every((b) => loaded.has(b)))) {
     reportedShown = key;
-    boxApi.setShown(key);
+    boxApi.setLastSpace(key);
   }
   spaceBox = box;
   const all = boxes.flatMap((b) => b.spaces.map((s) => ({ key: refKey(b.box, s.id), box: b.box, space: s })));
@@ -394,12 +391,22 @@ function screen(): Screen | null {
  * badged until you show it, which acts then, as for an agent's tile started while you were away.
  */
 const shows = new Map<string, ShowKind>();
-boxApi.onShown((box, shown) => {
+/** Shows heard for a box whose state isn't read yet (a pending review read on the feed's first connect): marked once it is. */
+const early = new Map<string, FeedShown[]>();
+function markShown(box: string, shown: FeedShown): void {
   for (const s of states.get(box)?.spaces ?? []) {
     if (s.project !== shown.project) continue;
     const key = refKey(box, s.id);
     shows.set(key, shown.review ? "review" : (shows.get(key) ?? "artifact"));
   }
+}
+function markEarly(box: string): void {
+  for (const shown of early.get(box) ?? []) markShown(box, shown);
+  early.delete(box);
+}
+boxApi.onShown((box, shown) => {
+  if (!states.has(box)) return void early.set(box, [...(early.get(box) ?? []), shown]);
+  markShown(box, shown);
   render();
 });
 
@@ -539,18 +546,21 @@ function placeViewers(): void {
   for (const [id, t] of tiles) {
     if (t.kind !== "viewer") continue;
     if (t.el.dataset.visible !== "true" || t.el.dataset.shown !== "true" || links.get(t.box)?.gatewayPort == null) continue;
-    const r = t.body.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) bodies.set(id, { x: r.x, y: r.y, width: r.width, height: r.height });
+    const r = rectOf(t.body);
+    if (r.width > 0 && r.height > 0) bodies.set(id, r);
   }
   const under = covered(bodies, popupRects());
   for (const [id, t] of tiles) {
     if (t.kind !== "viewer") continue;
     let rect = bodies.get(id) ?? null;
     if (rect && under.has(id)) {
-      if (!t.cover) coverViewer(id, t);
+      if (!t.cover) coverViewer(t, () => viewerApi.snapshot(id), placeViewers);
       if (t.cover!.pending) continue; // the view stays up until its picture is taken
       rect = null;
-    } else if (t.cover) uncoverViewer(t);
+    } else if (t.cover) {
+      uncoverViewer(t);
+      viewerNote(t);
+    }
     // The page's zoom too: the view's bounds are in window px, so a new zoom moves it.
     const key = JSON.stringify(rect && { ...rect, zoom: window.devicePixelRatio });
     if (key === t.placed) continue;
@@ -560,32 +570,6 @@ function placeViewers(): void {
 }
 
 onPopups(() => placeViewers());
-
-/**
- * A popup is over the viewer tile: its body shows a snapshot of the page, dimmed, in place of the
- * view. One not shown yet has no page to take: its body is dimmed and empty, as when the
- * capture fails, never "Loading…".
- */
-function coverViewer(id: string, t: ViewerUi): void {
-  const cover = { pending: t.placed !== "null" };
-  t.cover = cover;
-  t.body.replaceChildren();
-  t.body.classList.add("covered");
-  if (!cover.pending) return;
-  const done = (url: string | null) => {
-    if (t.cover !== cover) return; // the popup closed meanwhile
-    cover.pending = false;
-    if (url) t.body.replaceChildren(el("img", { src: url, alt: "", "data-testid": "viewer-snapshot" }));
-    placeViewers();
-  };
-  viewerApi.snapshot(id).then(done, () => done(null));
-}
-
-function uncoverViewer(t: ViewerUi): void {
-  t.cover = null;
-  t.body.classList.remove("covered");
-  viewerNote(t);
-}
 
 /** Handles between columns: dragging one sets your preferred width for the column on its left. */
 function renderDividers(columns: { x: number; width: number; tiles: { id: string }[] }[]): void {
@@ -882,11 +866,11 @@ window.addEventListener(
   (e) => {
     const k: KeyPress = { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing };
     // The agent picker, while open, takes every key: none reaches a terminal or the key map.
-    if (picker) {
+    if (agentPicker.open) {
       if (k.composing) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      return pickerPress(k);
+      return agentPicker.press(k);
     }
     const r = press(keys, k);
     keys = r.state;
@@ -1063,60 +1047,26 @@ function closeHelp(): void {
 
 // --- The agent picker (Ctrl+B A; `a` in a shell space): which agent kind the new tile runs -----------
 
-/** While open: its state, and the space (key) it adds the tile to. */
-let picker: { state: PickerState; space: string } | null = null;
+const agentPicker = new AgentPicker(document.getElementById("picker")!, {
+  chosen(kind, forSpace) {
+    if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
+    newTile("agent", kind);
+  },
+  closed() {
+    const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+    if (t) giveKeyboard(t);
+  },
+});
 
-/** Opens the picker over the tiles for the shown space, on the first kind other than the space's own. */
+/** Opens the picker over the tiles for the shown space; the keyboard comes to this page, as for the help. */
 function openAgentPicker(): void {
   if (!space || !shownSpace) return hint("No space yet: create one first");
   if (!help.hidden) closeHelp();
-  const own = spaceAgentKind(space);
-  picker = { state: openPicker(AGENT_KINDS, AGENT_KINDS.find((k) => k !== own)), space: shownSpace };
-  renderPicker();
-  pickerEl.hidden = false;
-  // Like the help: viewer views under it step aside, and the keyboard comes to this page.
-  popup(pickerEl, true);
+  agentPicker.show(shownSpace, spaceAgentKind(space));
   if (viewerKeyboard) {
     viewerKeyboard = false;
     viewerApi.focus(null);
   }
-}
-
-function closeAgentPicker(): void {
-  if (!picker) return;
-  picker = null;
-  pickerEl.hidden = true;
-  popup(pickerEl, false);
-  const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-  if (t) giveKeyboard(t);
-}
-
-function pickerPress(k: KeyPress): void {
-  if (!picker) return;
-  const r = pickerKey(picker.state, k);
-  picker.state = r.state;
-  if (r.outcome.type === "moved") renderPicker();
-  else if (r.outcome.type === "cancelled") closeAgentPicker();
-  else if (r.outcome.type === "chosen") pickAgent(r.outcome.item as AgentKind);
-}
-
-/** You chose a kind: a new agent tile of it in the space the picker was opened for, if still shown. */
-function pickAgent(kind: AgentKind): void {
-  const forSpace = picker?.space;
-  closeAgentPicker();
-  if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
-  newTile("agent", kind);
-}
-
-function renderPicker(): void {
-  if (!picker) return;
-  const own = space ? spaceAgentKind(space) : null;
-  const items = picker.state.items.map((kind, i) => {
-    const item = el("li", { "data-testid": "agent-picker-item", "data-kind": kind, "data-selected": String(i === picker!.state.index), role: "option", "aria-selected": String(i === picker!.state.index) }, el("span", { class: "key" }, kind[0]!), kind, ...(kind === own ? [el("span", { class: "own" }, "this space's")] : []));
-    item.onclick = () => pickAgent(kind as AgentKind);
-    return item;
-  });
-  pickerEl.replaceChildren(el("h2", {}, "New agent tile"), el("ul", { role: "listbox" }, ...items), el("p", {}, "↑↓ or a first letter, Enter to start, Esc to cancel"));
 }
 
 /** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */

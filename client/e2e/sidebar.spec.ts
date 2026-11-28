@@ -9,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, Size } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv, anyTile, spaces } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -45,12 +45,11 @@ test.afterAll(async () => {
 const entries = (p: Page = page) => p.getByTestId("space");
 const entry = (project: string, p: Page = page) => p.locator("[data-testid=space]", { hasText: project });
 const selected = (p: Page = page) => p.locator("[data-testid=space][data-selected=true]");
-const state = (p: Page = page): Promise<SpaceView[]> => p.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
+const state = (p: Page = page): Promise<SpaceView[]> => spaces(p);
 const spaceOf = async (project: string) => (await state()).find((s) => s.project === project)!;
 /** Tile ids the window's main process holds an attachment for. */
 const attached = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached().sort());
 const sizeOf = async (address: string) => (await rt.get(address))?.size;
-const tile = (id: string) => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
 
 test("the sidebar creates spaces: a directory completed from the box, its agent kind; a missing directory is refused", async () => {
   const est = await minimums(page);
@@ -82,7 +81,7 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   await expect(page.getByTestId("space-error")).toBeHidden();
   await expect(selected()).toContainText("alpha-project");
   await expect(selected()).toContainText("claude");
-  await expect.poll(async () => screenOf(page, tile((await spaceOf("alpha-project")).tiles[0]!.id))).toContain(`stand-in-agent-in-${root}/alpha-project`);
+  await expect.poll(async () => screenOf(page, anyTile(page, (await spaceOf("alpha-project")).tiles[0]!.id))).toContain(`stand-in-agent-in-${root}/alpha-project`);
   const m = await minimums(page);
   await setMainSize(app, page, row(m, 1), Math.ceil(m.height * 2.3));
 
@@ -92,7 +91,7 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   await expect(selected()).toContainText("beta-project");
   await expect(selected()).toContainText("pi");
   await expect(page.getByTestId("bar")).toContainText("beta-project");
-  await expect.poll(async () => screenOf(page, tile((await spaceOf("beta-project")).tiles[0]!.id))).toContain(`stand-in-pi-in-${root}/beta-project`);
+  await expect.poll(async () => screenOf(page, anyTile(page, (await spaceOf("beta-project")).tiles[0]!.id))).toContain(`stand-in-pi-in-${root}/beta-project`);
   // Sidebar order is the box's order, which the 1–9 keys follow.
   await expect(entries().nth(0)).toContainText("alpha-project");
   await expect(entries().nth(1)).toContainText("beta-project");
@@ -109,8 +108,8 @@ test("selecting a space by click or by key switches the main area and the strip,
   await expect(selected()).toContainText("alpha-project");
   await expect(page.getByTestId("bar")).toContainText("alpha-project");
   await expect.poll(stripIds).toEqual(alpha.tiles.map((t) => t.id));
-  await expect(tile(alpha.tiles[0]!.id)).toBeVisible();
-  await expect(tile(beta.tiles[0]!.id)).toBeHidden();
+  await expect(anyTile(page, alpha.tiles[0]!.id)).toBeVisible();
+  await expect(anyTile(page, beta.tiles[0]!.id)).toBeHidden();
   // The keyboard goes back to the space's focused tile, so keys work right after a click.
   await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[data-tile-id]")?.getAttribute("data-tile-id") ?? null)).toBe(alpha.tiles[0]!.id);
 
@@ -129,11 +128,11 @@ test("only the shown space and the one used just before it stay attached; switch
   await expect.poll(async () => (await spaceOf("alpha-project")).tiles.length).toBe(2);
   const alpha = await spaceOf("alpha-project");
   const shell = alpha.tiles[1]!;
-  await expect.poll(() => screenOf(page, tile(shell.id))).toMatch(/\S/);
-  await tile(shell.id).locator(".term").click();
+  await expect.poll(() => screenOf(page, anyTile(page, shell.id))).toMatch(/\S/);
+  await anyTile(page, shell.id).locator(".term").click();
   // A short prompt: a prompt that wraps is redrawn over the line above it on every resize.
   await page.keyboard.type("PS1='$ '; for i in $(seq 1 150); do echo row-$i; done; echo marker-$((6*7))\n");
-  await expect.poll(() => screenOf(page, tile(shell.id))).toMatch(/^marker-42$/m);
+  await expect.poll(() => screenOf(page, anyTile(page, shell.id))).toMatch(/^marker-42$/m);
   const rows = await page.evaluate((id) => window.shojiTerms[id]!.rows, shell.id);
   expect(rows).toBeLessThan(150); // row-1 is history, not on the screen
 
@@ -158,8 +157,8 @@ test("only the shown space and the one used just before it stay attached; switch
   // Back to alpha: a new xterm, filled by hc's first paint, history included.
   await entry("alpha-project").click();
   await expect(selected()).toContainText("alpha-project");
-  await expect.poll(() => screenOf(page, tile(shell.id))).toMatch(/^marker-42$/m);
-  const text = await screenOf(page, tile(shell.id));
+  await expect.poll(() => screenOf(page, anyTile(page, shell.id))).toMatch(/^marker-42$/m);
+  const text = await screenOf(page, anyTile(page, shell.id));
   expect(text).toMatch(/^row-1$/m);
   expect(text).toMatch(/^row-150$/m);
   expect(text.indexOf("row-1\n")).toBeLessThan(text.indexOf("row-150"));

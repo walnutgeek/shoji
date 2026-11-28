@@ -7,9 +7,8 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
-import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, SHOWN_TILES, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, row, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv, spaces, tile, inStrip } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -50,16 +49,13 @@ test.afterAll(async () => {
   }
 });
 
-const spaces = (): Promise<SpaceView[]> => page.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
-const spaceOf = async (project: string) => (await spaces()).find((s) => s.project === project)!;
-const tile = (id: string) => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
-const onTile = (id: string) => tile(id).getByTestId("agent-status");
-const inStrip = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
+const spaceOf = async (project: string) => (await spaces(page)).find((s) => s.project === project)!;
+const onTile = (id: string) => tile(page, id).getByTestId("agent-status");
 const dotOf = (project: string) => page.locator("[data-testid=space]", { hasText: project }).getByTestId("space-status");
 
 /** The agent in this tile reports `state` (with a permission message, for blocked). */
 async function report(tileId: string, state: string, message = ""): Promise<void> {
-  const t = (await spaces()).flatMap((s) => s.tiles).find((x) => x.id === tileId)!;
+  const t = (await spaces(page)).flatMap((s) => s.tiles).find((x) => x.id === tileId)!;
   let a = lines.get(tileId);
   if (!a) {
     a = await rt.attach(t.address!, { cols: 120, rows: 30 }, { onData: () => {}, onEnd: () => {} });
@@ -87,23 +83,23 @@ test("an agent's status shows on its tile, in the strip and on its space, and fo
   const alpha = await createSpace(page, join(root, "alpha"), { agent: "claude" });
   const agent = alpha.tiles[0]!.id;
   await expect(onTile(agent)).toHaveAttribute("data-status", "idle");
-  await expect(inStrip(agent)).toHaveAttribute("data-status", "idle");
+  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "idle");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "idle");
 
   await report(agent, "working");
   await expect(onTile(agent)).toHaveAttribute("data-status", "working");
   await expect(onTile(agent)).toHaveText("working");
-  await expect(inStrip(agent)).toHaveAttribute("data-status", "working");
+  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "working");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "working");
 
   // A plain shell says nothing, and the space follows its agents.
-  await tile(agent).locator(".term").click();
+  await tile(page, agent).locator(".term").click();
   await prefix(page, "s");
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(2);
   const shell = (await spaceOf("alpha")).tiles[1]!.id;
-  await expect(tile(shell)).toBeVisible();
+  await expect(tile(page, shell)).toBeVisible();
   await expect(onTile(shell)).toHaveAttribute("data-status", "");
-  await expect(inStrip(shell)).toHaveAttribute("data-status", "");
+  await expect(inStrip(page, shell)).toHaveAttribute("data-status", "");
 
   await report(agent, "blocked", "approve Bash: rm x");
   await expect(onTile(agent)).toHaveAttribute("data-status", "blocked");
@@ -118,11 +114,11 @@ test("an agent's status shows on its tile, in the strip and on its space, and fo
 test("a space shows its most urgent agent: blocked over working; and status keeps coming for a space not shown", async () => {
   const alpha = await spaceOf("alpha");
   const agent = alpha.tiles[0]!.id;
-  await tile(agent).locator(".term").click();
+  await tile(page, agent).locator(".term").click();
   await prefix(page, "a");
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(3);
   const second = (await spaceOf("alpha")).tiles.find((t) => t.type === "agent" && t.id !== agent)!.id;
-  await expect(inStrip(second)).toHaveAttribute("data-status", "idle");
+  await expect(inStrip(page, second)).toHaveAttribute("data-status", "idle");
   await report(second, "blocked", "approve Edit");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "blocked");
   await report(second, "working");
@@ -149,13 +145,13 @@ test("done means it finished while you weren't looking: it shows until you focus
   await focusWindow();
   // Showing alpha with another tile focused: still done there.
   await page.locator("[data-testid=space]", { hasText: "alpha" }).click();
-  await tile(second).locator(".term").click();
+  await tile(page, second).locator(".term").click();
   await expect(onTile(agent)).toHaveAttribute("data-status", "done");
-  await expect(inStrip(agent)).toHaveAttribute("data-status", "done");
+  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "done");
   // Focusing the tile is looking at it.
-  await tile(agent).locator(".term").click();
+  await tile(page, agent).locator(".term").click();
   await expect(onTile(agent)).toHaveAttribute("data-status", "idle");
-  await expect(inStrip(agent)).toHaveAttribute("data-status", "idle");
+  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "idle");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "working"); // the second agent
 
   // A turn that ends while you watch the tile was seen: idle, not done.

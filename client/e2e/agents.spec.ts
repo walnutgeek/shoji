@@ -9,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, inStrip } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -48,18 +48,15 @@ test.afterAll(async () => {
   }
 });
 
-const spaces = (): Promise<SpaceView[]> => page.evaluate(async () => (await window.shoji.spaces.state("local")).spaces);
-const spaceOf = async (project: string) => (await spaces()).find((s) => s.project === project)!;
+const spaceOf = async (project: string) => (await spaces(page)).find((s) => s.project === project)!;
 const layout = () => page.evaluate(() => window.shojiLayout());
-const tile = (id: string) => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
-const inStrip = (id: string) => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
 const entry = (project: string) => page.locator("[data-testid=space]", { hasText: project });
 /** The tile the keyboard is in. */
 const keyboardIn = () => page.evaluate(() => document.activeElement?.closest("[data-testid=tile]")?.getAttribute("data-tile-id") ?? null);
 
 /** The agent in this tile runs `cmd` as its tool would. */
 async function agentRuns(tileId: string, cmd: string): Promise<void> {
-  const t = (await spaces()).flatMap((s) => s.tiles).find((x) => x.id === tileId)!;
+  const t = (await spaces(page)).flatMap((s) => s.tiles).find((x) => x.id === tileId)!;
   let a = lines.get(tileId);
   if (!a) {
     a = await rt.attach(t.address!, { cols: 120, rows: 30 }, { onData: () => {}, onEnd: () => {} });
@@ -71,7 +68,7 @@ async function agentRuns(tileId: string, cmd: string): Promise<void> {
 /** A new space, once its agent tile is shown. */
 async function newSpace(path: string): Promise<SpaceView> {
   const s = await createSpace(page, path);
-  await expect(tile(s.tiles[0]!.id)).toBeVisible();
+  await expect(tile(page, s.tiles[0]!.id)).toBeVisible();
   return s;
 }
 
@@ -94,12 +91,12 @@ test("an `hc run` from the agent tile opens a tile next to it, visible since it 
   expect((await spaceOf("alpha")).tiles[1]).toMatchObject({ parent: agent, type: "shell", pinned: false });
   // In the row and on screen right after its agent; nothing folded, focus and keyboard untouched.
   await expect.poll(layout).toMatchObject({ columns: [[agent], [child], [shell]], folded: [], badged: [], focus: shell });
-  await expect(tile(child)).toBeVisible();
-  await expect.poll(() => screenOf(page, tile(child))).toContain("dev-server-up");
-  await expect(inStrip(child)).toHaveAttribute("data-state", "visible");
-  await expect(inStrip(child)).toHaveAttribute("data-parent", agent);
-  await expect(inStrip(child)).toContainText("↳");
-  await expect(tile(child).locator("header")).toContainText("from ");
+  await expect(tile(page, child)).toBeVisible();
+  await expect.poll(() => screenOf(page, tile(page, child))).toContain("dev-server-up");
+  await expect(inStrip(page, child)).toHaveAttribute("data-state", "visible");
+  await expect(inStrip(page, child)).toHaveAttribute("data-parent", agent);
+  await expect(inStrip(page, child)).toContainText("↳");
+  await expect(tile(page, child).locator("header")).toContainText("from ");
   expect(await keyboardIn()).toBe(shell);
   // Never used by you: it counts as never used, so it auto-folds before anything you touched.
   expect((await layout()).used[child]).toBe(0);
@@ -111,9 +108,9 @@ test("one that doesn't fit lands folded with a badge: no other tile folds, focus
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(4);
   const second = (await spaceOf("alpha")).tiles.find((t) => ![agent, shell, child].includes(t.id))!.id;
   await expect.poll(layout).toMatchObject({ columns: before.columns, folded: [second], badged: [second], focus: shell });
-  await expect(inStrip(second)).toHaveAttribute("data-state", "folded");
-  await expect(inStrip(second)).toHaveAttribute("data-badged", "true");
-  await expect(tile(second)).toBeHidden();
+  await expect(inStrip(page, second)).toHaveAttribute("data-state", "folded");
+  await expect(inStrip(page, second)).toHaveAttribute("data-badged", "true");
+  await expect(tile(page, second)).toBeHidden();
   // The shown space's own sidebar entry carries the badge too.
   await expect(entry("alpha").getByTestId("space-badge")).toHaveAttribute("data-badged", "true");
   expect(await keyboardIn()).toBe(shell);
@@ -138,7 +135,7 @@ test("a terminal with no parent in any space shows in the unplaced list; + adds 
   const l = await layout();
   expect(l.columns.flat()).toContain(placed.id);
   expect(l.folded).toContain(child);
-  await expect(tile(placed.id)).toBeVisible();
+  await expect(tile(page, placed.id)).toBeVisible();
   await expect(page.getByTestId("unplaced")).toBeHidden();
   await expect(item).toHaveCount(0);
   expect(((await rt.getDoc("shoji")).value as { unplaced: string[] }).unplaced).toEqual([]);
@@ -147,7 +144,7 @@ test("a terminal with no parent in any space shows in the unplaced list; + adds 
 test("an agent's tile in a space you aren't looking at badges that space; it lands next to its agent when you come back", async () => {
   // Clear alpha's earlier badge first (unfolding the badged tile), so the next badge is the new tile's.
   const badged = (await layout()).badged[0]!;
-  await inStrip(badged).click();
+  await inStrip(page, badged).click();
   await expect.poll(async () => (await layout()).badged).toEqual([]);
   const before = await layout();
   await newSpace(join(root, "beta"));
