@@ -86,8 +86,10 @@ const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
 /** The shown space's key (`box/id`). */
 let shownSpace: string | null = null;
-/** The space (key) you chose in the sidebar or with a space key; until then (or once it is gone) the first you can see. */
+/** The space (key) you chose in the sidebar or with a space key, at start the one shown at the last quit; else (or once it is gone) the first you can see. */
 let chosenSpace: string | null = null;
+/** The shown space as last told to main, which keeps it for the next start. */
+let reportedShown: string | null = null;
 /** Spaces (keys) shown in this window, most recent first: the attachment policy keeps the one before the shown one attached. */
 let recentSpaces: string[] = [];
 /** A terminal's scrollback in a tile, and the history hc paints first when a tile attaches. */
@@ -207,7 +209,11 @@ function takeList(list: BoxList): void {
   markReady();
 }
 boxApi.onList(takeList);
-void boxApi.list().then(takeList);
+void boxApi
+  .shown()
+  .then((k) => void (chosenSpace ??= k), () => {})
+  .then(() => boxApi.list())
+  .then(takeList);
 
 api.onState((state) => {
   if (!boxList.boxes.includes(state.box)) return;
@@ -287,6 +293,11 @@ function render(): void {
     appliedFocus = null;
   }
   shownSpace = key;
+  // Kept for the next start, unless a space to restore is still missing only because its box isn't read yet.
+  if (key && key !== reportedShown && (key === chosenSpace || !chosenSpace || boxList.boxes.every((b) => loaded.has(b)))) {
+    reportedShown = key;
+    boxApi.setShown(key);
+  }
   spaceBox = box;
   const all = boxes.flatMap((b) => b.spaces.map((s) => ({ key: refKey(b.box, s.id), box: b.box, space: s })));
   const r = attachedSpaces(recentSpaces, shownSpace, all.map((x) => x.key));
@@ -865,42 +876,59 @@ function runCommand(c: Command): void {
   }
 }
 
-/** The find bar in a terminal tile: Enter finds the next match, Shift+Enter the previous, Escape closes. */
+/**
+ * The find bar in a terminal tile: Enter or ↓ finds the next match, Shift+Enter or ↑ the previous,
+ * Escape closes. The count ("2 of 3") is the search addon's, which reports results only with decorations on.
+ */
 function openFind(id: string, t: TermUi): void {
   let bar = t.el.querySelector<HTMLElement>(".find");
   if (!bar) {
     const input = el("input", { "data-testid": "find", placeholder: "Find", spellcheck: "false" }) as HTMLInputElement;
     const count = el("span", { class: "count", "data-testid": "find-count" });
-    const close = el("button", { title: "Close (Esc)" }, "×");
-    bar = el("div", { class: "find" }, input, count, close);
+    const prev = el("button", { type: "button", "data-testid": "find-prev", title: "Previous match (Shift+Enter)" }, "↑");
+    const next = el("button", { type: "button", "data-testid": "find-next", title: "Next match (Enter)" }, "↓");
+    const keysHint = el("span", { class: "find-hint" }, "Enter / Shift+Enter");
+    const close = el("button", { type: "button", title: "Close (Esc)" }, "×");
+    bar = el("div", { class: "find" }, input, count, prev, next, keysHint, close);
     const opts = { decorations: { matchBackground: "#5a4a1e", activeMatchBackground: "#b58900", matchOverviewRuler: "#b58900", activeMatchColorOverviewRuler: "#ffcf66" } };
+    // resultIndex is -1 when no match is current (or past the addon's highlight limit).
+    const showCount = (index: number, total: number) => {
+      count.textContent = input.value ? `${total === 0 || index < 0 ? 0 : index + 1} of ${total}` : "";
+      count.toggleAttribute("data-none", !!input.value && total === 0);
+    };
+    const results = t.search.onDidChangeResults(({ resultIndex, resultCount }) => showCount(resultIndex, resultCount));
     const shut = () => {
+      results.dispose();
       t.search.clearDecorations();
       t.term.clearSelection();
       bar!.remove();
       t.term.focus();
     };
-    const results = t.search.onDidChangeResults(({ resultIndex, resultCount }) => {
-      count.textContent = input.value ? (resultCount === 0 ? "no match" : `${resultIndex + 1}/${resultCount}`) : "";
-    });
+    const find = (back: boolean) => {
+      if (input.value) (back ? t.search.findPrevious : t.search.findNext).call(t.search, input.value, opts);
+    };
     input.oninput = () => {
       if (input.value) t.search.findNext(input.value, { ...opts, incremental: true });
-      else t.search.clearDecorations();
+      else {
+        t.search.clearDecorations();
+        showCount(-1, 0);
+      }
     };
     input.onkeydown = (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        if (input.value) (e.shiftKey ? t.search.findPrevious : t.search.findNext).call(t.search, input.value, opts);
+        find(e.shiftKey);
       } else if (e.key === "Escape") {
         e.preventDefault();
-        results.dispose();
         shut();
       }
     };
-    close.onclick = () => {
-      results.dispose();
-      shut();
-    };
+    // The buttons leave the keyboard in the input, so typing and Enter carry on there.
+    for (const [b, back] of [[prev, true], [next, false]] as const) {
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => find(back);
+    }
+    close.onclick = () => shut();
     t.el.querySelector("header")!.after(bar);
     // The bar takes rows from the terminal: refit it now, not on the next frame.
     t.fit.fit();

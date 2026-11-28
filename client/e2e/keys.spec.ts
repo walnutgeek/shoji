@@ -146,6 +146,34 @@ test("prefix + / searches the focused terminal: the find bar selects the match, 
   expect((await screen(ids.s2)).split("needle-42").length).toBe(before);
 });
 
+test("the find bar counts matches ('2 of 3'), steps with its ↑ ↓ buttons, says 0 of 0 for none, and shows its keys", async () => {
+  await page.keyboard.type("echo hay-$((3+4)) hay-$((3+4)) hay-$((3+4))\n");
+  await expect.poll(() => screen(ids.s2)).toMatch(/^hay-7 hay-7 hay-7$/m);
+  const before = await screen(ids.s2);
+  await prefix(page, "/");
+  const bar = tile(ids.s2).locator(".find");
+  const count = bar.getByTestId("find-count");
+  await expect(bar).toContainText("Enter / Shift+Enter");
+  await page.keyboard.type("hay-7");
+  await expect(count).toHaveText(/^[123] of 3$/);
+  const at = () => count.textContent().then((t) => Number(t!.split(" ")[0]));
+  const first = await at();
+  await bar.getByTestId("find-next").click();
+  await expect.poll(at).toBe((first % 3) + 1);
+  await bar.getByTestId("find-prev").click();
+  await expect.poll(at).toBe(first);
+  // The buttons leave the keyboard in the find bar.
+  await expect(bar.getByTestId("find")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(at).toBe((first % 3) + 1);
+  await page.keyboard.type("-nowhere");
+  await expect(count).toHaveText("0 of 0");
+  await page.keyboard.press("Escape");
+  await expect(bar).toBeHidden();
+  await page.waitForTimeout(300);
+  expect(await screen(ids.s2)).toBe(before);
+});
+
 test("prefix + v makes a viewer tile next to the focused one, which prefix + x closes at once; prefix + ? lists the keys", async () => {
   const n = (await tileIds()).length;
   const viewer = await added("v");

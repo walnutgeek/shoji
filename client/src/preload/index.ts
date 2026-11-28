@@ -8,6 +8,8 @@ const api: ShojiApi = {
     add: (box) => ipcRenderer.invoke("boxes:add", box),
     remove: (box) => ipcRenderer.invoke("boxes:remove", box),
     setCollapsed: (box, collapsed) => ipcRenderer.send("boxes:collapse", box, collapsed),
+    shown: () => ipcRenderer.invoke("window:shown"),
+    setShown: (key) => ipcRenderer.send("window:set-shown", key),
     link: (box) => ipcRenderer.invoke("box:link", box),
     onLink: (cb) => void ipcRenderer.on("box:link", (_e, link) => cb(link)),
   },

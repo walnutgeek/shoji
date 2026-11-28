@@ -2,7 +2,7 @@
 // agent kind), switching by click and by key, which spaces' terminals stay attached, and a second
 // client of the same box following along. Same setup as the other specs: scratch local hc,
 // stand-in agents, headless ozone or xvfb, sizes derived from what the window actually got.
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
@@ -210,4 +210,20 @@ test("a second client of the box lists the same spaces, and sees one created, re
   } finally {
     await second.app.close();
   }
+});
+
+test("after a restart this client shows the space it showed at quit; its window's place is kept beside its boxes", async () => {
+  await entry("beta-project").click();
+  await expect(selected()).toContainText("beta-project");
+  const file = join(dir, "config", ".window.json");
+  const saved = () => JSON.parse(readFileSync(file, "utf8")) as { shown: string; window: { bounds: { width: number; height: number }; display: number } };
+  const beta = await spaceOf("beta-project");
+  await expect.poll(() => existsSync(file) && saved().shown).toBe(`local/${beta.id}`);
+  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getNormalBounds());
+  await app.close();
+  expect(saved().window.bounds).toMatchObject({ width: bounds.width, height: bounds.height });
+  expect(typeof saved().window.display).toBe("number");
+  ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }));
+  await expect(selected()).toContainText("beta-project");
+  await expect(page.getByTestId("bar")).toContainText("beta-project");
 });
