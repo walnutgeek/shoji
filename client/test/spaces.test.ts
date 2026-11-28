@@ -211,6 +211,25 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(await rt.get(agent!.address!)).toBeNull();
   });
 
+  test("a viewer reopened for a review (ticket 22) is added only while the space has none, so two clients reopen one", async () => {
+    const a = await spaces();
+    const b = await spaces();
+    const space = await a.createSpace({ dir: project("reopen"), agent: "claude" });
+    const agent = space.tiles[0]!;
+    await expect.poll(() => b.spaces().map((s) => s.id)).toEqual([space.id]);
+    const shell = await a.addShell(space.id, { after: agent.id });
+    // Both clients show the space and hear the review at once.
+    const [ra, rb] = await Promise.all([a.addViewer(space.id, { id: "va", after: agent.id, unlessOne: true }), b.addViewer(space.id, { id: "vb", after: agent.id, unlessOne: true })]);
+    const viewers = a.spaces()[0]!.tiles.filter((t) => t.type === "viewer");
+    expect(viewers).toHaveLength(1);
+    expect([ra.id, rb.id]).toEqual([viewers[0]!.id, viewers[0]!.id]);
+    await expect.poll(() => b.spaces()[0]!.tiles.map((t) => t.id)).toEqual([agent.id, viewers[0]!.id, shell.id]);
+    // Without `unlessOne`, a viewer is added as before.
+    await a.addViewer(space.id, { id: "vc" });
+    expect(a.spaces()[0]!.tiles.filter((t) => t.type === "viewer")).toHaveLength(2);
+    await a.removeSpace(space.id);
+  });
+
   test("renaming a space is shared; removing one ends its terminals and drops it for every client", async () => {
     const rt = await client();
     const a = await spaces(rt);

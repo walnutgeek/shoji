@@ -28,6 +28,7 @@ import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/run
 import type { AgentKind } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
+import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
 import type { BoxLink, BoxList, BoxState } from "../shared/api";
 import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type ClientState } from "./client-state";
@@ -72,6 +73,9 @@ class Box {
   now: BoxSpaces | null = null;
   private clientState: ClientState | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopFeed: (() => void) | null = null;
+  /** Whether its gateway feed is being read now (for the e2e tests). */
+  feedUp = false;
   closed = false;
 
   constructor(readonly name: string) {
@@ -108,6 +112,12 @@ class Box {
         if (!this.closed) broadcast("box:link", linkOf(this.name, rt));
       });
       if (gatewaySupervisor) keepGateway(rt, { argv: gatewaySupervisor, onError: (e) => console.error(`cannot start the gateway terminal on ${this.name}:`, e) });
+      // What agents show there, for spaces whose viewer is folded or closed here (ticket 22).
+      if (rt.gatewayPort) {
+        this.stopFeed = watchFeed(rt.gatewayPort, (shown) => {
+          if (!this.closed) broadcast("box:shown", this.name, shown);
+        }, { onLine: (up) => (this.feedUp = up) });
+      }
       return rt;
     });
     return this.rtP;
@@ -173,6 +183,7 @@ class Box {
 
   close(): void {
     this.closed = true;
+    this.stopFeed?.();
     this.saveLayouts();
     this.now?.close();
     void this.spP?.then((s) => s.close(), () => {});
@@ -222,6 +233,8 @@ Object.assign(globalThis as object, {
   // Which tiles this window holds an attachment for.
   shojiAttached: () => [...attachments.keys()].map((k) => splitRef(k).id),
   shojiAttachedKeys: () => [...attachments.keys()],
+  // Which boxes' gateway feeds are being read (ticket 22).
+  shojiFeeds: () => Object.fromEntries([...boxes.values()].map((b) => [b.name, b.feedUp])),
 });
 
 /** A closed viewer tile (here or by another client), or a forgotten box, takes its view with it. */
@@ -399,7 +412,7 @@ ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts
 ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
   await (await spacesOf(box)).addAgent(spaceId, opts);
 });
-ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
+ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}) => {
   await (await spacesOf(box)).addViewer(spaceId, opts);
 });
 ipcMain.handle("spaces:pin", async (_e, box: string, tileId: string, pinned: boolean) => {

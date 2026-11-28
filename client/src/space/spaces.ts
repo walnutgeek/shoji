@@ -261,11 +261,16 @@ export class BoxSpaces {
    * A viewer tile (the gateway's viewer page for the space's project), placed like `addShell`.
    * Nothing runs on the box for it: the client shows the page.
    */
-  async addViewer(spaceId: string, opts: { id?: string; after?: string } = {}): Promise<TileView> {
+  async addViewer(spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}): Promise<TileView> {
     if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
     const id = opts.id ?? this.newId();
-    const doc = await this.update((d) => addTile(d, spaceId, { id, type: "viewer", pinned: false }, opts.after));
-    const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
+    // `unlessOne` (a viewer reopened for a review, ticket 22): checked against the doc each write
+    // is made on, so clients reopening it at once add one between them, and get that one back.
+    const doc = await this.update((d) =>
+      opts.unlessOne && findSpace(d, spaceId)?.tiles.some((t) => t.type === "viewer") ? d : addTile(d, spaceId, { id, type: "viewer", pinned: false }, opts.after),
+    );
+    const tiles = findSpace(doc, spaceId)?.tiles;
+    const tile = tiles?.find((x) => x.id === id) ?? (opts.unlessOne ? tiles?.find((x) => x.type === "viewer") : undefined);
     if (!tile) throw new Error(`no space ${spaceId}`);
     return this.view(tile);
   }

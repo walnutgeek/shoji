@@ -138,6 +138,16 @@ export function unfold(l: ClientLayout, tiles: LayoutTile[], screen: Screen, id:
   return place({ ...l, folded: l.folded.filter((x) => x !== id) }, tiles, screen, id, "user", now);
 }
 
+/**
+ * An agent wants a folded tile back (ticket 22: a new review for a folded viewer): placed next to
+ * `anchor` like a tile an agent asked for (rule 6), visible only if it fits without folding
+ * anything, else folded again with a badge; focus never moves (rule 7), and it isn't a use.
+ */
+export function reveal(l: ClientLayout, tiles: LayoutTile[], screen: Screen, id: string, now: number, anchor?: string): ClientLayout {
+  if (!l.folded.includes(id) || !tiles.some((t) => t.id === id)) return l;
+  return place({ ...l, folded: l.folded.filter((x) => x !== id) }, tiles, screen, id, "agent", now, anchor);
+}
+
 /** You fold a tile (any tile, pinned or focused too: only auto-fold spares those). Focus goes to the visible tile you used last. */
 export function fold(l: ClientLayout, id: string): ClientLayout {
   if (!isVisible(l, id)) return l;
