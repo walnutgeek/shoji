@@ -41,6 +41,7 @@ These were learned while building and are not obvious from the code.
 - **hc 0.1.21 `send --if`** takes only `idle` or `working`; `--if idle` refuses a `done` terminal, so on done the gateway sends without `--if`. A plain send still refuses a blocked terminal.
 - **`HC_TERMINAL_ID` in the environment makes hc act as that terminal.** A send made with it set arrives as `<hc from="t1">…</hc>`. Strip `HC_TERMINAL_ID`, `HC_SCOPE` and `HC_TERMINAL_SOCKET` before calling hc from the gateway.
 - **hc terminal ids are per core** (`t7` exists on every core), so a review records the socket too.
+- **A terminal started as `bash -lic 'exec pi'`** keeps that argv in hc, but after `exec` its pid and foreground are pi's. The adapter reports the exec'd program as its `argv` (`runtime/login-shell.ts`). hc's own `agent` field (from argv[0]) reads `bash`.
 - **hc shrinks a terminal to 200x120 when its last viewer detaches,** which can redraw wrapped prompts. That's why the previous space stays attached (`KEEP_PREVIOUS_SPACES = 1`) and e2e shells use `PS1='$ '`.
 - **Attach a tile only once it's laid out and sized.** Attaching at 80x24 first hard-wraps lines.
 - **macOS:** socket paths must be short (`/tmp`, see `shortTempDir`). The CI screen is 1024x679, so e2e windows are sized from the minimums. A macOS runner may never make the window active, so Chromium focus can't be asserted there.
@@ -64,7 +65,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
-- claude and pi must be on the PATH of the hc core's environment, or agent tiles fail to start.
+- Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. bash reads `.bashrc` there only through `.bash_profile` or `.profile`. Shell tiles are still hc's plain interactive shell: `$SHELL -l` made the keys e2e flaky on omarchy (systemd's OSC 3008 prompt hooks), cause not found.
 
 **Untested**
 - Real ssh drops and laptop sleep (only a fake ssh in tests).

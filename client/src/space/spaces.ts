@@ -219,7 +219,7 @@ export class BoxSpaces {
   /** Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile, and a viewer tile after it. */
   async createSpace(opts: { dir: string; agent: AgentKind; size?: Size }): Promise<SpaceView> {
     const { dir, project } = await resolveProject(this.rt, opts.dir);
-    const t = await this.rt.run({ argv: this.agents[opts.agent], cwd: dir, size: opts.size });
+    const t = await this.rt.run({ argv: this.agents[opts.agent], cwd: dir, size: opts.size, loginShell: true });
     this.learn(t);
     const space: Space = {
       id: this.newId(),
@@ -299,7 +299,7 @@ export class BoxSpaces {
   private async addTerminal(spaceId: string, type: "agent" | "shell", opts: { size?: Size; id?: string; after?: string }): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
-    const t = await this.rt.run({ argv: type === "agent" ? this.agents[space.agent] : undefined, cwd: space.dir, size: opts.size });
+    const t = await this.rt.run({ argv: type === "agent" ? this.agents[space.agent] : undefined, cwd: space.dir, size: opts.size, loginShell: true });
     this.learn(t);
     const id = opts.id ?? this.newId();
     const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {

@@ -25,6 +25,7 @@ import { DocConflict, NameTaken } from "../runtime";
 import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
+import { loginArgv, startedProgram } from "../login-shell";
 
 interface HcTerminal {
   address: string;
@@ -55,6 +56,8 @@ const MAX_EVENT_LINE = 8 << 20;
 export class HcBoxRuntime implements BoxRuntime {
   private attachments = new Set<LiveAttachment>();
   private watchers = new Set<Watcher>();
+  /** The box's `$SHELL`, asked once (again only after a failed ask). */
+  private shell: Promise<string | null> | null = null;
 
   constructor(
     readonly box: string,
@@ -101,11 +104,12 @@ export class HcBoxRuntime implements BoxRuntime {
 
   async run(options: RunOptions = {}): Promise<TerminalInfo> {
     const params: Record<string, unknown> = {};
-    if (options.argv) params.argv = options.argv;
+    const conn = await this.line.ready();
+    const argv = options.loginShell ? loginArgv(await this.loginShell(conn), options.argv) : options.argv;
+    if (argv) params.argv = argv;
     if (options.cwd) params.cwd = options.cwd;
     if (options.name) params.name = options.name;
     if (options.size) params.size = { cols: options.size.cols, rows: options.size.rows };
-    const conn = await this.line.ready();
     try {
       return this.info(await conn.call<HcTerminal>("terminal.run", params));
     } catch (e) {
@@ -200,8 +204,23 @@ export class HcBoxRuntime implements BoxRuntime {
       exitCode: typeof t.exit_code === "number" ? t.exit_code : null,
       status: programStatus(t.status),
       parent: typeof t.parent === "string" && t.parent ? this.qualify(t.parent) : null,
-      argv: Array.isArray(t.argv) && t.argv.every((a) => typeof a === "string") ? (t.argv as string[]) : null,
+      argv: Array.isArray(t.argv) && t.argv.every((a) => typeof a === "string") ? startedProgram(t.argv as string[]) : null,
     };
+  }
+
+  /** The box's `$SHELL` (the hc core's), or null when unset or not an absolute path. */
+  private loginShell(conn: HcConnection): Promise<string | null> {
+    this.shell ??= conn
+      .call<{ code: number | null; stdout: string }>("machine.exec", { argv: ["/bin/sh", "-c", 'printf %s "$SHELL"'], timeout: 10 })
+      .then((r) => {
+        const shell = base64Text(r.stdout).trim();
+        return r.code === 0 && shell.startsWith("/") ? shell : null;
+      });
+    const asked = this.shell;
+    asked.catch(() => {
+      if (this.shell === asked) this.shell = null;
+    });
+    return asked;
   }
 
   private keepalive(conn: HcConnection): void {
