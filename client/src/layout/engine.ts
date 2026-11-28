@@ -27,7 +27,10 @@
 //   strip, and the main area only changes when you act. A smaller window auto-folds (rule 3).
 // - Unfolding (clicking a folded tile) places it like a new tile next to the focused one and
 //   focuses it.
-import { GAP_PX, MAX_STACK, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
+// - Spare width (ticket 23): agent tiles stop growing at MAX_WIDTH, and the rest goes to the
+//   other columns; only when no other column can take it does an agent column grow past it. A
+//   width you set yourself (dragging a column edge) is never capped.
+import { GAP_PX, MAX_STACK, MAX_WIDTH, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 
 export type TileKind = "agent" | "shell" | "viewer";
 /** Who asked for a tile: you on this client, an agent (rule 6), or someone else (another client, an earlier session). */
@@ -82,6 +85,11 @@ export function emptyLayout(): ClientLayout {
 export function minWidth(type: TileKind, cell: Cell): number {
   if (type === "viewer") return MIN_WIDTH.viewer.px + VIEWER_CHROME.x;
   return MIN_WIDTH[type].cols * cell.width + TERMINAL_CHROME.x;
+}
+
+/** A tile type's maximum width in px for this terminal font (Infinity: no cap). */
+export function maxWidth(type: TileKind, cell: Cell): number {
+  return type === "agent" ? MAX_WIDTH.agent.cols * cell.width + TERMINAL_CHROME.x : Infinity;
 }
 
 /** A stacked tile's minimum height in px (MIN_ROWS terminal rows). */
@@ -196,11 +204,16 @@ export function arrange(l: ClientLayout, tiles: LayoutTile[], screen: Screen): A
     const extra = available - sumMin;
     const want = cols.map((c, i) => (l.widths[c[0]!] === undefined ? null : Math.max(0, l.widths[c[0]!]! - mins[i]!)));
     const sumWant = want.reduce<number>((a, w) => a + (w ?? 0), 0);
-    const free = want.filter((w) => w === null).length;
     if (sumWant >= extra) widths = mins.map((m, i) => m + (sumWant === 0 ? 0 : ((want[i] ?? 0) * extra) / sumWant));
     else {
-      const rest = extra - sumWant;
-      widths = mins.map((m, i) => m + (want[i] ?? 0) + (free === 0 ? rest / cols.length : want[i] === null ? rest / free : 0));
+      // What the set widths leave goes first to the columns without one, each up to its cap; what
+      // they can't take, to the columns with a set width (a width you chose is never capped); and
+      // when every column is a free one at its cap (an agent alone, only agents), to all equally.
+      widths = mins.map((m, i) => m + (want[i] ?? 0));
+      const caps = cols.map((c) => columnMax(c, types, screen.cell));
+      let rest = share(widths, extra - sumWant, widths.map((w, i) => (want[i] === null ? caps[i]! - w : 0)));
+      rest = share(widths, rest, want.map((w) => (w === null ? 0 : Infinity)));
+      if (rest > 0) widths = widths.map((w) => w + rest / cols.length);
     }
   }
   const px = integral(widths, available);
@@ -342,6 +355,28 @@ function excess(columns: string[][], types: Map<string, TileKind>, screen: Scree
 
 function columnMin(col: string[], types: Map<string, TileKind>, cell: Cell): number {
   return Math.max(...col.map((id) => minWidth(types.get(id) ?? "shell", cell)));
+}
+
+/** A column's maximum width: its narrowest-capped tile's (a column stacking an agent and a shell has the agent's cap). */
+function columnMax(col: string[], types: Map<string, TileKind>, cell: Cell): number {
+  return Math.min(...col.map((id) => maxWidth(types.get(id) ?? "shell", cell)));
+}
+
+/** Adds `amount` px to `widths` in equal shares, none past its `room`, refilling as columns fill up; returns what is left. */
+function share(widths: number[], amount: number, room: number[]): number {
+  const left = [...room];
+  let rest = amount;
+  for (;;) {
+    const open = left.flatMap((r, i) => (r > 0 ? [i] : []));
+    if (rest <= 0 || open.length === 0) return rest;
+    const each = Math.min(rest / open.length, ...open.map((i) => left[i]!));
+    for (const i of open) {
+      widths[i]! += each;
+      left[i]! -= each;
+    }
+    if (each === rest / open.length) return 0;
+    rest -= each * open.length;
+  }
 }
 
 function without(columns: string[][], id: string): string[][] {

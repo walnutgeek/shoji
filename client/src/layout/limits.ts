@@ -9,6 +9,15 @@ export const MIN_WIDTH = {
   viewer: { px: 640 },
 } as const;
 
+/**
+ * Maximum width of a tile type, in columns of cells: only agent tiles have one, so a wide screen
+ * doesn't stretch the agent's lines too far for the eyes. Spare width goes to the other columns.
+ * A width you set yourself (dragging a column) is not capped.
+ */
+export const MAX_WIDTH = {
+  agent: { cols: 120 },
+} as const;
+
 /** At most this many tiles stacked in one column. */
 export const MAX_STACK = 3;
 /** Each stacked terminal tile keeps at least this many rows. */
