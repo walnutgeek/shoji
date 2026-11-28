@@ -157,7 +157,21 @@ describe("the commands", () => {
     const keys = BINDINGS.flatMap((b) => b.keys);
     expect(new Set(keys).size).toBe(keys.length);
     for (const b of BINDINGS) expect(b.help.length).toBeGreaterThan(0);
-    expect(keys).toEqual(expect.arrayContaining(["h", "ArrowLeft", "a", "s", "v", "f", "u", "t", "x", "n", "p", "1", "9", "/", "?", "Ctrl+B"]));
+    expect(keys).toEqual(expect.arrayContaining(["h", "ArrowLeft", "a", "A", "s", "v", "f", "u", "t", "x", "n", "p", "1", "9", "/", "?", "Ctrl+B"]));
+  });
+});
+
+describe("choosing the agent kind", () => {
+  test("a opens the space's agent; A (Shift+a) opens the picker of agent kinds", () => {
+    expect(cmd(key("a"))).toEqual({ type: "new", tile: "agent" });
+    expect(cmd(key("A", { shift: true }))).toEqual({ type: "pick-agent" });
+    // Ctrl still held from the prefix changes nothing.
+    expect(cmd(key("A", { shift: true, ctrl: true }))).toEqual({ type: "pick-agent" });
+  });
+
+  test("the help lists A", () => {
+    const b = BINDINGS.find((x) => x.keys.includes("A"));
+    expect(b?.help).toMatch(/kind/);
   });
 });
 

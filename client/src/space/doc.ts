@@ -2,9 +2,9 @@
 // Pure data and pure changes (each returns a new doc), so a change can be applied again to a
 // fresher doc when a write loses a version race. No hc, DOM or Electron here.
 //
-// Shape (JSON, schema 1):
-//   { schema: 1,
-//     spaces: [{ id, dir, project, agent: "claude" | "pi", name?,
+// Shape (JSON, schema 1; 2 once it holds a shell space, see `SCHEMA`):
+//   { schema: 1 | 2,
+//     spaces: [{ id, dir, project, agent: "claude" | "pi" | "shell", name?,
 //                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }
 //                      | { id, type: "viewer", order, pinned }] }],   // a viewer has no terminal
 //     unplaced: ["t9"] }        // live terminals in no space, with no parent in one (ticket 10)
@@ -15,10 +15,31 @@
 
 /** The hc doc name. */
 export const DOC_NAME = "shoji";
-export const SCHEMA = 1;
+/**
+ * The newest schema this client knows. A doc stays schema 1 until it holds a shell space
+ * (`agent: "shell"`, ticket 21); then it is 2 for good. A schema 1 client drops a space whose
+ * agent it doesn't know when it reads the doc, so its next write would lose that space: at 2 it
+ * refuses to write at all ("update it") and the stored doc stays whole.
+ */
+export const SCHEMA = 2;
+/** What a doc with no shell space is, so older clients keep working with it. */
+const BASE_SCHEMA = 1;
+const SHELL_SPACE_SCHEMA = 2;
 
 export type AgentKind = "claude" | "pi";
 export const AGENT_KINDS: readonly AgentKind[] = ["claude", "pi"];
+/**
+ * What a space runs when it is made: one of the agent kinds, or "shell" (one pinned shell tile and
+ * no agent, ticket 21). A value read from the doc that this client doesn't know (a newer client's
+ * kind) is kept as it is and acts like "shell": see `spaceAgentKind`.
+ */
+export type SpaceAgent = AgentKind | "shell";
+export const SPACE_AGENTS: readonly SpaceAgent[] = [...AGENT_KINDS, "shell"];
+
+/** The agent kind a space's `a` key opens; null for a shell space (or a kind this client doesn't know). */
+export function spaceAgentKind(space: Pick<Space, "agent">): AgentKind | null {
+  return AGENT_KINDS.find((k) => k === space.agent) ?? null;
+}
 export type TerminalTileType = "agent" | "shell";
 export type TileType = TerminalTileType | "viewer";
 
@@ -56,7 +77,7 @@ export interface Space {
   dir: string;
   /** The gateway's name for that project (git top-level basename, slugified). */
   project: string;
-  agent: AgentKind;
+  agent: SpaceAgent;
   /** What the sidebar calls the space, when you renamed it; otherwise its project. */
   name?: string;
   tiles: Tile[];
@@ -89,7 +110,7 @@ export interface BoxTerminal {
 }
 
 export function emptyDoc(): ShojiDoc {
-  return { schema: SCHEMA, spaces: [], unplaced: [] };
+  return { schema: BASE_SCHEMA, spaces: [], unplaced: [] };
 }
 
 /** Reads a doc value as stored; anything malformed is dropped rather than failing the whole doc. */
@@ -97,14 +118,16 @@ export function parseDoc(value: unknown): ShojiDoc {
   if (!isRecord(value)) return emptyDoc();
   return {
     ...value,
-    schema: typeof value.schema === "number" ? value.schema : SCHEMA,
+    schema: typeof value.schema === "number" ? value.schema : BASE_SCHEMA,
     spaces: Array.isArray(value.spaces) ? value.spaces.flatMap((s) => (isSpace(s) ? [parseSpace(s)] : [])) : [],
     unplaced: Array.isArray(value.unplaced) ? value.unplaced.filter((t): t is string => typeof t === "string") : [],
   };
 }
 
+/** Adds the space; a shell space raises the doc to schema 2 (see `SCHEMA`). */
 export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
-  return { ...doc, spaces: [...doc.spaces, space] };
+  const schema = spaceAgentKind(space) ? doc.schema : Math.max(doc.schema, SHELL_SPACE_SCHEMA);
+  return { ...doc, schema, spaces: [...doc.spaces, space] };
 }
 
 /** Removes the space and its tiles from the doc (ending their terminals is the caller's job). */
@@ -263,7 +286,9 @@ function isSpace(v: unknown): v is Record<string, unknown> & Omit<Space, "tiles"
     typeof v.id === "string" &&
     typeof v.dir === "string" &&
     typeof v.project === "string" &&
-    AGENT_KINDS.includes(v.agent as AgentKind)
+    // Any string: a kind this client doesn't know is kept (and acts as a shell space here).
+    typeof v.agent === "string" &&
+    v.agent !== ""
   );
 }
 

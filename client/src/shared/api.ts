@@ -6,14 +6,14 @@
 // tile's key, `box/tileId` (`refKey` in src/space/box-set.ts), since tile ids are per box.
 import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
-import type { AgentKind } from "../space/doc";
+import type { AgentKind, SpaceAgent } from "../space/doc";
 import type { KnownSpace } from "../space/box-set";
 import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 
-export type { AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceView, UnplacedView };
+export type { AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -45,6 +45,8 @@ export interface BoxList {
   collapsed: string[];
   /** Per box: where the new space form starts (the parent of the last space made there from here). */
   lastDir: Record<string, string>;
+  /** Per box: the agent choice of the last space made there from here, where the form's choice starts. */
+  lastAgent: Record<string, SpaceAgent>;
   /**
    * Per box: its spaces as last seen by this client (this run or an earlier one). The sidebar
    * lists them greyed until the box's state comes in, so a box down at startup still shows them.
@@ -82,7 +84,7 @@ export interface SpacesApi {
   /** Each box's state, as it changes. */
   onState(cb: (state: BoxState) => void): void;
   /** Resolves the directory on the box (refusing one that isn't there) and starts the space; gives its id. */
-  create(box: string, opts: { dir: string; agent: AgentKind; size?: Size }): Promise<string>;
+  create(box: string, opts: { dir: string; agent: SpaceAgent; size?: Size }): Promise<string>;
   /** Directories on the box completing a path being typed, each ending in `/`. */
   completeDir(box: string, typed: string): Promise<string[]>;
   /** Names a space for every client; a blank name goes back to its project. */
@@ -91,8 +93,8 @@ export interface SpacesApi {
   remove(box: string, spaceId: string): Promise<void>;
   /** A new shell tile, placed by `opts`. */
   addShell(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
-  /** Another of the space's agent as a new tile (unpinned), placed like `addShell`. */
-  addAgent(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
+  /** Another agent as a new tile (unpinned), placed like `addShell`: of `kind`, else the space's own (a shell space has none). */
+  addAgent(box: string, spaceId: string, opts?: TileOpts & { kind?: AgentKind }): Promise<void>;
   /**
    * A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`.
    * `unlessOne`: only if the space has no viewer tile yet (one reopened for a review, ticket 22).

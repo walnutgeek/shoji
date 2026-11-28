@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
-import { DOC_NAME, parseDoc } from "../src/space/doc";
+import { agentKindOf, DOC_NAME, parseDoc } from "../src/space/doc";
 import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
 
@@ -152,6 +152,38 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await expect.poll(() => rt.read(added.address!)).toContain(`second-agent-in-${dir}`);
     // It closes like the space's own agent: it asks first.
     expect(await box.closeCheck("agent-2")).toMatchObject({ ask: true });
+  });
+
+  test("a shell space opens one pinned shell tile and no agent, then its viewer; the doc becomes schema 2", async () => {
+    const rt = await client();
+    const box = await spaces(rt, { viewer: true });
+    const dir = project("shell-space");
+    const space = await box.createSpace({ dir, agent: "shell" });
+    expect(space).toMatchObject({ dir, agent: "shell" });
+    expect(space.tiles.map((t) => [t.type, t.pinned])).toEqual([["shell", true], ["viewer", false]]);
+    const shell = space.tiles[0]!;
+    expect(shell.agentStatus).toBeNull();
+    // hc's own shell, as for any shell tile: no program of an agent kind.
+    expect(agentKindOf((await rt.get(shell.address!))?.argv ?? null)).toBeNull();
+    // A shell at its prompt closes without asking, as any shell tile.
+    await expect.poll(async () => (await box.closeCheck(shell.id)).ask).toBe(false);
+    const stored = (await rt.getDoc(DOC_NAME)).value as { schema: number };
+    expect(stored.schema).toBe(2);
+    // `a` there has no kind of its own to open: the picker gives one.
+    await expect(box.addAgent(space.id)).rejects.toThrow(/kind/);
+  });
+
+  test("a new agent tile of another kind than the space's: the kind it is given", async () => {
+    const rt = await client();
+    const box = await spaces(rt, { agents: { claude: STAND_IN, pi: ["sh", "-c", "echo pi-in-$(pwd); exec sleep 600"] } });
+    const dir = project("other-kind");
+    const space = await box.createSpace({ dir, agent: "claude" });
+    const added = await box.addAgent(space.id, { kind: "pi", id: "pi-1" });
+    expect(added).toMatchObject({ id: "pi-1", type: "agent", pinned: false });
+    await expect.poll(() => rt.read(added.address!)).toContain(`pi-in-${dir}`);
+    const shellSpace = await box.createSpace({ dir, agent: "shell" });
+    const inShell = await box.addAgent(shellSpace.id, { kind: "pi" });
+    await expect.poll(() => rt.read(inShell.address!)).toContain(`pi-in-${dir}`);
   });
 
   test("pinning and unpinning a tile is shared: another client sees the flag change", async () => {

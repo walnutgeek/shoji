@@ -135,6 +135,15 @@
       #help td { padding: 1px 12px 1px 0; }
       #help td.keys { font-family: monospace; color: #9cc2ff; white-space: nowrap; }
       #help p { color: #999; margin: 8px 0 0; }
+      #picker[hidden] { display: none; }
+      #picker { position: fixed; inset: 0; margin: auto; width: max-content; min-width: 220px; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
+      #picker h2 { font-size: 14px; margin: 0 0 8px; }
+      #picker ul { list-style: none; margin: 0; padding: 0; }
+      #picker li { padding: 3px 8px; border-radius: 3px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+      #picker li[data-selected=true] { background: #37507a; color: #fff; }
+      #picker li .key { font-family: monospace; color: #9cc2ff; }
+      #picker li .own { margin-left: auto; color: #999; font-size: 11px; }
+      #picker p { color: #999; margin: 8px 0 0; font-size: 12px; }
       .reconnecting {
         position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
         background: rgba(30, 30, 30, 0.6); color: #ddd; pointer-events: none;
@@ -176,6 +185,7 @@
     <div id="link" data-testid="box-reconnecting" aria-live="polite" hidden></div>
     <div id="copied" data-testid="copied" aria-live="polite" hidden></div>
     <div id="help" data-testid="help" hidden></div>
+    <div id="picker" data-testid="agent-picker" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

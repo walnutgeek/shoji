@@ -6,11 +6,11 @@
 // also for a box that is down at startup). Under the header: the box's
 // spaces (numbered across the spaces you can see, as Ctrl+B 1–9 counts them), then its unplaced
 // terminals. "+ box" at the bottom adds a box; the × on a header forgets one on this client.
-import { AGENT_KINDS, spaceName } from "../space/doc";
-import { defaultDir, refKey } from "../space/box-set";
+import { SPACE_AGENTS, spaceName } from "../space/doc";
+import { defaultAgent, defaultDir, refKey } from "../space/box-set";
 import { mostUrgent, type Shown } from "../space/attention";
 import { popup } from "./popups";
-import type { AgentKind, BoxApi, BoxLink, BoxState, SpacesApi, SpaceView, TileStatus, UnplacedView } from "../shared/api";
+import type { BoxApi, SpaceAgent, BoxLink, BoxState, SpacesApi, SpaceView, TileStatus, UnplacedView } from "../shared/api";
 
 /**
  * A box as the sidebar shows it. `state` is its last known one (kept while it's down); null before
@@ -32,6 +32,8 @@ export interface SidebarModel {
   numbers: ReadonlyMap<string, number>;
   /** Per box: where its new space form starts (see `defaultDir`). */
   lastDir: Record<string, string>;
+  /** Per box: where its new space form's agent choice starts (see `defaultAgent`). */
+  lastAgent: Record<string, SpaceAgent>;
 }
 
 /** What the sidebar asks of the window. */
@@ -75,7 +77,7 @@ export class Sidebar {
   private readonly boxList: HTMLElement;
   private readonly boxUis = new Map<string, BoxUi>();
   private readonly entries = new Map<string, EntryUi>();
-  private model: SidebarModel = { boxes: [], shown: null, numbers: new Map(), lastDir: {} };
+  private model: SidebarModel = { boxes: [], shown: null, numbers: new Map(), lastDir: {}, lastAgent: {} };
   /** The space (key) whose name is being edited, and the one whose removal is being asked about. */
   private renaming: string | null = null;
   private removing: string | null = null;
@@ -156,7 +158,7 @@ export class Sidebar {
     ui.plus.setAttribute("aria-expanded", "true");
     for (const [other, o] of this.boxUis) if (other !== box) o.plus.setAttribute("aria-expanded", "false");
     ui.section.querySelector(".box")!.after(this.form.el);
-    this.form.open(box, defaultDir(this.model.lastDir[box], b.spaces));
+    this.form.open(box, defaultDir(this.model.lastDir[box], b.spaces), defaultAgent(this.model.lastAgent[box]));
   }
 
   closeForm(): void {
@@ -416,7 +418,7 @@ class NewSpaceForm {
     this.createButton = el.querySelector<HTMLButtonElement>("[data-testid=create-space]")!;
     this.error = el.querySelector<HTMLElement>("[data-testid=space-error]")!;
     this.label = el.querySelector<HTMLElement>("[data-testid=space-dir-label]")!;
-    this.agentSelect.replaceChildren(...AGENT_KINDS.map((a) => elem("option", { value: a }, a)));
+    this.agentSelect.replaceChildren(...SPACE_AGENTS.map((a) => elem("option", { value: a }, a)));
     el.querySelector<HTMLButtonElement>("[data-testid=cancel-space]")!.onclick = () => on.cancelled();
     this.dirInput.oninput = () => {
       this.error.hidden = true;
@@ -452,7 +454,7 @@ class NewSpaceForm {
       if (!dir) return this.dirInput.focus();
       this.createButton.disabled = true;
       this.error.hidden = true;
-      void host.spaces.create(box, { dir, agent: this.agentSelect.value as AgentKind }).then(
+      void host.spaces.create(box, { dir, agent: this.agentSelect.value as SpaceAgent }).then(
         (id) => {
           this.createButton.disabled = false;
           on.created(box, id);
@@ -466,7 +468,7 @@ class NewSpaceForm {
     };
   }
 
-  open(box: string, dir: string): void {
+  open(box: string, dir: string, agent: SpaceAgent): void {
     if (this.box !== box) {
       this.completion = { for: "\0", dirs: [] };
       this.dirOptions.replaceChildren();
@@ -475,6 +477,7 @@ class NewSpaceForm {
     this.el.dataset.box = box;
     this.label.textContent = `Directory on ${box}`;
     this.dirInput.value = dir;
+    this.agentSelect.value = agent;
     this.error.hidden = true;
     this.el.hidden = false;
     popup(this.el, true);

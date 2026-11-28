@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
-import type { AgentKind } from "../space/doc";
+import type { AgentKind, SpaceAgent } from "../space/doc";
 import { BoxSpaces, type SpacesOptions } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
 import { watchFeed } from "../space/feed";
@@ -204,7 +204,7 @@ function boxOf(name: string): Box {
 function listOf(): BoxList {
   const names = [...boxes.keys()];
   const known = Object.fromEntries(names.flatMap((b) => (prefs.known[b] ? [[b, prefs.known[b]]] : [])));
-  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir, known };
+  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir, lastAgent: prefs.lastAgent, known };
 }
 
 function broadcast(channel: string, ...args: unknown[]): void {
@@ -382,10 +382,11 @@ ipcMain.handle("spaces:state", async (e, box: string) => {
   }
   return b.state(s);
 });
-ipcMain.handle("spaces:create", async (_e, box: string, opts: { dir: string; agent: AgentKind; size?: Size }) => {
+ipcMain.handle("spaces:create", async (_e, box: string, opts: { dir: string; agent: SpaceAgent; size?: Size }) => {
   const space = await (await spacesOf(box)).createSpace(opts);
   // The next new space on this box starts beside this one.
   prefs.lastDir[box] = parentDir(space.dir);
+  prefs.lastAgent[box] = opts.agent;
   savePrefsNow();
   broadcast("boxes:list", listOf());
   return space.id;
@@ -406,10 +407,11 @@ ipcMain.handle("spaces:remove", async (_e, box: string, spaceId: string) => {
   await s.removeSpace(spaceId);
 });
 type TileOpts = { size?: Size; id?: string; after?: string };
+type AgentOpts = TileOpts & { kind?: AgentKind };
 ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
   await (await spacesOf(box)).addShell(spaceId, opts);
 });
-ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
+ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: AgentOpts = {}) => {
   await (await spacesOf(box)).addAgent(spaceId, opts);
 });
 ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}) => {

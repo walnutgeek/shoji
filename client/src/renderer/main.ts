@@ -19,14 +19,15 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyState, type Outcome } from "../keys/keymap";
+import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
+import { openPicker, pickerKey, type PickerState } from "../keys/picker";
 import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
 import { arrived, type Shown as ShowKind } from "../layout/arrival";
 import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
-import { spaceName } from "../space/doc";
+import { AGENT_KINDS, spaceAgentKind, spaceName, type AgentKind } from "../space/doc";
 import { stripLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
@@ -90,6 +91,7 @@ const strip = document.getElementById("strip")!;
 const keysHint = document.getElementById("keys")!;
 const help = document.getElementById("help")!;
 help.onclick = () => closeHelp();
+const pickerEl = document.getElementById("picker")!;
 /** Mounted tiles, by tile key (`box/id`). */
 const tiles = new Map<string, TileUi>();
 window.shojiTerms = {};
@@ -157,7 +159,7 @@ tileApi.onLink((key, state) => termUi(key)?.overlay.classList.toggle("shown", st
 
 // --- Boxes: the list, each one's line and state ---------------------------------------------------
 
-let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {}, known: {} };
+let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {}, lastAgent: {}, known: {} };
 /** Each box's state as last known (kept while it's down), and its line. */
 const states = new Map<string, BoxState>();
 const links = new Map<string, BoxLink>();
@@ -314,7 +316,7 @@ function render(): void {
   showSpace(shown, all.filter((x) => x.key !== shownSpace && r.attached.includes(x.key)));
   renderBanner();
   const numbers = new Map(visibleSpaces(boxes).slice(0, 9).map((k, i) => [k, i + 1] as const));
-  sidebar.render({ boxes, shown: shownSpace, numbers, lastDir: boxList.lastDir });
+  sidebar.render({ boxes, shown: shownSpace, numbers, lastDir: boxList.lastDir, lastAgent: boxList.lastAgent });
 }
 
 /**
@@ -664,14 +666,19 @@ function userTouch(id: string): void {
   commit(touch(layout, id, now), false);
 }
 
-/** A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the shared row too. */
-function newTile(type: "agent" | "shell" | "viewer"): void {
+/**
+ * A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the
+ * shared row too. An agent tile is of `kind`, else the space's own; a shell space has none, so
+ * there it opens the agent picker.
+ */
+function newTile(type: "agent" | "shell" | "viewer", kind?: AgentKind): void {
   if (!space || !spaceBox) return hint("No space yet: create one first");
+  if (type === "agent" && !kind && !spaceAgentKind(space)) return openAgentPicker();
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
   const opts = { id, after: layout.focus ?? undefined };
   const [box, sp] = [spaceBox, space.id];
-  void (type === "agent" ? api.addAgent(box, sp, opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
+  void (type === "agent" ? api.addAgent(box, sp, kind ? { ...opts, kind } : opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
     delete origins[id];
     report(e);
   });
@@ -873,7 +880,15 @@ let keys: KeyState = idle();
 window.addEventListener(
   "keydown",
   (e) => {
-    const r = press(keys, { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing });
+    const k: KeyPress = { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing };
+    // The agent picker, while open, takes every key: none reaches a terminal or the key map.
+    if (picker) {
+      if (k.composing) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return pickerPress(k);
+    }
+    const r = press(keys, k);
     keys = r.state;
     if (!r.outcome.consume) {
       if (e.key === "Escape" && !help.hidden) {
@@ -925,6 +940,8 @@ function runCommand(c: Command): void {
     }
     case "new":
       return newTile(c.tile);
+    case "pick-agent":
+      return openAgentPicker();
     case "fold":
       if (id) userFold(id);
       return;
@@ -1042,6 +1059,64 @@ function closeHelp(): void {
   popup(help, false);
   const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
   if (t) giveKeyboard(t);
+}
+
+// --- The agent picker (Ctrl+B A; `a` in a shell space): which agent kind the new tile runs -----------
+
+/** While open: its state, and the space (key) it adds the tile to. */
+let picker: { state: PickerState; space: string } | null = null;
+
+/** Opens the picker over the tiles for the shown space, on the first kind other than the space's own. */
+function openAgentPicker(): void {
+  if (!space || !shownSpace) return hint("No space yet: create one first");
+  if (!help.hidden) closeHelp();
+  const own = spaceAgentKind(space);
+  picker = { state: openPicker(AGENT_KINDS, AGENT_KINDS.find((k) => k !== own)), space: shownSpace };
+  renderPicker();
+  pickerEl.hidden = false;
+  // Like the help: viewer views under it step aside, and the keyboard comes to this page.
+  popup(pickerEl, true);
+  if (viewerKeyboard) {
+    viewerKeyboard = false;
+    viewerApi.focus(null);
+  }
+}
+
+function closeAgentPicker(): void {
+  if (!picker) return;
+  picker = null;
+  pickerEl.hidden = true;
+  popup(pickerEl, false);
+  const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+  if (t) giveKeyboard(t);
+}
+
+function pickerPress(k: KeyPress): void {
+  if (!picker) return;
+  const r = pickerKey(picker.state, k);
+  picker.state = r.state;
+  if (r.outcome.type === "moved") renderPicker();
+  else if (r.outcome.type === "cancelled") closeAgentPicker();
+  else if (r.outcome.type === "chosen") pickAgent(r.outcome.item as AgentKind);
+}
+
+/** You chose a kind: a new agent tile of it in the space the picker was opened for, if still shown. */
+function pickAgent(kind: AgentKind): void {
+  const forSpace = picker?.space;
+  closeAgentPicker();
+  if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
+  newTile("agent", kind);
+}
+
+function renderPicker(): void {
+  if (!picker) return;
+  const own = space ? spaceAgentKind(space) : null;
+  const items = picker.state.items.map((kind, i) => {
+    const item = el("li", { "data-testid": "agent-picker-item", "data-kind": kind, "data-selected": String(i === picker!.state.index), role: "option", "aria-selected": String(i === picker!.state.index) }, el("span", { class: "key" }, kind[0]!), kind, ...(kind === own ? [el("span", { class: "own" }, "this space's")] : []));
+    item.onclick = () => pickAgent(kind as AgentKind);
+    return item;
+  });
+  pickerEl.replaceChildren(el("h2", {}, "New agent tile"), el("ul", { role: "listbox" }, ...items), el("p", {}, "↑↓ or a first letter, Enter to start, Esc to cancel"));
 }
 
 /** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */
