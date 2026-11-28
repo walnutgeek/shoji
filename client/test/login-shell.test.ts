@@ -1,0 +1,99 @@
+// Starting a terminal's program through the box's login, interactive shell (ticket 20).
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, test } from "vitest";
+import { fishQuote, loginArgv, shQuote, startedProgram } from "../src/runtime/login-shell";
+
+const NASTY = ["plain", "two words", "it's", `say "hi"`, "$HOME", "`id`", "a\\b", "", "*", "semi;colon", "new\nline", "tab\there", "ünï", "-x", "'", "''", "\\'"];
+
+describe("quoting", () => {
+  test("plain words stay bare", () => {
+    expect(shQuote("pi")).toBe("pi");
+    expect(shQuote("/usr/bin/claude")).toBe("/usr/bin/claude");
+    expect(shQuote("--model=opus-4")).toBe("--model=opus-4");
+    expect(fishQuote("pi")).toBe("pi");
+  });
+
+  test("anything else is single-quoted, for sh with '\\'' and for fish with backslash escapes", () => {
+    expect(shQuote("")).toBe("''");
+    expect(shQuote("two words")).toBe("'two words'");
+    expect(shQuote("it's")).toBe(`'it'\\''s'`);
+    expect(fishQuote("")).toBe("''");
+    expect(fishQuote("it's")).toBe(`'it\\'s'`);
+    expect(fishQuote("a\\b")).toBe(`'a\\\\b'`);
+  });
+
+  const scratch = mkdtempSync(join(tmpdir(), "shoji-quote-"));
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  test.each(["/bin/sh", "/bin/bash"])("%s gets back exactly the words that were quoted", (sh) => {
+    const script = `printf '%s\\0' ${NASTY.map(shQuote).join(" ")}`;
+    // A scratch HOME and no ENV: no rc file of the developer's runs.
+    const out = execFileSync(sh, ["-c", script], { env: { PATH: process.env.PATH, HOME: scratch }, encoding: "utf8" });
+    expect(out.split("\0").slice(0, -1)).toEqual(NASTY);
+  });
+});
+
+describe("loginArgv", () => {
+  const argv = ["pi", "--say", "it's"];
+
+  test("bash, zsh and sh-likes: -lic 'exec …'", () => {
+    expect(loginArgv("/bin/bash", argv)).toEqual(["/bin/bash", "-lic", `exec pi --say 'it'\\''s'`]);
+    expect(loginArgv("/usr/bin/zsh", argv)).toEqual(["/usr/bin/zsh", "-lic", `exec pi --say 'it'\\''s'`]);
+    expect(loginArgv("/bin/dash", ["pi"])).toEqual(["/bin/dash", "-lic", "exec pi"]);
+    expect(loginArgv("/bin/ksh", ["pi"])).toEqual(["/bin/ksh", "-lic", "exec pi"]);
+  });
+
+  test("fish: -l -i -c, with fish's own quoting", () => {
+    expect(loginArgv("/usr/bin/fish", argv)).toEqual(["/usr/bin/fish", "-l", "-i", "-c", `exec pi --say 'it\\'s'`]);
+  });
+
+  test("a shell it doesn't know, or none, falls back to /bin/sh -l", () => {
+    expect(loginArgv("/usr/bin/tcsh", ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]);
+    expect(loginArgv("/usr/bin/nu", ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]);
+    expect(loginArgv(null, ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]);
+    expect(loginArgv("", ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]);
+    expect(loginArgv("bash", ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]); // not a path: not trusted
+  });
+
+  test("a shell tile (no argv) is the box's own interactive shell, as before: no wrapper, no second rc", () => {
+    expect(loginArgv("/bin/bash", undefined)).toBeUndefined();
+    expect(loginArgv("/usr/bin/fish", undefined)).toBeUndefined();
+    expect(loginArgv(null, undefined)).toBeUndefined();
+  });
+
+  test.each(["/bin/bash", null])("through %s, the program gets exactly its argv", (shell) => {
+    const home = mkdtempSync(join(tmpdir(), "shoji-login-"));
+    try {
+      const [file, ...args] = loginArgv(shell, ["printf", "%s\\0", ...NASTY])!;
+      const out = execFileSync(file!, args, { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      expect(out.split("\0").slice(0, -1)).toEqual(NASTY);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("an empty argv is a shell tile too", () => {
+    expect(loginArgv("/bin/bash", [])).toBeUndefined();
+  });
+});
+
+describe("startedProgram", () => {
+  test.each(["/bin/bash", "/usr/bin/zsh", "/usr/bin/fish", "/usr/bin/tcsh", null])("gives back the program behind %s's wrapper, exactly", (shell) => {
+    for (const a of [["pi"], ["claude", "--resume"], ["sh", "-c", "echo stand-in-in-$(pwd); exec sleep 600"], ["prog", ...NASTY]]) {
+      expect(startedProgram(loginArgv(shell, a)!)).toEqual(a);
+    }
+  });
+
+  test("anything else stays as it was started", () => {
+    expect(startedProgram(["pi"])).toEqual(["pi"]);
+    expect(startedProgram(["/bin/bash"])).toEqual(["/bin/bash"]);
+    expect(startedProgram(["/bin/bash", "-l"])).toEqual(["/bin/bash", "-l"]);
+    expect(startedProgram(["bash", "-lic", "pi && ls"])).toEqual(["bash", "-lic", "pi && ls"]);
+    expect(startedProgram(["bash", "-lic", "exec pi; ls"])).toEqual(["bash", "-lic", "exec pi; ls"]);
+    expect(startedProgram(["bash", "-lic", "exec 'unclosed"])).toEqual(["bash", "-lic", "exec 'unclosed"]);
+    expect(startedProgram(["bash", "-c", "exec pi"])).toEqual(["bash", "-c", "exec pi"]);
+  });
+});

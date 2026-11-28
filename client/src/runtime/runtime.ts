@@ -16,6 +16,13 @@ export interface RunOptions {
   /** Unique among the box's live terminals: `run` throws `NameTaken` otherwise. */
   name?: string;
   size?: Size;
+  /**
+   * Start it through the box's login, interactive shell (`$SHELL -lic 'exec …'`), so a PATH set
+   * in the user's rc files applies; with no argv, the box's own shell as without it. The
+   * terminal's `argv` still reads as the program's own, and after `exec` its foreground is that
+   * program.
+   */
+  loginShell?: boolean;
 }
 
 /** What runs in a terminal's foreground right now: its process group leader. */
@@ -63,7 +70,10 @@ export interface TerminalInfo {
    * client's own are.
    */
   parent: TerminalAddress | null;
-  /** The program and arguments it was started with; null when unknown. */
+  /**
+   * The program and arguments it was started with (for `loginShell`, the program the shell
+   * execs, not the shell); null when unknown.
+   */
   argv: string[] | null;
 }
 
