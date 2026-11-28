@@ -1,7 +1,7 @@
 // The viewer tile's pure parts: its URL, what it may navigate to, its bounds, and its keys.
 import { describe, expect, test } from "vitest";
 import { idle, press, type KeyState } from "../src/keys/keymap";
-import { keyPressOf, onGateway, partitionOf, viewBounds, viewerUrl, type ViewInput } from "../src/viewer/view";
+import { covered, keyPressOf, onGateway, partitionOf, viewBounds, viewerUrl, type ViewInput } from "../src/viewer/view";
 
 const key = (key: string, code: string, mods: Partial<ViewInput> = {}): ViewInput => ({ type: "keyDown", key, code, control: false, alt: false, shift: false, meta: false, ...mods });
 
@@ -50,5 +50,35 @@ describe("the viewer tile", () => {
     expect(feed(key("b", "KeyB", { control: true }))).toMatchObject({ consume: true });
     expect(feed(key("q", "KeyQ"))).toMatchObject({ type: "unknown", consume: true });
     expect(feed(key("x", "KeyX", { isComposing: true }))).toEqual({ type: "pass", consume: false });
+  });
+});
+
+describe("covered: the viewer tiles a popup is over (ticket 25)", () => {
+  const r = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const viewers = new Map([
+    ["left", r(0, 0, 100, 100)],
+    ["right", r(110, 0, 100, 100)],
+  ]);
+
+  test("is none without a popup", () => {
+    expect(covered(viewers, [])).toEqual(new Set());
+  });
+
+  test("is each viewer a popup's rect overlaps, by any amount", () => {
+    expect(covered(viewers, [r(90, 40, 30, 10)])).toEqual(new Set(["left", "right"]));
+    expect(covered(viewers, [r(150, 90, 5, 5)])).toEqual(new Set(["right"]));
+  });
+
+  test("is not a viewer the popup only touches, or misses", () => {
+    expect(covered(viewers, [r(100, 0, 10, 100)])).toEqual(new Set());
+    expect(covered(viewers, [r(0, 100, 210, 20)])).toEqual(new Set());
+  });
+
+  test("ignores an empty popup rect (one not laid out)", () => {
+    expect(covered(viewers, [r(50, 50, 0, 0)])).toEqual(new Set());
+  });
+
+  test("counts every open popup", () => {
+    expect(covered(viewers, [r(10, 10, 5, 5), r(150, 10, 5, 5)])).toEqual(new Set(["left", "right"]));
   });
 });

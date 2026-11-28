@@ -27,8 +27,10 @@ import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { spaceName } from "../space/doc";
 import { stripLabel, tileLabel } from "../space/label";
+import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { takeCopies } from "./clipboard";
+import { onPopups, popup, popupRects } from "./popups";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -65,12 +67,17 @@ interface TermUi extends TileParts {
   ended: boolean;
 }
 
-/** A viewer tile: its view covers `body`, which shows a note only while there is no page over it. */
+/**
+ * A viewer tile: its view covers `body`, which shows a note only while there is no page over it,
+ * and a dimmed snapshot of the page while a popup is over the tile (`cover`).
+ */
 interface ViewerUi extends TileParts {
   kind: "viewer";
   body: HTMLElement;
   /** The rect last sent for its view (JSON), so it is sent only when it moves. */
   placed: string;
+  /** While a popup is over it: its view's snapshot, until taken (`pending`) the view stays up. */
+  cover: { pending: boolean } | null;
 }
 
 type TileUi = TermUi | ViewerUi;
@@ -482,23 +489,60 @@ function giveKeyboard(t: TileUi): void {
 
 /**
  * Keeps each viewer tile's view over its body: shown only while the tile is visible in the shown
- * space and nothing of this page's is over it (the help).
+ * space and no popup is over it. A popup over it (`popup` in popups.ts) swaps the view for a
+ * dimmed snapshot of it, taken first, and the view comes back when the popup closes.
  */
 function placeViewers(): void {
+  const bodies = new Map<string, Rect>();
   for (const [id, t] of tiles) {
     if (t.kind !== "viewer") continue;
-    const shown = t.el.dataset.visible === "true" && t.el.dataset.shown === "true" && help.hidden && links.get(t.box)?.gatewayPort != null;
-    let rect: { x: number; y: number; width: number; height: number } | null = null;
-    if (shown) {
-      const r = t.body.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) rect = { x: r.x, y: r.y, width: r.width, height: r.height };
-    }
+    if (t.el.dataset.visible !== "true" || t.el.dataset.shown !== "true" || links.get(t.box)?.gatewayPort == null) continue;
+    const r = t.body.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) bodies.set(id, { x: r.x, y: r.y, width: r.width, height: r.height });
+  }
+  const under = covered(bodies, popupRects());
+  for (const [id, t] of tiles) {
+    if (t.kind !== "viewer") continue;
+    let rect = bodies.get(id) ?? null;
+    if (rect && under.has(id)) {
+      if (!t.cover) coverViewer(id, t);
+      if (t.cover!.pending) continue; // the view stays up until its picture is taken
+      rect = null;
+    } else if (t.cover) uncoverViewer(t);
     // The page's zoom too: the view's bounds are in window px, so a new zoom moves it.
     const key = JSON.stringify(rect && { ...rect, zoom: window.devicePixelRatio });
     if (key === t.placed) continue;
     t.placed = key;
     viewerApi.place(id, rect);
   }
+}
+
+onPopups(() => placeViewers());
+
+/**
+ * A popup is over the viewer tile: its body shows a snapshot of the page, dimmed, in place of the
+ * view. One not shown yet has no page to take: its body is dimmed and empty, as when the
+ * capture fails, never "Loading…".
+ */
+function coverViewer(id: string, t: ViewerUi): void {
+  const cover = { pending: t.placed !== "null" };
+  t.cover = cover;
+  t.body.replaceChildren();
+  t.body.classList.add("covered");
+  if (!cover.pending) return;
+  const done = (url: string | null) => {
+    if (t.cover !== cover) return; // the popup closed meanwhile
+    cover.pending = false;
+    if (url) t.body.replaceChildren(el("img", { src: url, alt: "", "data-testid": "viewer-snapshot" }));
+    placeViewers();
+  };
+  viewerApi.snapshot(id).then(done, () => done(null));
+}
+
+function uncoverViewer(t: ViewerUi): void {
+  t.cover = null;
+  t.body.classList.remove("covered");
+  viewerNote(t);
 }
 
 /** Handles between columns: dragging one sets your preferred width for the column on its left. */
@@ -697,7 +741,7 @@ function mountViewer(box: string, tile: TileView): ViewerUi {
   });
   // The body is resized by the layout, and moved with the main area: the view follows it.
   new ResizeObserver(() => placeViewers()).observe(body);
-  const t: ViewerUi = { kind: "viewer", box, key, el: root, label, status, agent, body, placed: "null" };
+  const t: ViewerUi = { kind: "viewer", box, key, el: root, label, status, agent, body, placed: "null", cover: null };
   tiles.set(key, t);
   viewerNote(t);
   return t;
@@ -705,6 +749,7 @@ function mountViewer(box: string, tile: TileView): ViewerUi {
 
 /** What a viewer tile's body says where no page is over it: its own box's gateway. */
 function viewerNote(t: ViewerUi): void {
+  if (t.cover) return; // its snapshot stays until the popup closes
   const l = links.get(t.box);
   const port = l?.gatewayPort;
   t.body.textContent = !l ? "" : l.link === "reconnecting" ? `Reconnecting to ${t.box}…` : port == null ? "No gateway for this box." : `Loading the viewer from 127.0.0.1:${port}…`;
@@ -945,7 +990,7 @@ function openHelp(): void {
   help.replaceChildren(el("h2", {}, "Ctrl+B, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
   help.hidden = false;
   // The help is shown over the tiles: viewer views (over this page) step aside, and the keyboard comes here for Esc.
-  placeViewers();
+  popup(help, true);
   if (viewerKeyboard) {
     viewerKeyboard = false;
     viewerApi.focus(null);
@@ -954,7 +999,7 @@ function openHelp(): void {
 
 function closeHelp(): void {
   help.hidden = true;
-  placeViewers();
+  popup(help, false);
   const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
   if (t) giveKeyboard(t);
 }
@@ -976,13 +1021,16 @@ async function closeTile(id: string): Promise<void> {
     const ask = el("div", { class: "confirm", "data-testid": "confirm" }, el("span", {}, `${check.program} is still running.`), yes, no);
     yes.onclick = () => {
       ask.remove();
+      popup(ask, false);
       void close().catch(report);
     };
     no.onclick = () => {
       ask.remove();
+      popup(ask, false);
       giveKeyboard(t);
     };
     t.el.querySelector("header")!.after(ask);
+    popup(ask, true);
     yes.focus();
   } catch (e) {
     report(e as Error);

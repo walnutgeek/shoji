@@ -135,6 +135,11 @@ export interface ViewerApi {
   place(key: string, rect: Rect | null): void;
   /** Gives the keyboard to the tile's view, or (null) back to this window's page. */
   focus(key: string | null): void;
+  /**
+   * A picture of the tile's view as it is now (a PNG data URL), for its body to show while a popup
+   * is over it (ticket 25). Null when there is no view shown, or the capture failed.
+   */
+  snapshot(key: string): Promise<string | null>;
   /** Ends the tile's view. */
   drop(key: string): void;
   /** A key press in a view that the key map took: show it and run its command, as for a key typed here. */

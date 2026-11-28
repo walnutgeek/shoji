@@ -59,7 +59,6 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - A Shoji client older than `3b826ab` drops viewer tiles when it saves the doc. Keep every client on the same version.
 - A gateway that hangs without exiting isn't restarted.
 - The viewer page is cramped at 640 px (its sidebar stacks over the card). Its layout is step 3.
-- Window popups over a viewer tile are hidden under the view (the key help is handled).
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
 - Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.

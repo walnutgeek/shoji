@@ -3,6 +3,7 @@
 // never answered, so nothing goes back to the pty. Parsing is in src/clipboard/osc52.ts.
 import type { Terminal } from "@xterm/xterm";
 import { copiedText, parseOsc52 } from "../clipboard/osc52";
+import { popup } from "./popups";
 import type { ClipboardApi } from "../shared/api";
 
 /** How long the banner stays up. */
@@ -16,8 +17,10 @@ function show(text: string): void {
   if (timer) clearTimeout(timer);
   banner.textContent = text;
   banner.hidden = false;
+  popup(banner, true);
   timer = setTimeout(() => {
     banner.hidden = true;
+    popup(banner, false);
     timer = null;
   }, BANNER_MS);
 }

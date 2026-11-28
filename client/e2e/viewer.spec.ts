@@ -203,15 +203,40 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await inViewer(ids.viewer, `window.__keys = []; addEventListener("keydown", (e) => __keys.push(e.key), true); 0`);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
-  // Ctrl+B ? shows the help over the tiles: the view steps aside; Esc (here) closes it.
+  // Ctrl+B ? shows the help over the tiles: the view steps aside for a dimmed snapshot of its
+  // page (ticket 25), never the "Loading…" note; Esc (here) closes it and the live view is back.
+  const body = tile(ids.viewer).getByTestId("viewer-body");
   await keyInViewer(ids.viewer, "b", ["control"]);
   await expect(page.getByTestId("keys")).toBeVisible();
   await keyInViewer(ids.viewer, "?", ["shift"]);
   await expect(page.getByTestId("help")).toBeVisible();
   await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  const snapshot = body.getByTestId("viewer-snapshot");
+  await expect(snapshot).toBeVisible();
+  expect(await snapshot.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  await expect.poll(() => snapshot.evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(body).not.toContainText("Loading");
+  await page.screenshot({ path: test.info().outputPath("help-over-viewer.png") });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("help")).toBeHidden();
   await expectOnBody(ids.viewer);
+  await expect(snapshot).toHaveCount(0);
+  await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
+
+  // A capture that fails leaves the body dimmed and empty, still never "Loading…".
+  await app.evaluate(() => void ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails = true));
+  await keyInViewer(ids.viewer, "b", ["control"]);
+  await keyInViewer(ids.viewer, "?", ["shift"]);
+  await expect(page.getByTestId("help")).toBeVisible();
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  await expect(body).toHaveClass(/covered/);
+  await expect(snapshot).toHaveCount(0);
+  await expect(body).toHaveText("");
+  await page.keyboard.press("Escape");
+  await app.evaluate(() => void ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails = false));
+  await expect(page.getByTestId("help")).toBeHidden();
+  await expectOnBody(ids.viewer);
+  await expect(body).not.toHaveClass(/covered/);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
   // A key that is no command goes to the page; the prefix and its key never do.
