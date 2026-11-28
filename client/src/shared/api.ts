@@ -26,8 +26,9 @@ export interface BoxState {
   newerDoc: boolean;
   /**
    * The agent entries it offers (ticket 27), in order: its `~/.config/shoji/box.json`, else the
-   * kinds its login shell finds. Shell is offered besides, always. Names, kinds and notes only;
-   * null until first read.
+   * kinds its login shell finds. Shell is offered besides, always. Names, kinds and notes only,
+   * and a claude entry's account check (ticket 28: its email is for the picker alone); null until
+   * first read.
    */
   agents: AgentChoice[] | null;
   /** What is wrong with its box.json (the agents are then detected instead), for the sidebar; null when nothing. */
@@ -110,6 +111,8 @@ export interface SpacesApi {
    * `unlessOne`: only if the space has no viewer tile yet (one reopened for a review, ticket 22).
    */
   addViewer(box: string, spaceId: string, opts?: { id?: string; after?: string; unlessOne?: boolean }): Promise<void>;
+  /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
+  pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */
   setPinned(box: string, tileId: string, pinned: boolean): Promise<void>;
   /** Adds one of the box's unplaced terminals (`t9`) to a space there as a tile, with `id` and `after` as for `addShell`. */

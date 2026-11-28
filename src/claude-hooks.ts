@@ -101,6 +101,56 @@ export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.Proce
   return `claude status hooks added to ${settingsPath} (hook: ${hookPath})`;
 }
 
+/**
+ * The `CLAUDE_CONFIG_DIR` of each claude entry in the box's `~/.config/shoji/box.json` (ticket
+ * 27's agent entries), `~` and `~/…` expanded to `home`, each once, in file order. Such an entry
+ * doesn't read `~/.claude/settings.json`, so the hooks go into its own dir too. No file: none. A
+ * file that isn't JSON or has no list: none, and what is wrong (the client names the same in its
+ * sidebar). Entries are read leniently: one that isn't a claude entry with that variable is skipped.
+ */
+export function boxClaudeConfigDirs(home: string): { dirs: string[]; problem: string | null } {
+  const path = join(home, ".config", "shoji", "box.json");
+  if (!existsSync(path)) return { dirs: [], problem: null };
+  let v: unknown;
+  try {
+    v = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return { dirs: [], problem: `${path} is not valid JSON (${(e as Error).message})` };
+  }
+  if (!isObject(v) || (v.agents !== undefined && !Array.isArray(v.agents))) return { dirs: [], problem: `${path}: expected an object with an agents list` };
+  const dirs: string[] = [];
+  for (const a of (v.agents as unknown[] | undefined) ?? []) {
+    if (!isObject(a) || a.kind !== "claude" || !isObject(a.env)) continue;
+    const dir = a.env.CLAUDE_CONFIG_DIR;
+    if (typeof dir !== "string" || !dir) continue;
+    const full = dir === "~" ? home : dir.startsWith("~/") ? home + dir.slice(1) : dir;
+    if (!dirs.includes(full)) dirs.push(full);
+  }
+  return { dirs, problem: null };
+}
+
+/**
+ * `installClaudeHooks` for the default config dir (`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and
+ * then for each one box.json's claude entries name (`boxClaudeConfigDirs`), each once. What it did
+ * per dir, the dirs it couldn't change, and what is wrong with box.json, for the installer to print.
+ */
+export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): { done: string[]; problems: string[]; boxProblem: string | null } {
+  const env = opts.env ?? process.env;
+  const home = env.HOME || homedir();
+  const first = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+  const box = boxClaudeConfigDirs(home);
+  const done: string[] = [];
+  const problems: string[] = [];
+  for (const dir of [first, ...box.dirs.filter((d) => d !== first)]) {
+    try {
+      done.push(installClaudeHooks({ shojiHome: opts.shojiHome, env: { ...env, CLAUDE_CONFIG_DIR: dir } }));
+    } catch (e) {
+      problems.push((e as Error).message);
+    }
+  }
+  return { done, problems, boxProblem: box.problem && `${box.problem}; the hooks went into ${first} only` };
+}
+
 export function atomicWrite(path: string, content: string): void {
   const tmp = `${path}.shoji-${process.pid}.tmp`;
   writeFileSync(tmp, content);

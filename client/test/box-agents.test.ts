@@ -58,7 +58,7 @@ describe.skipIf("missing" in hc)("a box's agent entries", () => {
   test("no file: the kinds the login shell finds (here claude, not pi), and no problem", async () => {
     const a = agents();
     await a.ready;
-    expect(a.choices()).toEqual([{ name: "claude", kind: "claude", note: null }]);
+    expect(a.choices()).toEqual([{ name: "claude", kind: "claude", note: null, account: null }]);
     expect(a.problem()).toBeNull();
   });
 
@@ -67,8 +67,8 @@ describe.skipIf("missing" in hc)("a box's agent entries", () => {
     const a = agents();
     await a.ready;
     expect(a.choices()).toEqual([
-      { name: "claude", kind: "claude", note: null },
-      { name: "ultra", kind: "claude", note: "renews 12 Dec" },
+      { name: "claude", kind: "claude", note: null, account: null },
+      { name: "ultra", kind: "claude", note: "renews 12 Dec", account: null },
     ]);
     let changes = 0;
     a.onChange(() => changes++);
@@ -108,6 +108,12 @@ describe.skipIf("missing" in hc)("a box's agent entries", () => {
     await expect.poll(() => rt.read(again.address!), { timeout: 10_000 }).toContain(`claude-says dir=${scratch.dir}/.claude-ultra`);
     const plain = await spaces.addAgent(s.id, { agent: "claude", size: { cols: 100, rows: 30 } });
     await expect.poll(() => rt.read(plain.address!), { timeout: 10_000 }).toContain("claude-says dir= args=");
+    // The tile of another entry remembers which (for its usage badge, ticket 28); one of the space's own needs not.
+    expect(plain.entry).toBe("claude");
+    expect(again.entry).toBeUndefined();
+    const tiles = parseDoc((await rt.getDoc(DOC_NAME)).value).spaces.find((x) => x.id === s.id)!.tiles;
+    expect(tiles.find((t) => t.id === plain.id)).toMatchObject({ type: "agent", entry: "claude" });
+    expect(tiles.find((t) => t.id === again.id)).not.toHaveProperty("entry");
     // A shell tile gets no entry's env.
     const shell = await spaces.addShell(s.id, { size: { cols: 100, rows: 30 } });
     await new Promise((r) => setTimeout(r, 500));

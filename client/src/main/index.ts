@@ -30,6 +30,7 @@ import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/run
 import type { SpaceAgent } from "../space/doc";
 import type { KindPrograms } from "../space/agents";
 import { BoxAgents } from "../space/box-agents";
+import { AccountChecks } from "../space/account-checks";
 import { BoxSpaces, type AgentTileOpts, type TileOpts } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
 import { watchFeed } from "../space/feed";
@@ -79,6 +80,8 @@ class Box {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private stopFeed: (() => void) | null = null;
   private agents: BoxAgents | null = null;
+  /** Its claude entries' accounts (ticket 28), checked with the entries. */
+  private accounts: AccountChecks | null = null;
   /** Whether its gateway feed is being read now (for the e2e tests). */
   feedUp = false;
   closed = false;
@@ -133,11 +136,14 @@ class Box {
     if (this.agents) return this.agents;
     const a = BoxAgents.open(rt, { programs: agentPrograms, detect: !agentPrograms });
     this.agents = a;
-    a.onChange(() => {
+    this.accounts = AccountChecks.open(rt, a);
+    const tell = () => {
       if (this.closed || !this.now) return;
       const state = this.state(this.now);
       for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
-    });
+    };
+    a.onChange(tell);
+    this.accounts.onChange(tell);
     return a;
   }
 
@@ -176,8 +182,15 @@ class Box {
   }
 
   state(s: BoxSpaces): BoxState {
-    // The entries' names, kinds and notes only: their commands and env stay in this process.
-    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc(), agents: this.agents?.choices() ?? null, agentsProblem: this.agents?.problem() ?? null };
+    // The entries' names, kinds and notes only (and a claude entry's account, for the picker):
+    // their commands and env stay in this process.
+    const agents = this.agents?.choices()?.map((c) => (c.kind === "claude" ? { ...c, account: this.accounts?.reading(c.name) ?? null } : c)) ?? null;
+    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc(), agents, agentsProblem: this.agents?.problem() ?? null };
+  }
+
+  /** The agent picker opened on this box: accounts not checked in the last minute are checked. */
+  pickerOpened(): void {
+    this.accounts?.opened();
   }
 
   layouts(): ClientState {
@@ -206,6 +219,7 @@ class Box {
     this.saveLayouts();
     this.now?.close();
     this.agents?.close();
+    this.accounts?.close();
     void this.spP?.then((s) => s.close(), () => {});
     void this.rtP?.then((rt) => rt.close(), () => {});
   }
@@ -443,6 +457,7 @@ ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId
 });
 
 ipcMain.handle("layout:load", (_e, box: string) => boxOf(box).layouts());
+ipcMain.on("spaces:picker-opened", (_e, box: string) => boxes.get(box)?.pickerOpened());
 ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: ClientLayout) => boxes.get(box)?.saveLayout(spaceId, layout));
 
 // --- Terminal tiles, by tile key -----------------------------------------------------------------

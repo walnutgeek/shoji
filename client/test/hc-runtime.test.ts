@@ -46,6 +46,19 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     expect(await box.readFile(`${scratch.dir}/cfg/none.json`)).toBeNull();
   });
 
+  test("exec through the login shell, with env on top of the core's: a program only the rc's PATH has, and the variable", async () => {
+    const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(`${scratch.dir}/rcbin`, { recursive: true });
+    writeFileSync(`${scratch.dir}/rcbin/shoji-rc-probe`, '#!/bin/sh\necho "probe $1 cfg=[$SHOJI_PROBE_CFG]"\n');
+    chmodSync(`${scratch.dir}/rcbin/shoji-rc-probe`, 0o755);
+    writeFileSync(`${scratch.dir}/.bashrc`, `export PATH="${scratch.dir}/rcbin:$PATH"\n`);
+    const plain = await box.exec(["shoji-rc-probe", "x"]).catch((e: Error) => ({ code: -1, stdout: e.message }));
+    expect(plain.stdout).not.toContain("probe x");
+    const r = await box.exec(["shoji-rc-probe", "it's"], { loginShell: true, env: { SHOJI_PROBE_CFG: "/a b" }, timeoutS: 20 });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("probe it's cfg=[/a b]");
+  });
+
   test("findPrograms: the programs the box's login shell finds", async () => {
     expect(await box.findPrograms(["sh", "shoji-no-such-agent"])).toEqual(["sh"]);
   });

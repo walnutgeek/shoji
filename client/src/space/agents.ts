@@ -8,6 +8,8 @@
 //       { "name": "claude-ultra", "kind": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-ultra" }, "note": "renews 12 Dec" },
 //       { "name": "aider", "kind": "other", "command": ["aider", "--no-auto-commits"] } ] }
 
+import { accountLine, type AccountReading } from "./claude-account";
+
 /** Which status integration applies: claude's hooks and its own OSC 7501, pi's extension, or none. */
 export type EntryKind = "claude" | "pi" | "other";
 export const ENTRY_KINDS: readonly EntryKind[] = ["claude", "pi", "other"];
@@ -130,15 +132,21 @@ export function startOf(entry: AgentEntry, home: string, programs: KindPrograms)
   };
 }
 
-/** What the window learns of an entry: never its command or env. Ticket 28 adds per-entry checks here. */
+/** What the window learns of an entry: never its command or env. */
 export interface AgentChoice {
   name: string;
   kind: EntryKind;
   note: string | null;
+  /**
+   * A claude entry's latest account check (ticket 28; null until the first), for the picker and
+   * the tile badge. It holds the account's email: shown in the picker, never logged or sent on.
+   * Absent for other kinds.
+   */
+  account?: AccountReading | null;
 }
 
-export function choiceOf(entry: AgentEntry): AgentChoice {
-  return { name: entry.name, kind: entry.kind, note: entry.note };
+export function choiceOf(entry: AgentEntry, account: AccountReading | null = null): AgentChoice {
+  return { name: entry.name, kind: entry.kind, note: entry.note, ...(entry.kind === "claude" ? { account } : {}) };
 }
 
 /**
@@ -149,17 +157,24 @@ export function isUnknownAgent(space: { agent: string }, choices: readonly Agent
   return choices !== null && space.agent !== SHELL && !choices.some((c) => c.name === space.agent);
 }
 
+/** The entry an agent tile runs: its own (`entry`, the picker's choice), else its space's; null for a shell or viewer tile. */
+export function tileEntry(tile: { type: string; entry?: string }, space: { agent: string }): string | null {
+  if (tile.type !== "agent") return null;
+  return tile.entry ?? (space.agent === SHELL ? null : space.agent);
+}
+
 /** One row of the agent picker: the one place an entry becomes what the picker shows. */
 export interface AgentRow {
   name: string;
   /** Shown beside the name when it differs from it (`ultra` is claude); null otherwise. */
   kind: EntryKind | null;
-  /** Further lines of text: the note (ticket 28: auth and usage). */
+  /** Further lines of text: a claude entry's account and usage (`accountLine`), then the note. */
   details: string[];
 }
 
-export function agentRow(choice: AgentChoice): AgentRow {
-  return { name: choice.name, kind: choice.kind === choice.name ? null : choice.kind, details: choice.note ? [choice.note] : [] };
+export function agentRow(choice: AgentChoice, now: number = Date.now()): AgentRow {
+  const account = choice.kind === "claude" ? [accountLine(choice.account ?? null, now)] : [];
+  return { name: choice.name, kind: choice.kind === choice.name ? null : choice.kind, details: [...account, ...(choice.note ? [choice.note] : [])] };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

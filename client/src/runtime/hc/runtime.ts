@@ -10,6 +10,7 @@ import type {
   BoxEvent,
   BoxRuntime,
   Doc,
+  ExecOptions,
   ExecResult,
   Foreground,
   LinkState,
@@ -155,11 +156,12 @@ export class HcBoxRuntime implements BoxRuntime {
     return (await conn.call<{ text: string }>("terminal.read", { terminal: this.local(address), lines })).text;
   }
 
-  async exec(argv: string[], options: { cwd?: string; timeoutS?: number } = {}): Promise<ExecResult> {
+  async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const conn = await this.line.ready();
-    const params: Record<string, unknown> = { argv };
+    const params: Record<string, unknown> = { argv: options.loginShell ? (loginArgv(await this.loginShell(conn), argv) ?? argv) : argv };
     if (options.cwd) params.cwd = options.cwd;
     if (options.timeoutS) params.timeout = options.timeoutS;
+    if (options.env && Object.keys(options.env).length) params.env = options.env;
     const r = await conn.call<{ code: number | null; stdout: string; stderr: string }>("machine.exec", params);
     return { code: r.code ?? null, stdout: base64Text(r.stdout), stderr: base64Text(r.stderr) };
   }
