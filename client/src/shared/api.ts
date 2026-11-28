@@ -60,6 +60,10 @@ export interface BoxApi {
   /** Forgets the box on this client: its line is closed; nothing on the box is touched. */
   remove(box: string): Promise<void>;
   setCollapsed(box: string, collapsed: boolean): void;
+  /** The space (key) this client showed when it last quit, to show again; null if none. */
+  shown(): Promise<string | null>;
+  /** The space now shown, kept for the next start. */
+  setShown(key: string | null): void;
   /** Resolves once the first attempt to reach the box is made, whether or not it got through. */
   link(box: string): Promise<BoxLink>;
   /** Each change of a box's line. */

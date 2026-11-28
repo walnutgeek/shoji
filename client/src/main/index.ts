@@ -9,7 +9,8 @@
 //   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on
 //                  quit unless SHOJI_HC_KEEP=1
 //   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
-//   SHOJI_CONFIG_DIR  where this client keeps its own state (default ~/.config/shoji)
+//   SHOJI_CONFIG_DIR  where this client keeps its own state: layouts, .boxes.json, .window.json
+//                     (default ~/.config/shoji)
 //   SHOJI_SSH      the ssh program (default ssh)
 //   SHOJI_GATEWAY  JSON argv of a box's gateway supervisor, run as the hc terminal shoji-gateway
 //                  (default: the installed `shoji gateway --supervise`), or "off"
@@ -33,6 +34,7 @@ import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type
 import { parseLayout, type ClientLayout } from "../layout/engine";
 import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
+import { WindowKeeper } from "./window-keeper";
 
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
@@ -45,6 +47,8 @@ const configBase = configDir(process.env);
 /** Set: the box list comes from SHOJI_BOX and is never written back (dev and tests). */
 const boxOverride = parseBoxList(process.env.SHOJI_BOX) !== null;
 const prefs: ClientPrefs = loadPrefs(configBase);
+/** The window's place and the shown space, kept for the next start (`<config>/.window.json`). */
+const windowKeeper = new WindowKeeper(configBase);
 /** Whether a local box ran this session: a scratch one is stopped on quit. */
 let localUsed = false;
 /** The ssh box that gets SHOJI_GATEWAY_LOCAL_PORT (the first one made). */
@@ -263,10 +267,12 @@ function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1000,
     height: 700,
+    ...windowKeeper.bounds(),
     title: "Shoji",
     backgroundColor: "#1e1e1e",
     webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), sandbox: true, contextIsolation: true },
   });
+  windowKeeper.track(win);
   const renderer = win.webContents;
   const send = (channel: string, ...args: unknown[]) => {
     if (!renderer.isDestroyed()) renderer.send(channel, ...args);
@@ -312,7 +318,9 @@ ipcMain.on("boxes:collapse", (_e, name: string, collapsed: boolean) => {
   savePrefsNow();
   broadcast("boxes:list", listOf());
 });
-ipcMain.handle("box:link", async (_e, box: string) => linkOf(box, await boxOf(box).runtime()));
+ipcMain.handle("window:shown", () => windowKeeper.shown);
+ipcMain.on("window:set-shown", (_e, key: string | null) => windowKeeper.setShown(key));
+ipcMain.handle("box:link",async (_e, box: string) => linkOf(box, await boxOf(box).runtime()));
 
 // --- Viewer tiles --------------------------------------------------------------------------------
 
@@ -459,6 +467,7 @@ app.on("window-all-closed", () => app.quit());
 
 // Quitting ends nothing: hc keeps the terminals. Only a scratch hc is stopped, unless kept.
 app.on("will-quit", () => {
+  windowKeeper.save();
   for (const b of boxes.values()) b.close();
   if (scratchHome && localUsed && process.env.SHOJI_HC_KEEP !== "1") {
     try {

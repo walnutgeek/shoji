@@ -14,8 +14,10 @@
       #sidebar h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #999; margin: 4px 2px 0; }
       #boxes { display: flex; flex-direction: column; gap: 8px; }
       .box-section { display: flex; flex-direction: column; gap: 2px; }
-      .box-section .box { display: grid; grid-template-columns: 14px 1fr auto auto; align-items: center; column-gap: 4px; padding: 2px; border-radius: 3px; }
-      #sidebar .box .chev { background: none; border: none; color: #aaa; cursor: pointer; padding: 0; font-size: 11px; width: 14px; text-align: left; }
+      .box-section .box { display: grid; grid-template-columns: 20px 1fr auto auto; align-items: center; column-gap: 4px; padding: 2px; border-radius: 3px; }
+      #sidebar .box .chev { background: none; border: none; color: #ddd; cursor: pointer; padding: 0; font-size: 14px; line-height: 1; width: 20px; height: 20px; min-width: 20px; display: flex; align-items: center; justify-content: center; border-radius: 3px; }
+      #sidebar .box .chev:hover { background: #3a3a3a; color: #fff; }
+      #sidebar .box .chev:focus-visible { outline: 2px solid #9cc2ff; outline-offset: -2px; }
       .box .bname { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #bbb; display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
       .box .bname .label { overflow: hidden; text-overflow: ellipsis; }
       .box .conn { width: 6px; height: 6px; border-radius: 50%; background: #555; flex: none; }
@@ -118,7 +120,10 @@
       #strip .item.badged { color: #ffcf66; border-color: #ffcf66; opacity: 1; }
       .tile .find { display: flex; gap: 6px; align-items: center; padding: 2px 6px; background: #2d2d2d; border-top: 1px solid #333; }
       .tile .find input { font: inherit; flex: 1; min-width: 0; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; }
-      .tile .find .count { color: #999; white-space: nowrap; }
+      .tile .find .count { color: #999; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .tile .find .count[data-none] { color: #e06c75; }
+      .tile .find .find-hint { color: #777; white-space: nowrap; font-size: 11px; }
+      .tile .find button:hover { color: #fff; }
       .tile .find button { background: none; border: none; color: #aaa; cursor: pointer; font: inherit; }
       #keys { position: fixed; right: 8px; bottom: 30px; padding: 3px 10px; border-radius: 4px; background: #37507a; color: #fff; font-size: 12px; pointer-events: none; }
       #keys[hidden], #help[hidden] { display: none; }
