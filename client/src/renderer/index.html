@@ -27,7 +27,7 @@
       #sidebar .box .agg[data-status=""] { display: none; }
       .box .note { font-weight: 400; text-transform: none; letter-spacing: 0; color: #ff9e3d; font-size: 11px; }
       .box .note[hidden], .box [hidden] { display: none; }
-      .box-section .newer { margin: 0 2px; padding: 4px 6px; border-radius: 3px; background: #5a4a1e; color: #fff; font-size: 11px; }
+      .box-section .newer { margin: 0 2px; padding: 4px 6px; border-radius: 3px; background: #5a4a1e; color: #fff; font-size: 11px; overflow-wrap: anywhere; }
       .box-section .newer[hidden] { display: none; }
       #sidebar .box .plus { font-size: 11px; background: none; color: #9cc2ff; border: 1px solid #3a4a66; border-radius: 3px; padding: 0 5px; cursor: pointer; white-space: nowrap; }
       #sidebar .box .plus:hover { background: #2d3a52; }
@@ -144,6 +144,8 @@
       #picker li { padding: 3px 8px; border-radius: 3px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
       #picker li[data-selected=true] { background: #37507a; color: #fff; }
       #picker li .key { font-family: monospace; color: #9cc2ff; }
+      #picker li .kind { color: #999; font-size: 11px; }
+      #picker li .detail { color: #bbb; font-size: 11px; font-style: italic; }
       #picker li .own { margin-left: auto; color: #999; font-size: 11px; }
       #picker p { color: #999; margin: 8px 0 0; font-size: 12px; }
       .reconnecting {

@@ -1,7 +1,7 @@
 // The boxes one client is connected to (ticket 18), and the window's state across them. Pure: no
 // Electron, DOM or hc. Each box keeps its own connection, doc, gateway and per-client layout; a
 // space belongs to one box, so spaces and tiles are addressed by box and id (`refKey`).
-import { SPACE_AGENTS, type Space, type SpaceAgent } from "./doc";
+import type { Space, SpaceAgent } from "./doc";
 
 /** The box a client reaches when nothing else is asked for: hc on this machine. */
 export const DEFAULT_BOX = "local";
@@ -94,7 +94,7 @@ export function parsePrefs(raw: unknown): ClientPrefs {
   const lastDir: Record<string, string> = {};
   if (typeof o.lastDir === "object" && o.lastDir !== null) for (const [k, v] of Object.entries(o.lastDir)) if (typeof v === "string") lastDir[k] = v;
   const lastAgent: Record<string, SpaceAgent> = {};
-  if (typeof o.lastAgent === "object" && o.lastAgent !== null) for (const [k, v] of Object.entries(o.lastAgent)) if (SPACE_AGENTS.includes(v as SpaceAgent)) lastAgent[k] = v as SpaceAgent;
+  if (typeof o.lastAgent === "object" && o.lastAgent !== null) for (const [k, v] of Object.entries(o.lastAgent)) if (typeof v === "string" && v) lastAgent[k] = v;
   const known: Record<string, KnownSpace[]> = {};
   if (typeof o.known === "object" && o.known !== null) {
     for (const [k, v] of Object.entries(o.known)) {
@@ -105,9 +105,12 @@ export function parsePrefs(raw: unknown): ClientPrefs {
   return { boxes: strings(o.boxes), collapsed: strings(o.collapsed) ?? [], lastDir, lastAgent, known };
 }
 
-/** What the new space form's agent choice starts at on a box: its last choice there, else claude. */
-export function defaultAgent(remembered: SpaceAgent | undefined): SpaceAgent {
-  return remembered && SPACE_AGENTS.includes(remembered) ? remembered : "claude";
+/**
+ * What the new space form's agent choice starts at on a box, of what it `offered` (its entries,
+ * then shell): its last choice there while still offered, else the first entry.
+ */
+export function defaultAgent(remembered: SpaceAgent | undefined, offered: readonly SpaceAgent[]): SpaceAgent {
+  return remembered && offered.includes(remembered) ? remembered : (offered[0] ?? "shell");
 }
 
 /** The directory holding `dir`, with a trailing `/` so completion carries on from it. */

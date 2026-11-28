@@ -67,14 +67,18 @@ describe("per-client prefs", () => {
 });
 
 describe("the new space form's agent (ticket 21)", () => {
-  test("each box remembers its last choice: an agent kind or shell; anything else is dropped", () => {
-    expect(parsePrefs({ lastAgent: { oma: "shell", local: "pi", x: "vim", y: 2 } }).lastAgent).toEqual({ oma: "shell", local: "pi" });
+  test("each box remembers its last choice: an entry name or shell; anything else is dropped", () => {
+    expect(parsePrefs({ lastAgent: { oma: "shell", local: "pi", x: "claude-ultra", y: 2, z: "" } }).lastAgent).toEqual({ oma: "shell", local: "pi", x: "claude-ultra" });
   });
 
-  test("the form starts at the box's last choice, else claude", () => {
-    expect(defaultAgent("shell")).toBe("shell");
-    expect(defaultAgent("pi")).toBe("pi");
-    expect(defaultAgent(undefined)).toBe("claude");
+  test("the form starts at the box's last choice while the box still offers it, else its first entry, else shell (ticket 27)", () => {
+    const offered = ["claude", "claude-ultra", "shell"];
+    expect(defaultAgent("shell", offered)).toBe("shell");
+    expect(defaultAgent("claude-ultra", offered)).toBe("claude-ultra");
+    expect(defaultAgent("pi", offered)).toBe("claude");
+    expect(defaultAgent(undefined, offered)).toBe("claude");
+    expect(defaultAgent(undefined, ["pi", "shell"])).toBe("pi");
+    expect(defaultAgent("pi", ["shell"])).toBe("shell");
   });
 });
 

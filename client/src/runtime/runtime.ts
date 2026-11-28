@@ -24,6 +24,11 @@ export interface RunOptions {
    * program.
    */
   loginShell?: boolean;
+  /**
+   * Set for this program on top of the box's environment (an agent entry's env, ticket 27). It
+   * never shows in the terminal's argv. Keep values out of logs: they may be secrets.
+   */
+  env?: Record<string, string>;
 }
 
 /** What runs in a terminal's foreground right now: its process group leader. */
@@ -227,6 +232,15 @@ export interface BoxRuntime {
   read(address: TerminalAddress, lines?: number): Promise<string>;
   /** Run one program on the box without a terminal (60 s at most by default). */
   exec(argv: string[], options?: { cwd?: string; timeoutS?: number }): Promise<ExecResult>;
+  /** The box's home directory (the hc core's `$HOME`), asked once per runtime. */
+  home(): Promise<string>;
+  /** A text file on the box (absolute path); null when there is none. Other failures (no permission) throw. */
+  readFile(path: string): Promise<string | null>;
+  /**
+   * Which of `programs` the box's login, interactive shell finds on its PATH (as `loginShell`
+   * starts them), in the order asked.
+   */
+  findPrograms(programs: readonly string[]): Promise<string[]>;
   /**
    * Shared JSON docs on the box, versioned: `setDoc` writes only at the current version and
    * otherwise throws `DocConflict`. Changes arrive as `doc` events to watchers; re-read on every

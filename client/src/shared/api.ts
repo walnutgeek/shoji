@@ -7,13 +7,14 @@
 import type { ClientLayout } from "../layout/engine";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind, SpaceAgent } from "../space/doc";
+import type { AgentChoice } from "../space/agents";
 import type { KnownSpace } from "../space/box-set";
 import type { AgentTileOpts, CloseCheck, SpaceView, TileOpts, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 
-export type { AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
+export type { AgentChoice, AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -23,6 +24,14 @@ export interface BoxState {
   unplaced: UnplacedView[];
   /** Its doc was saved by a newer Shoji (a schema this client doesn't know): shown, never written. */
   newerDoc: boolean;
+  /**
+   * The agent entries it offers (ticket 27), in order: its `~/.config/shoji/box.json`, else the
+   * kinds its login shell finds. Shell is offered besides, always. Names, kinds and notes only;
+   * null until first read.
+   */
+  agents: AgentChoice[] | null;
+  /** What is wrong with its box.json (the agents are then detected instead), for the sidebar; null when nothing. */
+  agentsProblem: string | null;
 }
 
 /** A box's line, as the window shows it. */
@@ -94,7 +103,7 @@ export interface SpacesApi {
   remove(box: string, spaceId: string): Promise<void>;
   /** A new shell tile, placed by `opts`. */
   addShell(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
-  /** Another agent as a new tile (unpinned), placed like `addShell`: of `kind`, else the space's own (a shell space has none). */
+  /** Another agent as a new tile (unpinned), placed like `addShell`: the entry `agent`, else the space's own (a shell space has none). */
   addAgent(box: string, spaceId: string, opts?: AgentTileOpts): Promise<void>;
   /**
    * A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`.

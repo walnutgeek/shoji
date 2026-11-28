@@ -30,6 +30,26 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     expect(await box.get("nope")).toBeNull();
   });
 
+  test("run's env reaches the program, on top of the core's environment; it isn't in the terminal's argv", async () => {
+    const t = await box.run({ argv: ["sh", "-c", 'echo "x=$SHOJI_PROBE home=$HOME"; exec sleep 60'], env: { SHOJI_PROBE: "it's set" }, size: { cols: 80, rows: 24 } });
+    await expect.poll(() => box.read(t.address)).toContain(`x=it's set home=${scratch.dir}`);
+    expect(JSON.stringify(t.argv)).not.toContain("it's set");
+    await box.kill(t.address);
+  });
+
+  test("the box's home, and a file there read back; a missing file is null", async () => {
+    expect(await box.home()).toBe(scratch.dir);
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(`${scratch.dir}/cfg`, { recursive: true });
+    writeFileSync(`${scratch.dir}/cfg/x.json`, '{"a": 1}\n');
+    expect(await box.readFile(`${scratch.dir}/cfg/x.json`)).toBe('{"a": 1}\n');
+    expect(await box.readFile(`${scratch.dir}/cfg/none.json`)).toBeNull();
+  });
+
+  test("findPrograms: the programs the box's login shell finds", async () => {
+    expect(await box.findPrograms(["sh", "shoji-no-such-agent"])).toEqual(["sh"]);
+  });
+
   test("a program's own status report (OSC 7501) comes through get, the watch snapshot and status events", async () => {
     const events: BoxEvent[] = [];
     const snaps: TerminalInfo[][] = [];

@@ -49,6 +49,34 @@ export function loginArgv(shell: string | null, argv: readonly string[] | undefi
   return [FALLBACK, ...FALLBACK_FLAGS, exec];
 }
 
+/** What `findArgv`'s script prints for each program found, so rc output around it is never read as one. */
+const FOUND = "shoji-found ";
+
+/**
+ * Asks the box's login, interactive shell which of `programs` it finds on its PATH (ticket 27's
+ * detection; run without a terminal). It prints `shoji-found <name>` for each found; read them
+ * with `foundPrograms`. Per shell as `loginArgv`: bash reads `.bashrc` itself first when one isn't
+ * found yet, fish gets its own syntax, an unknown shell `/bin/sh -l`.
+ */
+export function findArgv(shell: string | null, programs: readonly string[]): string[] {
+  const known = shell?.startsWith("/") ? shell : null;
+  const name = known ? basename(known) : "";
+  if (known && name === "fish") {
+    return [known, ...FISH_FLAGS, `for p in ${programs.map(fishQuote).join(" ")}; command -v $p >/dev/null 2>&1; and printf '${FOUND}%s\\n' $p; end; true`];
+  }
+  const list = programs.map(shQuote).join(" ");
+  const report = `for p in ${list}; do command -v "$p" >/dev/null 2>&1 && printf '${FOUND}%s\\n' "$p"; done; true`;
+  if (known && name === "bash") return [known, ...POSIX_FLAGS, `m=; for p in ${list}; do command -v "$p" >/dev/null 2>&1 || m=1; done; [ -z "$m" ] || { [ -r ~/.bashrc ] && . ~/.bashrc; }; ${report}`];
+  if (known && POSIX.has(name)) return [known, ...POSIX_FLAGS, report];
+  return [FALLBACK, ...FALLBACK_FLAGS, report];
+}
+
+/** The programs `findArgv`'s output says were found, of those asked about. */
+export function foundPrograms(stdout: string, programs: readonly string[]): string[] {
+  const said = new Set(stdout.split("\n").flatMap((l) => (l.startsWith(FOUND) ? [l.slice(FOUND.length).trimEnd()] : [])));
+  return programs.filter((p) => said.has(p));
+}
+
 /** A shell tile's login, interactive shell: `$SHELL -l -i`, which reads the profile and the rc once each. */
 const SHELL_FLAGS = ["-l", "-i"] as const;
 

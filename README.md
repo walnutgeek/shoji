@@ -26,6 +26,36 @@ SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local
 
 One window reaches several boxes. Add one with **+ box** at the bottom of the sidebar (an ssh host, or `local`); the × on a box's header forgets it on this client and touches nothing on the box. Each box has its own header, spaces, unplaced list, gateway and connection, and a box that's down never blocks the others. The list, collapsed boxes and each box's last new-space directory are remembered in `~/.config/shoji/.boxes.json`; `SHOJI_BOX` overrides the list without changing it.
 
+### The agents a box offers: `~/.config/shoji/box.json`
+
+Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the box itself (edit it in a shell tile). Every client reads it over the box's connection, when it connects and every 5 s after, so a change shows up in the new space form and the `Ctrl+B A` picker within seconds.
+
+```json
+{
+  "agents": [
+    { "name": "claude", "kind": "claude" },
+    { "name": "claude-ultra", "kind": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-ultra" }, "note": "renews 12 Dec" },
+    { "name": "pi", "kind": "pi" },
+    { "name": "aider", "kind": "other", "command": ["aider", "--no-auto-commits"] }
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `name` | Required. Unique on the box, 1–32 letters, digits, `.`, `_`, `-`, and not `shell`. The picker and sidebar show it, and a space remembers it. |
+| `kind` | Required. `claude`, `pi` or `other`. It sets which status integration applies (claude's hooks and its own status reports, pi's extension, or none). |
+| `command` | Optional argv. It defaults to the kind's program (`claude`, `pi`), and `other` must give one. A word starting `~/` is the box's home. |
+| `env` | Optional. These variables are set for that agent's process only, never for shell tiles, and never logged. A value of `~` or one starting `~/` is the box's home. `HC_*` and `HERDR_*` are refused. |
+| `note` | Optional free text, shown in the picker. |
+
+- **No file, or no `agents` key:** the box offers `claude` and `pi` if its login shell finds them on PATH. Detection runs once per connection.
+- **A bad file:** invalid JSON or any bad entry puts a warning under the box in the sidebar naming each problem. The box then offers what detection finds, until the file is fixed.
+- `shell` is always offered as well.
+- Agents start through the box's login shell, as before.
+- A space keeps the entry's name. New agent tiles in it (`Ctrl+B a`) start that same entry. If you remove the entry, the space still opens, but it says "unknown agent <name>" and you pick another one with `Ctrl+B A`.
+- Spaces that use the names `claude` and `pi` are stored exactly as before. A space of any other entry raises the box's doc to schema 2, as a shell space does. Clients from before ticket 21 then show the spaces but refuse to write the doc.
+
 ## Develop
 
 Tooling is pinned in `mise.toml` (Bun).

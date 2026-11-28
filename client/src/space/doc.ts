@@ -2,9 +2,9 @@
 // Pure data and pure changes (each returns a new doc), so a change can be applied again to a
 // fresher doc when a write loses a version race. No hc, DOM or Electron here.
 //
-// Shape (JSON, schema 1; 2 while it holds a shell space, see `SCHEMA`):
+// Shape (JSON, schema 1; 2 while a space's agent is neither claude nor pi, see `SCHEMA`):
 //   { schema: 1 | 2,
-//     spaces: [{ id, dir, project, agent: "claude" | "pi" | "shell", name?,
+//     spaces: [{ id, dir, project, agent: <entry name> | "shell", name?,   // "claude", "claude-ultra"
 //                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }
 //                      | { id, type: "viewer", order, pinned }] }],   // a viewer has no terminal
 //     unplaced: ["t9"] }        // live terminals in no space, with no parent in one (ticket 10)
@@ -16,30 +16,43 @@
 /** The hc doc name. */
 export const DOC_NAME = "shoji";
 /**
- * The newest schema this client knows. A doc is schema 1 unless it holds a shell space
- * (`agent: "shell"`, ticket 21); while it does it is 2, and removing the last one drops it back
+ * The newest schema this client knows. A doc is schema 1 unless a space's agent is something other
+ * than `claude` or `pi`: a shell space (`agent: "shell"`, ticket 21) or another agent entry
+ * (`claude-ultra`, ticket 27). While one is there it is 2, and removing the last one drops it back
  * to 1. A schema 1 client drops a space whose agent it doesn't know when it reads the doc, so its
  * next write would lose that space: at 2 it refuses to write at all ("update it") and the stored
- * doc stays whole. A client finding a schema newer than this one says so (`isNewerDoc`).
+ * doc stays whole. A schema 2 client from before ticket 27 keeps a space of any agent name and
+ * treats one it doesn't know as a shell space, so entries needed no schema 3. A client finding a
+ * schema newer than this one says so (`isNewerDoc`).
  */
 export const SCHEMA = 2;
-/** What a doc with no shell space is, so older clients keep working with it. */
+/** What a doc whose spaces all run claude or pi is, so older clients keep working with it. */
 const BASE_SCHEMA = 1;
 const SHELL_SPACE_SCHEMA = 2;
 
+/** The agent programs Shoji knows by name, for telling an agent's terminal from a shell's (`agentKindOf`). */
 export type AgentKind = "claude" | "pi";
 export const AGENT_KINDS: readonly AgentKind[] = ["claude", "pi"];
 /**
- * What a space runs when it is made: one of the agent kinds, or "shell" (one pinned shell tile and
- * no agent, ticket 21). A value read from the doc that this client doesn't know (a newer client's
- * kind) is kept as it is and acts like "shell": see `spaceAgentKind`.
+ * What a space runs: the name of one of its box's agent entries (ticket 27: `claude`,
+ * `claude-ultra`, `aider`, see `agents.ts`), or "shell" (one pinned shell tile and no agent,
+ * ticket 21). A name the box no longer lists is kept as it is: the space shows "unknown agent".
  */
-export type SpaceAgent = AgentKind | "shell";
-export const SPACE_AGENTS: readonly SpaceAgent[] = [...AGENT_KINDS, "shell"];
+export type SpaceAgent = string;
+/**
+ * The names a schema 1 client knows (before ticket 21 a space's agent was one of these kinds). A
+ * doc whose spaces all use them stays schema 1, exactly as it was.
+ */
+export const BASE_AGENTS: readonly string[] = ["claude", "pi"];
 
-/** The agent kind a space's `a` key opens; null for a shell space (or a kind this client doesn't know). */
-export function spaceAgentKind(space: Pick<Space, "agent">): AgentKind | null {
-  return AGENT_KINDS.find((k) => k === space.agent) ?? null;
+/** The entry name a space's `a` key opens; null for a shell space. */
+export function spaceEntry(space: Pick<Space, "agent">): string | null {
+  return space.agent === "shell" ? null : space.agent;
+}
+
+/** A schema 1 client would keep the space: its agent is one of the names it knew. */
+function isBaseSpace(space: Pick<Space, "agent">): boolean {
+  return BASE_AGENTS.includes(space.agent);
 }
 export type TerminalTileType = "agent" | "shell";
 export type TileType = TerminalTileType | "viewer";
@@ -125,22 +138,22 @@ export function parseDoc(value: unknown): ShojiDoc {
   };
 }
 
-/** Adds the space; a shell space raises the doc to schema 2 (see `SCHEMA`). */
+/** Adds the space; a space whose agent isn't claude or pi (a shell space, or another entry) raises the doc to schema 2 (see `SCHEMA`). */
 export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
-  const schema = spaceAgentKind(space) ? doc.schema : Math.max(doc.schema, SHELL_SPACE_SCHEMA);
+  const schema = isBaseSpace(space) ? doc.schema : Math.max(doc.schema, SHELL_SPACE_SCHEMA);
   return { ...doc, schema, spaces: [...doc.spaces, space] };
 }
 
 /**
  * Removes the space and its tiles from the doc (ending their terminals is the caller's job). When
- * the last shell space goes, a schema 2 doc drops back to 1, so older clients can write it again.
- * A space of a kind this client doesn't know counts as a shell space (a schema 1 client would
- * drop it too), and a schema newer than 2 is never lowered.
+ * the last space whose agent isn't claude or pi goes (shell spaces, other entries: a schema 1
+ * client would drop them), a schema 2 doc drops back to 1, so older clients can write it again.
+ * A schema newer than 2 is never lowered.
  */
 export function removeSpace(doc: ShojiDoc, spaceId: string): ShojiDoc {
   if (!doc.spaces.some((s) => s.id === spaceId)) return doc;
   const spaces = doc.spaces.filter((s) => s.id !== spaceId);
-  const schema = doc.schema === SHELL_SPACE_SCHEMA && spaces.every((s) => spaceAgentKind(s)) ? BASE_SCHEMA : doc.schema;
+  const schema = doc.schema === SHELL_SPACE_SCHEMA && spaces.every(isBaseSpace) ? BASE_SCHEMA : doc.schema;
   return { ...doc, schema, spaces };
 }
 
@@ -300,7 +313,7 @@ function isSpace(v: unknown): v is Record<string, unknown> & Omit<Space, "tiles"
     typeof v.id === "string" &&
     typeof v.dir === "string" &&
     typeof v.project === "string" &&
-    // Any string: a kind this client doesn't know is kept (and acts as a shell space here).
+    // Any string: an entry name, which the box may not list (then "unknown agent").
     typeof v.agent === "string" &&
     v.agent !== ""
   );

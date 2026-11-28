@@ -6,7 +6,8 @@
 // also for a box that is down at startup). Under the header: the box's
 // spaces (numbered across the spaces you can see, as Ctrl+B 1–9 counts them), then its unplaced
 // terminals. "+ box" at the bottom adds a box; the × on a header forgets one on this client.
-import { SPACE_AGENTS, spaceName } from "../space/doc";
+import { spaceName } from "../space/doc";
+import { isUnknownAgent, SHELL } from "../space/agents";
 import { defaultAgent, defaultDir, refKey } from "../space/box-set";
 import { mostUrgent, type Shown } from "../space/attention";
 import { popup } from "./popups";
@@ -66,6 +67,7 @@ interface BoxUi {
   agg: HTMLElement;
   note: HTMLElement;
   newer: HTMLElement;
+  agentsProblem: HTMLElement;
   plus: HTMLButtonElement;
   count: HTMLElement;
   list: HTMLElement;
@@ -159,7 +161,8 @@ export class Sidebar {
     ui.plus.setAttribute("aria-expanded", "true");
     for (const [other, o] of this.boxUis) if (other !== box) o.plus.setAttribute("aria-expanded", "false");
     ui.section.querySelector(".box")!.after(this.form.el);
-    this.form.open(box, defaultDir(this.model.lastDir[box], b.spaces), defaultAgent(this.model.lastAgent[box]));
+    const offered = offeredAgents(b);
+    this.form.open(box, defaultDir(this.model.lastDir[box], b.spaces), offered, defaultAgent(this.model.lastAgent[box], offered));
   }
 
   closeForm(): void {
@@ -187,6 +190,11 @@ export class Sidebar {
     // A doc saved by a newer Shoji: this client writes nothing to it (ticket 21), so it says why.
     const newer = b.state?.newerDoc === true;
     ui.newer.hidden = !newer;
+    // A box.json that can't be used (ticket 27): what's wrong with it; its agents are detected meanwhile.
+    const problem = b.state?.agentsProblem ?? null;
+    ui.agentsProblem.hidden = !problem;
+    ui.agentsProblem.textContent = problem ? `${problem} (using the agents found on ${b.box} instead)` : "";
+    if (this.form.openOn === b.box) this.form.offer(offeredAgents(b));
     ui.plus.hidden = b.collapsed || down || newer;
     ui.count.hidden = !b.collapsed;
     ui.count.textContent = `${spaces.length} space${spaces.length === 1 ? "" : "s"}`;
@@ -199,7 +207,8 @@ export class Sidebar {
       const n = this.model.numbers.get(key);
       e.num.textContent = n ? String(n) : "";
       if (this.renaming !== key) e.name.textContent = spaceName(s);
-      e.sub.textContent = s.name ? `${s.agent} · ${s.project}` : s.agent;
+      const agent = unknownAgent(b, s) ? `unknown agent ${s.agent}` : s.agent;
+      e.sub.textContent = s.name ? `${agent} · ${s.project}` : agent;
       e.root.title = `${b.box}: ${s.dir}`;
       e.root.dataset.offline = String(offline);
       e.root.dataset.selected = String(key === this.model.shown);
@@ -231,14 +240,16 @@ export class Sidebar {
     unplaced.hidden = true;
     const newer = el("div", { class: "newer", "data-testid": "box-newer-doc", role: "status" }, "This box's spaces were saved by a newer Shoji: update this client");
     newer.hidden = true;
-    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, list, unplaced);
+    const agentsProblem = el("div", { class: "newer", "data-testid": "box-agents-problem", role: "status" });
+    agentsProblem.hidden = true;
+    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, agentsProblem, list, unplaced);
     chev.onclick = () => {
       const b = this.model.boxes.find((x) => x.box === box);
       if (b) this.host.boxes.setCollapsed(box, !b.collapsed);
     };
     plus.onclick = () => (this.formBox === box ? this.closeForm() : this.openForm(box));
     forget.onclick = () => void this.host.boxes.remove(box).catch((e: Error) => this.host.report(e));
-    const ui: BoxUi = { section, chev, conn, agg, note, newer, plus, count, list, unplaced, unplacedTitle, unplacedList };
+    const ui: BoxUi = { section, chev, conn, agg, note, newer, agentsProblem, plus, count, list, unplaced, unplacedTitle, unplacedList };
     this.boxUis.set(box, ui);
     return ui;
   }
@@ -424,7 +435,6 @@ class NewSpaceForm {
     this.createButton = el.querySelector<HTMLButtonElement>("[data-testid=create-space]")!;
     this.error = el.querySelector<HTMLElement>("[data-testid=space-error]")!;
     this.label = el.querySelector<HTMLElement>("[data-testid=space-dir-label]")!;
-    this.agentSelect.replaceChildren(...SPACE_AGENTS.map((a) => elem("option", { value: a }, a)));
     el.querySelector<HTMLButtonElement>("[data-testid=cancel-space]")!.onclick = () => on.cancelled();
     this.dirInput.oninput = () => {
       this.error.hidden = true;
@@ -474,7 +484,20 @@ class NewSpaceForm {
     };
   }
 
-  open(box: string, dir: string, agent: SpaceAgent): void {
+  /** The agent choices: the box's entries, then shell (ticket 27); the choice is kept while still offered. */
+  offer(offered: readonly SpaceAgent[], agent?: SpaceAgent): void {
+    const keep = agent ?? this.agentSelect.value;
+    const now = [...this.agentSelect.options].map((o) => o.value);
+    if (now.length !== offered.length || now.some((v, i) => v !== offered[i])) this.agentSelect.replaceChildren(...offered.map((a) => elem("option", { value: a }, a)));
+    this.agentSelect.value = offered.includes(keep) ? keep : (offered[0] ?? SHELL);
+  }
+
+  /** Whether it is open, and for which box. */
+  get openOn(): string | null {
+    return this.el.hidden ? null : this.box;
+  }
+
+  open(box: string, dir: string, offered: readonly SpaceAgent[], agent: SpaceAgent): void {
     if (this.box !== box) {
       this.completion = { for: "\0", dirs: [] };
       this.dirOptions.replaceChildren();
@@ -483,7 +506,7 @@ class NewSpaceForm {
     this.el.dataset.box = box;
     this.label.textContent = `Directory on ${box}`;
     this.dirInput.value = dir;
-    this.agentSelect.value = agent;
+    this.offer(offered, agent);
     this.error.hidden = true;
     this.el.hidden = false;
     popup(this.el, true);
@@ -524,6 +547,16 @@ class NewSpaceForm {
 /** Electron prefixes errors thrown in the main process; keep only what went wrong. */
 function remoteMessage(err: Error): string {
   return err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+}
+
+/** The new space form's agent choices on a box: its entries, then shell (ticket 27). */
+function offeredAgents(b: SidebarBox): SpaceAgent[] {
+  return [...(b.state?.agents ?? []).map((a) => a.name), SHELL];
+}
+
+/** The space's agent is an entry its box no longer lists (said only once the box's entries are known). */
+function unknownAgent(b: SidebarBox, s: SpaceView): boolean {
+  return isUnknownAgent(s, b.state?.agents ?? null);
 }
 
 function commonPrefix(xs: string[]): string {
