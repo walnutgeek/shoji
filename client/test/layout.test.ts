@@ -2,12 +2,13 @@
 // DOM. Window sizes are built from the tiles' minimum widths, so each case says exactly how many
 // tiles fit side by side.
 import { describe, expect, test } from "vitest";
-import { arrange, emptyLayout, fit, fold, focus, insert, minHeight, minWidth, neighbour, setWidth, sync, touch, unfold, type ClientLayout, type LayoutTile, type Screen } from "../src/layout/engine";
-import { GAP_PX, MAX_STACK, MIN_ROWS } from "../src/layout/limits";
+import { arrange, emptyLayout, fit, fold, focus, insert, maxWidth, minHeight, minWidth, neighbour, setWidth, sync, touch, unfold, type ClientLayout, type LayoutTile, type Screen } from "../src/layout/engine";
+import { GAP_PX, MAX_STACK, MAX_WIDTH, MIN_ROWS } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
 const agent = (id: string, pinned = true): LayoutTile => ({ id, type: "agent", pinned });
 const shell = (id: string, pinned = false): LayoutTile => ({ id, type: "shell", pinned });
+const viewer = (id: string, pinned = false): LayoutTile => ({ id, type: "viewer", pinned });
 
 /** A screen exactly wide enough for these columns side by side (plus `extra` px), and tall enough for `stack` tiles in one column. */
 function screen(widths: number[], opts: { extra?: number; stack?: number } = {}): Screen {
@@ -17,6 +18,9 @@ function screen(widths: number[], opts: { extra?: number; stack?: number } = {})
 }
 const A = () => minWidth("agent", cell);
 const S = () => minWidth("shell", cell);
+const V = () => minWidth("viewer", cell);
+/** The agent tile's maximum width in px. */
+const AMAX = () => maxWidth("agent", cell);
 
 const visible = (l: ClientLayout) => l.columns.flat();
 
@@ -409,6 +413,76 @@ describe("column widths", () => {
   test("a column keeps its width when its top tile folds", () => {
     const l = fold(setWidth(laid([["a", "b"], ["c"]], "c", { a: 1, b: 2, c: 3 }), "a", 900), "a");
     expect(l.widths).toEqual({ b: 900 });
+  });
+});
+
+describe("agent tiles stop growing at 120 columns", () => {
+  const widths = (l: ClientLayout, tiles: LayoutTile[], s: Screen) => arrange(l, tiles, s).columns.map((c) => c.width);
+
+  test("the cap is 120 columns, for agent tiles only", () => {
+    expect(MAX_WIDTH.agent.cols).toBe(120);
+    expect(AMAX() - A()).toBe(30 * cell.width);
+    expect(maxWidth("shell", cell)).toBe(Infinity);
+    expect(maxWidth("viewer", cell)).toBe(Infinity);
+  });
+
+  test("agent and viewer on a wide screen: the agent is 120 columns, the viewer gets the rest", () => {
+    const tiles = [agent("a"), viewer("v")];
+    const s = screen([AMAX(), V()], { extra: 1000 });
+    expect(widths(laid([["a"], ["v"]], "a"), tiles, s)).toEqual([AMAX(), V() + 1000]);
+  });
+
+  test("below the cap, spare width is shared equally as before", () => {
+    const tiles = [agent("a"), shell("b")];
+    const s = screen([A(), S()], { extra: 100 });
+    expect(widths(laid([["a"], ["b"]], "a"), tiles, s)).toEqual([A() + 50, S() + 50]);
+  });
+
+  test("an agent alone fills the screen", () => {
+    const tiles = [agent("a")];
+    const s = screen([AMAX()], { extra: 1000 });
+    expect(widths(laid([["a"]], "a"), tiles, s)).toEqual([s.width]);
+  });
+
+  test("two agents: each grows to the cap, then both fill the screen equally", () => {
+    const tiles = [agent("a"), agent("b")];
+    const under = screen([A(), A()], { extra: 100 });
+    expect(widths(laid([["a"], ["b"]], "a"), tiles, under)).toEqual([A() + 50, A() + 50]);
+    const over = screen([AMAX(), AMAX()], { extra: 200 });
+    expect(widths(laid([["a"], ["b"]], "a"), tiles, over)).toEqual([AMAX() + 100, AMAX() + 100]);
+  });
+
+  test("two agents and a shell: the agents stop at the cap, the shell takes the rest", () => {
+    const tiles = [agent("a"), agent("b"), shell("c")];
+    const s = screen([AMAX(), AMAX(), S()], { extra: 500 });
+    expect(widths(laid([["a"], ["b"], ["c"]], "a"), tiles, s)).toEqual([AMAX(), AMAX(), S() + 500]);
+  });
+
+  test("a column stacking an agent and a shell has the agent's cap", () => {
+    const tiles = [agent("a"), shell("b"), shell("c")];
+    const s = screen([AMAX(), S()], { extra: 500, stack: 2 });
+    expect(widths(laid([["a", "b"], ["c"]], "a"), tiles, s)).toEqual([AMAX(), S() + 500]);
+  });
+
+  test("a width you set yourself wins over the cap", () => {
+    const tiles = [agent("a"), shell("b")];
+    const s = screen([AMAX(), S()], { extra: 1000 });
+    const l = setWidth(laid([["a"], ["b"]], "a"), "a", AMAX() + 300);
+    expect(widths(l, tiles, s)).toEqual([AMAX() + 300, S() + 700]);
+  });
+
+  test("a set width on the other column: the agent still stops at its cap, the set column takes what is left", () => {
+    const tiles = [agent("a"), shell("b")];
+    const s = screen([AMAX(), S()], { extra: 1000 });
+    const l = setWidth(laid([["a"], ["b"]], "a"), "b", S() + 100);
+    expect(widths(l, tiles, s)).toEqual([AMAX(), S() + 1000]);
+  });
+
+  test("an agent with a set width beside a free agent: the free one stops at its cap, the set one takes the rest", () => {
+    const tiles = [agent("a"), agent("b")];
+    const s = screen([AMAX(), AMAX()], { extra: 400 });
+    const l = setWidth(laid([["a"], ["b"]], "a"), "a", AMAX() + 100);
+    expect(widths(l, tiles, s)).toEqual([AMAX() + 400, AMAX()]);
   });
 });
 

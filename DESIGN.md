@@ -39,7 +39,7 @@ The rules must be predictable: you should be able to say what will happen before
 
 1. Tiles form a **row of columns**. A column holds at most 2–3 tiles stacked vertically. There is no arbitrary split tree.
 2. A new tile is inserted next to the focused tile.
-3. Each tile type has a **minimum width**. When the visible tiles' minimums exceed the screen (a new tile, an unfold, a smaller window), the client **auto-folds** the least recently used unpinned tile, repeating until everything fits.
+3. Each tile type has a **minimum width**. Agent tiles also have a **maximum width** of 120 columns: spare width goes to the other columns, and an agent column grows past 120 only when no other column can take it (an agent alone, or only agents at their cap). A column's cap is its tiles' cap, and a width you set yourself by dragging is never capped. When the visible tiles' minimums exceed the screen (a new tile, an unfold, a smaller window), the client **auto-folds** the least recently used unpinned tile, repeating until everything fits.
 4. **Only the user's own actions count as use**: focus, typing, clicks, scrolling. Agent output never counts, so a chatty agent can't keep its tiles alive.
 5. Never auto-folded: pinned tiles and the focused tile. The space's agent TUI is pinned by default.
 6. **Agents never fold anything.** A tile an agent asks for opens visible if it fits. Otherwise it opens folded, with a badge.
