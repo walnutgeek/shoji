@@ -8,7 +8,9 @@
 //   SHOJI_HC       herdr-core for a local box (default ~/.local/bin/herdr-core)
 //   SHOJI_HC_HOME  a scratch dir: the local hc gets its own HOME/XDG dirs there, and is stopped on
 //                  quit unless SHOJI_HC_KEEP=1
-//   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}
+//   SHOJI_AGENTS   JSON, the program each agent kind runs, e.g. {"claude":["claude"],"pi":["pi"]}, for
+//                  entries that give none (dev and tests); set, a box without box.json offers both
+//                  kinds without asking its login shell
 //   SHOJI_CONFIG_DIR  where this client keeps its own state: layouts, .boxes.json, .window.json
 //                     (default ~/.config/shoji)
 //   SHOJI_SSH      the ssh program (default ssh)
@@ -25,8 +27,10 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
-import type { AgentKind, SpaceAgent } from "../space/doc";
-import { BoxSpaces, type AgentTileOpts, type SpacesOptions, type TileOpts } from "../space/spaces";
+import type { SpaceAgent } from "../space/doc";
+import type { KindPrograms } from "../space/agents";
+import { BoxAgents } from "../space/box-agents";
+import { BoxSpaces, type AgentTileOpts, type TileOpts } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
 import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
@@ -44,7 +48,7 @@ if (scratchHome) mkdirSync(scratchHome, { recursive: true });
 const hcEnv = scratchHome ? scratchHcEnv(process.env, scratchHome) : isolatedEnv(process.env);
 const gatewayPort = Number(process.env.SHOJI_GATEWAY_PORT || DEFAULT_GATEWAY_PORT);
 const gatewaySupervisor = parseGateway(process.env.SHOJI_GATEWAY);
-const agents = parseAgents(process.env.SHOJI_AGENTS);
+const agentPrograms = parseAgents(process.env.SHOJI_AGENTS);
 const configBase = configDir(process.env);
 /** Set: the box list comes from SHOJI_BOX and is never written back (dev and tests). */
 const boxOverride = parseBoxList(process.env.SHOJI_BOX) !== null;
@@ -74,6 +78,7 @@ class Box {
   private clientState: ClientState | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private stopFeed: (() => void) | null = null;
+  private agents: BoxAgents | null = null;
   /** Whether its gateway feed is being read now (for the e2e tests). */
   feedUp = false;
   closed = false;
@@ -123,10 +128,23 @@ class Box {
     return this.rtP;
   }
 
+  /** The box's agent entries (its box.json, else what its login shell finds), made with the line. */
+  private agentsOf(rt: BoxRuntime): BoxAgents {
+    if (this.agents) return this.agents;
+    const a = BoxAgents.open(rt, { programs: agentPrograms, detect: !agentPrograms });
+    this.agents = a;
+    a.onChange(() => {
+      if (this.closed || !this.now) return;
+      const state = this.state(this.now);
+      for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+    });
+    return a;
+  }
+
   spaces(): Promise<BoxSpaces> {
     const rtP = this.runtime();
     this.spP ??= rtP.then(async (rt) => {
-      const s = await BoxSpaces.open(rt, { agents, viewer: process.env.SHOJI_SPACE_VIEWER !== "off" });
+      const s = await BoxSpaces.open(rt, { entries: this.agentsOf(rt), viewer: process.env.SHOJI_SPACE_VIEWER !== "off" });
       if (this.closed) {
         s.close();
         throw new Error(`${this.name} was forgotten`);
@@ -158,7 +176,8 @@ class Box {
   }
 
   state(s: BoxSpaces): BoxState {
-    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc() };
+    // The entries' names, kinds and notes only: their commands and env stay in this process.
+    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc(), agents: this.agents?.choices() ?? null, agentsProblem: this.agents?.problem() ?? null };
   }
 
   layouts(): ClientState {
@@ -186,6 +205,7 @@ class Box {
     this.stopFeed?.();
     this.saveLayouts();
     this.now?.close();
+    this.agents?.close();
     void this.spP?.then((s) => s.close(), () => {});
     void this.rtP?.then((rt) => rt.close(), () => {});
   }
@@ -244,9 +264,10 @@ function keepViewers(): void {
   for (const v of viewers.values()) v.keep(keys);
 }
 
-function parseAgents(json: string | undefined): SpacesOptions["agents"] {
+/** SHOJI_AGENTS: the program per kind for entries that give none; set, the box's kinds aren't detected (both are offered). */
+function parseAgents(json: string | undefined): Partial<KindPrograms> | undefined {
   if (!json) return undefined;
-  const v = JSON.parse(json) as Partial<Record<AgentKind, string[]>>;
+  const v = JSON.parse(json) as Partial<KindPrograms>;
   for (const [k, argv] of Object.entries(v)) {
     if (!Array.isArray(argv) || !argv.every((a) => typeof a === "string") || argv.length === 0) throw new Error(`SHOJI_AGENTS.${k}: expected a non-empty array of strings`);
   }

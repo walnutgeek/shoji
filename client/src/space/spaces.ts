@@ -7,7 +7,9 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceAgentKind, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import { addSpace, addTile, AGENT_KINDS, agentKindOf, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceEntry, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import type { AgentStart } from "./agents";
+import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
 import { completeDir, resolveProject } from "./project";
@@ -55,7 +57,12 @@ export interface SpaceView extends Omit<Space, "tiles"> {
 }
 
 export interface SpacesOptions {
-  /** The program each agent kind runs as; defaults `claude` and `pi`. Tests use stand-ins. */
+  /**
+   * How a space's agent entry starts, by name (the box's `BoxAgents`, ticket 27). Without it, the
+   * entries are `claude` and `pi`, running `agents`' programs.
+   */
+  entries?: AgentStarter;
+  /** Without `entries`: the program each agent kind runs as; defaults `claude` and `pi`. Tests use stand-ins. */
   agents?: Partial<Record<AgentKind, string[]>>;
   /** Tile and space ids; random by default. */
   newId?: () => string;
@@ -70,8 +77,8 @@ export interface SpacesOptions {
 
 /** Where a new tile goes and its size: `id` for the new tile, `after` the tile it follows. */
 export type TileOpts = { size?: Size; id?: string; after?: string };
-/** A new agent tile's: `kind` when it isn't the space's own. */
-export type AgentTileOpts = TileOpts & { kind?: AgentKind };
+/** A new agent tile's: `agent`, an entry name, when it isn't the space's own (the picker's choice). */
+export type AgentTileOpts = TileOpts & { agent?: string };
 
 export type CloseCheck = { ask: false } | { ask: true; program: string };
 
@@ -90,7 +97,7 @@ export class BoxSpaces {
   private writes: Promise<unknown> = Promise.resolve();
   private reading: Promise<void> | null = null;
   private readAgain = false;
-  private readonly agents: Record<AgentKind, string[]>;
+  private readonly entries: AgentStarter;
   private readonly newId: () => string;
   private readonly settleMs: number;
   private readonly withViewer: boolean;
@@ -104,7 +111,8 @@ export class BoxSpaces {
     private readonly rt: BoxRuntime,
     options: SpacesOptions,
   ) {
-    this.agents = { ...DEFAULT_AGENTS, ...options.agents };
+    const programs = { ...DEFAULT_AGENTS, ...options.agents };
+    this.entries = options.entries ?? { start: async (name) => (AGENT_KINDS.find((k) => k === name) ? { argv: programs[name as AgentKind], env: {} } : null) };
     this.newId = options.newId ?? (() => randomUUID().slice(0, 8));
     this.settleMs = options.settleMs ?? 3000;
     this.withViewer = options.viewer ?? true;
@@ -228,13 +236,15 @@ export class BoxSpaces {
 
   /**
    * Starts the space's agent in `dir` on the box and saves the space with it as a pinned tile, and a
-   * viewer tile after it. A shell space (`agent: "shell"`) gets a pinned shell tile there instead.
+   * viewer tile after it. `agent` is one of the box's entry names (its command and env), and the
+   * space remembers it. A shell space (`agent: "shell"`) gets a pinned shell tile there instead.
    */
   async createSpace(opts: { dir: string; agent: SpaceAgent; size?: Size }): Promise<SpaceView> {
-    const kind = spaceAgentKind(opts);
-    if (!kind && opts.agent !== "shell") throw new Error(`no agent kind ${opts.agent}`);
+    if (!opts.agent) throw new Error("no agent given");
+    const entry = spaceEntry(opts);
+    const start = entry ? await this.startOf(entry) : null;
     const { dir, project } = await resolveProject(this.rt, opts.dir);
-    const t = await this.rt.run({ argv: kind ? this.agents[kind] : undefined, cwd: dir, size: opts.size, loginShell: true });
+    const t = await this.rt.run({ argv: start?.argv, env: start?.env, cwd: dir, size: opts.size, loginShell: true });
     this.learn(t);
     const space: Space = {
       id: this.newId(),
@@ -242,7 +252,7 @@ export class BoxSpaces {
       project,
       agent: opts.agent,
       tiles: [
-        { id: this.newId(), type: kind ? "agent" : "shell", terminal: this.relative(t.address), order: 0, pinned: true },
+        { id: this.newId(), type: entry ? "agent" : "shell", terminal: this.relative(t.address), order: 0, pinned: true },
         ...(this.withViewer ? [{ id: this.newId(), type: "viewer" as const, order: 1, pinned: false }] : []),
       ],
     };
@@ -265,8 +275,8 @@ export class BoxSpaces {
   }
 
   /**
-   * Runs another agent in the space's directory as a new tile, placed like `addShell`: of `kind`
-   * (the picker's choice), else the space's own (a shell space has none, so it needs `kind`).
+   * Runs another agent in the space's directory as a new tile, placed like `addShell`: the entry
+   * `agent` (the picker's choice), else the space's own (a shell space has none, so it needs one).
    * Unlike the space's first agent it is not pinned: you pin it if you want.
    */
   addAgent(spaceId: string, opts: AgentTileOpts = {}): Promise<TileView> {
@@ -317,12 +327,21 @@ export class BoxSpaces {
     await this.update((doc) => removeSpace(doc, spaceId));
   }
 
+  /** How the box's entry `name` starts; it throws "unknown agent" when the box doesn't list it (any more). */
+  private async startOf(name: string): Promise<AgentStart> {
+    const start = await this.entries.start(name);
+    if (!start) throw new Error(`unknown agent ${name}`);
+    return start;
+  }
+
   private async addTerminal(spaceId: string, type: "agent" | "shell", opts: AgentTileOpts): Promise<TileView> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
-    const kind = type === "agent" ? (opts.kind ?? spaceAgentKind(space)) : null;
-    if (type === "agent" && !kind) throw new Error(`${spaceName(space)} has no agent kind of its own: pick one (Ctrl+B A)`);
-    const t = await this.rt.run({ argv: kind ? this.agents[kind] : undefined, cwd: space.dir, size: opts.size, loginShell: true });
+    const entry = type === "agent" ? (opts.agent ?? spaceEntry(space)) : null;
+    if (type === "agent" && !entry) throw new Error(`${spaceName(space)} has no agent of its own: pick one (Ctrl+B A)`);
+    // Only an agent gets its entry's env; a shell tile never does.
+    const start = entry ? await this.startOf(entry) : null;
+    const t = await this.rt.run({ argv: start?.argv, env: start?.env, cwd: space.dir, size: opts.size, loginShell: true });
     this.learn(t);
     const id = opts.id ?? this.newId();
     const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {

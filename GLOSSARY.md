@@ -96,6 +96,10 @@ _Avoid_: Host, server, remote
 The per-machine service that serves artifacts, runs live artifacts, and collects feedback.
 _Avoid_: Artifact server, proxy, bridge
 
+**Agent entry**:
+One agent a box offers, named (`claude`, `claude-ultra`, `aider`). It has a kind (claude, pi or other), which says how its status is reported, and its own command and environment. A box lists its entries in its `box.json`, else offers the agents found on it. A space remembers its entry by name.
+_Avoid_: Agent kind (that is only one field of an entry), profile, preset
+
 **Agent status**:
 What an agent reports about itself: idle, working, blocked, done, or error. As shown, done means the agent finished while you weren't looking at it, and becomes idle once you look.
 _Avoid_: State, activity

@@ -1,6 +1,6 @@
 # Step 2 status: where we are
 
-Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box), `19–25` (from the second grill: clipboard, login shell, shell spaces, viewer comes back, agent width, small fixes, popups over the viewer) and `26` (trial 2, for you). Read this file first when you pick up step 2 or start step 3.
+Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box), `19–25` (from the second grill: clipboard, login shell, shell spaces, viewer comes back, agent width, small fixes, popups over the viewer), `26` (trial 2, for you) and `27` (per-box config: the agents a box offers). Read this file first when you pick up step 2 or start step 3.
 
 ## What exists
 
@@ -25,11 +25,27 @@ Run it: see the README's "Client (step 2)" section. One window reaches several b
 | `SHOJI_BOX` | comma list of boxes, each an ssh host or `local`; overrides (and never rewrites) the remembered list. Unset: the remembered list, else `local` |
 | `SHOJI_SSH` | ssh binary to use (tests use a fake) |
 | `SHOJI_HC`, `SHOJI_HC_HOME`, `SHOJI_HC_KEEP` | hc binary, scratch hc home, keep a scratch core running (tests and local dev) |
-| `SHOJI_AGENTS` | JSON override for how agent kinds are started |
+| `SHOJI_AGENTS` | dev/test override: JSON, the program per kind (`{"claude":[…],"pi":[…]}`) for entries that give no `command`; set, a box without `box.json` offers both kinds without asking its login shell |
 | `SHOJI_CONFIG_DIR` | where per-client state goes (default `~/.config/shoji`) |
 | `SHOJI_GATEWAY=off` | don't start the gateway terminal (most e2e specs) |
 | `SHOJI_GATEWAY_PORT`, `SHOJI_GATEWAY_LOCAL_PORT` | gateway port on each box (7717), local forward port of the first ssh box (random per run by default; other ssh boxes always random) |
 | `SHOJI_SPACE_VIEWER=off` | new spaces get no viewer tile |
+
+### Per-box config: `~/.config/shoji/box.json` (ticket 27)
+
+This file lives on the box, not the client. Its one key so far, `agents`, lists the box's **agent entries**. The README has the full table. Example:
+
+```json
+{ "agents": [
+    { "name": "claude", "kind": "claude" },
+    { "name": "claude-ultra", "kind": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-ultra" }, "note": "renews 12 Dec" },
+    { "name": "aider", "kind": "other", "command": ["aider", "--no-auto-commits"] } ] }
+```
+
+- **Fields:** `name` (unique, not `shell`), `kind` (`claude` | `pi` | `other`: the status integration), `command` (argv; defaults to the kind's program), `env` (for the agent's process only; `~` is the box's home; never logged), `note` (shown in the picker).
+- **No file:** claude and pi are detected through the login shell, once per connection. `shell` is always offered.
+- **A bad file:** a warning under the box names every problem, and the box falls back to detection.
+- **Code:** `space/agents.ts` (pure: parse, detect, start, picker row), `space/box-agents.ts` (reading and polling), `BoxRuntime.home`/`readFile`/`findPrograms`/`RunOptions.env` in the adapter.
 
 ## Findings worth keeping
 
@@ -42,6 +58,8 @@ These were learned while building and are not obvious from the code.
 - **`HC_TERMINAL_ID` in the environment makes hc act as that terminal.** A send made with it set arrives as `<hc from="t1">…</hc>`. Strip `HC_TERMINAL_ID`, `HC_SCOPE` and `HC_TERMINAL_SOCKET` before calling hc from the gateway.
 - **hc terminal ids are per core** (`t7` exists on every core), so a review records the socket too.
 - **A terminal started as `bash -lic 'exec pi'`** keeps that argv in hc, but after `exec` its pid and foreground are pi's. The adapter reports the exec'd program as its `argv` (`runtime/login-shell.ts`). hc's own `agent` field (from argv[0]) reads `bash`.
+- **hc 0.1.21's `terminal.run` takes an `env` object,** set on top of the core's environment and kept out of the terminal's argv (so out of `hc ls`). Agent entries' env goes there, not into the login-shell script. `file.read` reads a file by absolute path (`not_found` when there is none; relative paths start at the core's cwd, not HOME), so the client asks `$HOME` once with `machine.exec`. hc has no file watch: `box.json` is polled every 5 s and on each reconnect. `rpc.discover` returns the whole OpenRPC schema, which is how these were found.
+- **An entry with its own `CLAUDE_CONFIG_DIR` doesn't read `~/.claude/settings.json`,** so the claude status hooks that `install.sh` puts there don't run for it. Claude's own OSC 7501 reports still give its status (see above). The hook installer (`src/claude-hooks.ts`) writes to `$CLAUDE_CONFIG_DIR/settings.json` when that is set, so you can run it once more with the entry's dir if you want the hooks there too.
 - **hc shrinks a terminal to 200x120 when its last viewer detaches,** which can redraw wrapped prompts. That's why the previous space stays attached (`KEEP_PREVIOUS_SPACES = 1`) and e2e shells use `PS1='$ '`.
 - **Attach a tile only once it's laid out and sized.** Attaching at 80x24 first hard-wraps lines.
 - **macOS:** socket paths must be short (`/tmp`, see `shortTempDir`). The CI screen is 1024x679, so e2e windows are sized from the minimums. A macOS runner may never make the window active, so Chromium focus can't be asserted there.
@@ -65,7 +83,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are login shells too (`$SHELL -l -i`; bash only when a profile exists to read `.bashrc` through, else plain `bash -i`), so rc output still shows once. The keys e2e flake seen with `$SHELL -l` did not come back headless (10/10 keys, 5/5 full runs); it was with the display on and other windows open, not OSC 3008.
-- A box's doc is schema 2 only while it holds a shell space (ticket 21); older clients can't write it then. Removing the last shell space drops it back to 1. A client from now on that finds a newer schema says so under that box in the sidebar; older ones fail silently on writes.
+- A box's doc is schema 2 only while a space's agent is neither `claude` nor `pi` (a shell space, ticket 21, or another agent entry, ticket 27); older clients can't write it then. Removing the last such space drops it back to 1. A client from now on that finds a newer schema says so under that box in the sidebar; older ones fail silently on writes. A schema 2 client from before ticket 27 shows a space of an entry it doesn't know as a shell space.
 
 **Untested**
 - Real ssh drops and laptop sleep (only a fake ssh in tests).

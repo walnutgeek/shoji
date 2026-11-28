@@ -1,10 +1,10 @@
 // Starting a terminal's program through the box's login, interactive shell (ticket 20).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
-import { fishQuote, loginArgv, shQuote, startedProgram } from "../src/runtime/login-shell";
+import { findArgv, fishQuote, foundPrograms, loginArgv, shQuote, startedProgram } from "../src/runtime/login-shell";
 
 const NASTY = ["plain", "two words", "it's", `say "hi"`, "$HOME", "`id`", "a\\b", "", "*", "semi;colon", "new\nline", "tab\there", "ünï", "-x", "'", "''", "\\'"];
 
@@ -138,5 +138,38 @@ describe("startedProgram", () => {
     const extra = [guarded[0]!, guarded[1]!, `rm -rf x; ${guarded[2]}`];
     expect(startedProgram(extra)).toEqual(extra);
     expect(startedProgram(["bash", "-lic", "command -v pi; exec pi"])).toEqual(["bash", "-lic", "command -v pi; exec pi"]);
+  });
+});
+
+describe("finding programs through the login shell (ticket 27's detection)", () => {
+  test("each shell checks every program with command -v and prints a marked line per one found", () => {
+    const sh = findArgv("/bin/dash", ["claude", "pi"]);
+    expect(sh.slice(0, 2)).toEqual(["/bin/dash", "-lic"]);
+    expect(sh[2]).toBe(`for p in claude pi; do command -v "$p" >/dev/null 2>&1 && printf 'shoji-found %s\\n' "$p"; done; true`);
+    // bash reads .bashrc itself first when one isn't found yet, as `loginArgv` does.
+    expect(findArgv("/bin/bash", ["claude", "pi"])[2]).toBe(
+      `m=; for p in claude pi; do command -v "$p" >/dev/null 2>&1 || m=1; done; [ -z "$m" ] || { [ -r ~/.bashrc ] && . ~/.bashrc; }; for p in claude pi; do command -v "$p" >/dev/null 2>&1 && printf 'shoji-found %s\\n' "$p"; done; true`,
+    );
+    expect(findArgv("/usr/bin/fish", ["claude", "it's"])).toEqual(["/usr/bin/fish", "-l", "-i", "-c", `for p in claude 'it\\'s'; command -v $p >/dev/null 2>&1; and printf 'shoji-found %s\\n' $p; end; true`]);
+    expect(findArgv(null, ["pi"]).slice(0, 2)).toEqual(["/bin/sh", "-lc"]);
+  });
+
+  test("the marked lines are read back; rc output around them is not", () => {
+    expect(foundPrograms("welcome!\nshoji-found claude\nshoji-found pi\n", ["claude", "pi"])).toEqual(["claude", "pi"]);
+    expect(foundPrograms("shoji-found pi\nshoji-found vim\n", ["claude", "pi"])).toEqual(["pi"]);
+    expect(foundPrograms("", ["claude"])).toEqual([]);
+  });
+
+  const home = mkdtempSync(join(tmpdir(), "shoji-find-"));
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+  test("real bash, a program on PATH only through .bashrc and no profile: found; one that isn't: not", () => {
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, "bin", "pi"), "#!/bin/sh\n");
+    chmodSync(join(home, "bin", "pi"), 0o755);
+    writeFileSync(join(home, ".bashrc"), `[[ $- != *i* ]] && return\necho rc says hi\nexport PATH="$HOME/bin:$PATH"\n`);
+    const [cmd, ...args] = findArgv("/bin/bash", ["shoji-no-such-agent", "pi"]);
+    const out = execFileSync(cmd!, args, { env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    expect(foundPrograms(out, ["shoji-no-such-agent", "pi"])).toEqual(["pi"]);
   });
 });

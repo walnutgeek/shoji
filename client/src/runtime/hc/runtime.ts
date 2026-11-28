@@ -25,7 +25,7 @@ import { DocConflict, NameTaken } from "../runtime";
 import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
-import { loginArgv, startedProgram } from "../login-shell";
+import { findArgv, foundPrograms, loginArgv, startedProgram } from "../login-shell";
 
 interface HcTerminal {
   address: string;
@@ -58,6 +58,8 @@ export class HcBoxRuntime implements BoxRuntime {
   private watchers = new Set<Watcher>();
   /** The box's `$SHELL`, asked once (again only after a failed ask). */
   private shell: Promise<string | null> | null = null;
+  /** The box's `$HOME`, asked once (again only after a failed ask). */
+  private homeDir: Promise<string> | null = null;
 
   constructor(
     readonly box: string,
@@ -110,6 +112,8 @@ export class HcBoxRuntime implements BoxRuntime {
     if (options.cwd) params.cwd = options.cwd;
     if (options.name) params.name = options.name;
     if (options.size) params.size = { cols: options.size.cols, rows: options.size.rows };
+    // On top of the core's environment (hc's `terminal.run` env), never in argv.
+    if (options.env && Object.keys(options.env).length) params.env = { ...options.env };
     try {
       return this.info(await conn.call<HcTerminal>("terminal.run", params));
     } catch (e) {
@@ -158,6 +162,36 @@ export class HcBoxRuntime implements BoxRuntime {
     if (options.timeoutS) params.timeout = options.timeoutS;
     const r = await conn.call<{ code: number | null; stdout: string; stderr: string }>("machine.exec", params);
     return { code: r.code ?? null, stdout: base64Text(r.stdout), stderr: base64Text(r.stderr) };
+  }
+
+  home(): Promise<string> {
+    this.homeDir ??= this.exec(["/bin/sh", "-c", 'printf %s "$HOME"'], { timeoutS: 10 }).then((r) => {
+      const home = r.stdout.trim();
+      if (r.code !== 0 || !home.startsWith("/")) throw new Error(`${this.box} has no usable $HOME`);
+      return home;
+    });
+    const asked = this.homeDir;
+    asked.catch(() => {
+      if (this.homeDir === asked) this.homeDir = null;
+    });
+    return asked;
+  }
+
+  async readFile(path: string): Promise<string | null> {
+    const conn = await this.line.ready();
+    try {
+      return (await conn.call<{ text: string }>("file.read", { path })).text;
+    } catch (e) {
+      if (e instanceof HcError && e.kind === "not_found") return null;
+      throw e;
+    }
+  }
+
+  async findPrograms(programs: readonly string[]): Promise<string[]> {
+    if (!programs.length) return [];
+    const conn = await this.line.ready();
+    const r = await this.exec(findArgv(await this.loginShell(conn), programs), { timeoutS: 20 });
+    return foundPrograms(r.stdout, programs);
   }
 
   async getDoc(name: string): Promise<Doc> {

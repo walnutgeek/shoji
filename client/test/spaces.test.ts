@@ -169,8 +169,8 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     await expect.poll(async () => (await box.closeCheck(shell.id)).ask).toBe(false);
     const stored = (await rt.getDoc(DOC_NAME)).value as { schema: number };
     expect(stored.schema).toBe(2);
-    // `a` there has no kind of its own to open: the picker gives one.
-    await expect(box.addAgent(space.id)).rejects.toThrow(/kind/);
+    // `a` there has no agent of its own to open: the picker gives one.
+    await expect(box.addAgent(space.id)).rejects.toThrow(/no agent of its own/);
     // Removing the last shell space lets older clients write the doc again.
     await box.removeSpace(space.id);
     expect(((await rt.getDoc(DOC_NAME)).value as { schema: number }).schema).toBe(1);
@@ -197,11 +197,11 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const box = await spaces(rt, { agents: { claude: STAND_IN, pi: ["sh", "-c", "echo pi-in-$(pwd); exec sleep 600"] } });
     const dir = project("other-kind");
     const space = await box.createSpace({ dir, agent: "claude" });
-    const added = await box.addAgent(space.id, { kind: "pi", id: "pi-1" });
+    const added = await box.addAgent(space.id, { agent: "pi", id: "pi-1" });
     expect(added).toMatchObject({ id: "pi-1", type: "agent", pinned: false });
     await expect.poll(() => rt.read(added.address!)).toContain(`pi-in-${dir}`);
     const shellSpace = await box.createSpace({ dir, agent: "shell" });
-    const inShell = await box.addAgent(shellSpace.id, { kind: "pi" });
+    const inShell = await box.addAgent(shellSpace.id, { agent: "pi" });
     await expect.poll(() => rt.read(inShell.address!)).toContain(`pi-in-${dir}`);
   });
 

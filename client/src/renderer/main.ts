@@ -26,7 +26,8 @@ import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
-import { spaceAgentKind, spaceName, type AgentKind } from "../space/doc";
+import { spaceEntry, spaceName } from "../space/doc";
+import { isUnknownAgent, type AgentChoice } from "../space/agents";
 import { stripLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
@@ -166,6 +167,20 @@ const loading = new Set<string>();
 const linkBanner = document.getElementById("link")!;
 const spaceWait = el("div", { class: "reconnecting", "data-testid": "space-reconnecting", "aria-live": "polite" }, el("span", {}, ""));
 main.append(spaceWait);
+// A space whose agent entry its box no longer lists (ticket 27) still opens; with no agent tile
+// left, this stands where one would be.
+const agentMissing = el("div", { class: "reconnecting", "data-testid": "unknown-agent" }, el("span", {}, ""));
+main.append(agentMissing);
+
+/** A box's agent entries (names, kinds, notes); null until its first state, or until it has read them. */
+function choicesOf(box: string | null): AgentChoice[] | null {
+  return box ? (states.get(box)?.agents ?? null) : null;
+}
+
+/** What the bar and the placeholder call the shown space's agent: its entry name, or "unknown agent <name>". */
+function agentLabel(s: SpaceView, box: string | null): string {
+  return isUnknownAgent(s, choicesOf(box)) ? `unknown agent ${s.agent}` : s.agent;
+}
 function showLink(l: BoxLink): void {
   if (!boxList.boxes.includes(l.box)) return;
   links.set(l.box, l);
@@ -195,6 +210,9 @@ function renderBanner(): void {
   const waiting = space && spaceBox && !states.has(spaceBox) ? spaceBox : null;
   spaceWait.classList.toggle("shown", waiting !== null);
   if (waiting) spaceWait.firstElementChild!.textContent = `${down(waiting) ? "Reconnecting" : "Connecting"} to ${waiting}…`;
+  const missing = !waiting && space && !space.tiles.some((t) => t.type === "agent") && isUnknownAgent(space, choicesOf(spaceBox)) ? space : null;
+  agentMissing.classList.toggle("shown", missing !== null);
+  if (missing) agentMissing.firstElementChild!.textContent = `unknown agent ${missing.agent}: it isn't in ${spaceBox}'s box.json any more (Ctrl+B A picks another)`;
 }
 
 function takeList(list: BoxList): void {
@@ -291,8 +309,8 @@ function render(): void {
   for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
   document.title = shown ? `Shoji — ${box} · ${spaceName(shown)}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
-  const barKey = shown ? `${key}\n${shown.name ?? ""}` : "";
-  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown);
+  const barKey = shown ? `${key}\n${shown.name ?? ""}\n${agentLabel(shown, box)}` : "";
+  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown, box);
   barFor = barKey;
   // A space shown before its box's layouts were read (known from an earlier run) takes its saved layout once they are.
   if (key !== shownSpace || (!layoutRead && at && loaded.has(at.box))) {
@@ -652,28 +670,29 @@ function userTouch(id: string): void {
 
 /**
  * A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the
- * shared row too. An agent tile is of `kind`, else the space's own; a shell space has none, so
- * there it opens the agent picker.
+ * shared row too. An agent tile is the entry `agent`, else the space's own; a shell space has none,
+ * so there it opens the agent picker. A space's own entry the box no longer lists can't start.
  */
-function newTile(type: "agent" | "shell" | "viewer", kind?: AgentKind): void {
+function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
   if (!space || !spaceBox) return hint("No space yet: create one first");
-  if (type === "agent" && !kind && !spaceAgentKind(space)) return openAgentPicker();
+  if (type === "agent" && !agent && !spaceEntry(space)) return openAgentPicker();
+  if (type === "agent" && !agent && isUnknownAgent(space, choicesOf(spaceBox))) return hint(`unknown agent ${space.agent}: pick another (Ctrl+B A)`);
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
   const opts = { id, after: layout.focus ?? undefined };
   const [box, sp] = [spaceBox, space.id];
-  void (type === "agent" ? api.addAgent(box, sp, kind ? { ...opts, kind } : opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
+  void (type === "agent" ? api.addAgent(box, sp, agent ? { ...opts, agent } : opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
     delete origins[id];
     report(e);
   });
 }
 
-function renderBar(space: SpaceView | null): void {
+function renderBar(space: SpaceView | null, box: string | null): void {
   if (space) {
     const add = el("button", { "data-testid": "add-shell" }, "+ shell");
     add.onclick = () => newTile("shell");
     const named = space.name ? [el("strong", {}, space.name), el("span", {}, space.project)] : [el("strong", {}, space.project)];
-    bar.replaceChildren(...named, el("span", {}, `${space.agent} · ${space.dir}`), add);
+    bar.replaceChildren(...named, el("span", {}, `${agentLabel(space, box)} · ${space.dir}`), add);
     return;
   }
   bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
@@ -1045,12 +1064,12 @@ function closeHelp(): void {
   if (t) giveKeyboard(t);
 }
 
-// --- The agent picker (Ctrl+B A; `a` in a shell space): which agent kind the new tile runs -----------
+// --- The agent picker (Ctrl+B A; `a` in a shell space): which of the box's entries the new tile runs --
 
 const agentPicker = new AgentPicker(document.getElementById("picker")!, {
-  chosen(kind, forSpace) {
+  chosen(agent, forSpace) {
     if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
-    newTile("agent", kind);
+    newTile("agent", agent);
   },
   closed() {
     const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
@@ -1061,8 +1080,11 @@ const agentPicker = new AgentPicker(document.getElementById("picker")!, {
 /** Opens the picker over the tiles for the shown space; the keyboard comes to this page, as for the help. */
 function openAgentPicker(): void {
   if (!space || !shownSpace) return hint("No space yet: create one first");
+  const choices = choicesOf(spaceBox);
+  if (!choices) return hint(`Still reading ${spaceBox}'s agents`);
+  if (!choices.length) return hint(`${spaceBox} offers no agents: list some in its ~/.config/shoji/box.json`);
   if (!help.hidden) closeHelp();
-  agentPicker.show(shownSpace, spaceAgentKind(space));
+  agentPicker.show(shownSpace, choices, spaceEntry(space));
   if (viewerKeyboard) {
     viewerKeyboard = false;
     viewerApi.focus(null);
