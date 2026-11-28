@@ -158,7 +158,7 @@ class Box {
   }
 
   state(s: BoxSpaces): BoxState {
-    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced() };
+    return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc() };
   }
 
   layouts(): ClientState {

@@ -163,7 +163,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(space.tiles.map((t) => [t.type, t.pinned])).toEqual([["shell", true], ["viewer", false]]);
     const shell = space.tiles[0]!;
     expect(shell.agentStatus).toBeNull();
-    // hc's own shell, as for any shell tile: no program of an agent kind.
+    // The login shell, as for any shell tile: no program of an agent kind.
     expect(agentKindOf((await rt.get(shell.address!))?.argv ?? null)).toBeNull();
     // A shell at its prompt closes without asking, as any shell tile.
     await expect.poll(async () => (await box.closeCheck(shell.id)).ask).toBe(false);
@@ -171,6 +171,25 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(stored.schema).toBe(2);
     // `a` there has no kind of its own to open: the picker gives one.
     await expect(box.addAgent(space.id)).rejects.toThrow(/kind/);
+    // Removing the last shell space lets older clients write the doc again.
+    await box.removeSpace(space.id);
+    expect(((await rt.getDoc(DOC_NAME)).value as { schema: number }).schema).toBe(1);
+  });
+
+  test("a doc saved by a newer Shoji: this client says so, still shows its spaces, and writes nothing", async () => {
+    const rt = await client();
+    const box = await spaces(rt);
+    expect(box.newerDoc()).toBe(false);
+    let changes = 0;
+    box.onChange(() => changes++);
+    const { version } = await rt.getDoc(DOC_NAME);
+    const future = { schema: 3, spaces: [{ id: "s9", dir: project("future"), project: "future", agent: "codex", tiles: [] }], unplaced: [], more: 1 };
+    await rt.setDoc(DOC_NAME, future, version);
+    await expect.poll(() => box.newerDoc()).toBe(true);
+    expect(changes).toBeGreaterThan(0);
+    expect(box.spaces().map((s) => [s.id, s.agent])).toEqual([["s9", "codex"]]);
+    await expect(box.renameSpace("s9", "mine")).rejects.toThrow(/newer/);
+    expect((await rt.getDoc(DOC_NAME)).value).toEqual(future);
   });
 
   test("a new agent tile of another kind than the space's: the kind it is given", async () => {

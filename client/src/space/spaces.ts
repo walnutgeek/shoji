@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceAgentKind, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import { addSpace, addTile, agentKindOf, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceAgentKind, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
 import { completeDir, resolveProject } from "./project";
@@ -198,6 +198,11 @@ export class BoxSpaces {
     const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
     if (!tile) throw new Error(`${terminal} is already in a space`);
     return this.view(tile);
+  }
+
+  /** The box's doc was saved by a newer Shoji: its spaces are shown, but this client writes nothing to it. */
+  newerDoc(): boolean {
+    return isNewerDoc(this.doc);
   }
 
   /** Called after any change, from this client or another; returns an unsubscribe. */
@@ -407,7 +412,7 @@ export class BoxSpaces {
 
   private async write(change: (doc: ShojiDoc) => ShojiDoc): Promise<ShojiDoc> {
     for (let attempt = 0; attempt < MAX_WRITES; attempt++) {
-      if (this.doc.schema > SCHEMA) throw new Error(`the ${DOC_NAME} doc is schema ${this.doc.schema}; this client knows ${SCHEMA}: update it`);
+      if (isNewerDoc(this.doc)) throw new Error(`the ${DOC_NAME} doc was saved by a newer Shoji (schema ${this.doc.schema}; this client knows ${SCHEMA}): update this client`);
       const base = this.doc;
       const next = change(base);
       if (next === base) return base;

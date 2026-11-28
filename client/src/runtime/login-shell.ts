@@ -1,6 +1,7 @@
 // Starting a terminal's program through the box's login, interactive shell (ticket 20), so a PATH
 // set in `.profile`/`.bashrc` (nvm, mise, ~/.local/bin) applies, as when it is typed in a shell:
 // `$SHELL -lic 'exec <argv…>'`. `-i` because many `.bashrc`s return early when not interactive.
+// A shell tile (no argv) is that shell itself, login and interactive (see `loginShellArgv`).
 // bash also reads `.bashrc` itself when the program isn't found yet (see `bashrcGuard`).
 // `exec` replaces the shell, so the terminal's process (and its foreground) is the program itself.
 // Pure: the adapter learns `$SHELL` and calls these.
@@ -34,19 +35,39 @@ function basename(path: string): string {
 /**
  * How to start `argv` through `shell` (the box's `$SHELL`) as a login, interactive shell. A shell
  * that isn't an absolute path, or one whose flags or quoting differ (tcsh, nu, ...), falls back
- * to `/bin/sh -l`. No argv (a shell tile): undefined, for the box's own interactive shell as
- * before, which reads its rc once and keeps its prompt. Not `$SHELL -l`: on omarchy a login bash
- * also takes systemd's OSC 3008 prompt hooks from /etc/profile, which made the e2e shells flaky.
+ * to `/bin/sh -l`. No argv (a shell tile): the shell itself, login and interactive, with no
+ * command (see `loginShellArgv`).
  */
 export function loginArgv(shell: string | null, argv: readonly string[] | undefined): string[] | undefined {
   const known = shell?.startsWith("/") ? shell : null;
   const name = known ? basename(known) : "";
-  if (!argv?.length) return undefined;
+  if (!argv?.length) return loginShellArgv(known, name);
   const exec = `exec ${argv.map(shQuote).join(" ")}`;
   if (known && name === "bash") return [known, ...POSIX_FLAGS, bashrcGuard(argv[0]!) + exec];
   if (known && POSIX.has(name)) return [known, ...POSIX_FLAGS, exec];
   if (known && name === "fish") return [known, ...FISH_FLAGS, `exec ${argv.map(fishQuote).join(" ")}`];
   return [FALLBACK, ...FALLBACK_FLAGS, exec];
+}
+
+/** A shell tile's login, interactive shell: `$SHELL -l -i`, which reads the profile and the rc once each. */
+const SHELL_FLAGS = ["-l", "-i"] as const;
+
+/**
+ * A shell tile: `$SHELL -l -i` for zsh, fish and the sh-likes. bash, as a login shell, reads
+ * `.bashrc` only through `.bash_profile`/`.bash_login`/`.profile`; on a box with none of them it
+ * would read no rc at all, so there it is started as a plain interactive bash instead (which
+ * reads `.bashrc`, as hc's own shell did before). One rc read either way. A shell this doesn't
+ * know: undefined, for hc's own shell (`$SHELL`, interactive).
+ */
+function loginShellArgv(known: string | null, name: string): string[] | undefined {
+  if (known && name === "bash") return [known, "-c", bashShellScript(known)];
+  if (known && (POSIX.has(name) || name === "fish")) return [known, ...SHELL_FLAGS];
+  return undefined;
+}
+
+function bashShellScript(bash: string): string {
+  const b = shQuote(bash);
+  return `[ -e ~/.bash_profile ] || [ -e ~/.bash_login ] || [ -e ~/.profile ] || exec ${b} -i; exec ${b} -l -i`;
 }
 
 /**
@@ -62,10 +83,11 @@ function bashrcGuard(program: string): string {
 
 /**
  * The program a terminal runs, given the argv it was started with: for one started by
- * `loginArgv`, the argv it execs; anything else as it is.
+ * `loginArgv`, the argv it execs (for a shell tile, the shell alone); anything else as it is.
  */
 export function startedProgram(argv: readonly string[]): string[] {
-  const [, ...flags] = argv;
+  const [shell, ...flags] = argv;
+  if (shell && argv.length === 3 && ((flags[0] === SHELL_FLAGS[0] && flags[1] === SHELL_FLAGS[1]) || (flags[0] === "-c" && flags[1] === bashShellScript(shell)))) return [shell];
   const script = flags.at(-1);
   const head = flags.slice(0, -1).join(" ");
   const fish = head === FISH_FLAGS.join(" ");

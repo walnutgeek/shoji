@@ -21,6 +21,8 @@ export interface BoxState {
   spaces: SpaceView[];
   /** The box's unplaced terminals (in no space, with no parent in one), oldest first. */
   unplaced: UnplacedView[];
+  /** Its doc was saved by a newer Shoji (a schema this client doesn't know): shown, never written. */
+  newerDoc: boolean;
 }
 
 /** A box's line, as the window shows it. */

@@ -2,7 +2,7 @@
 // Pure data and pure changes (each returns a new doc), so a change can be applied again to a
 // fresher doc when a write loses a version race. No hc, DOM or Electron here.
 //
-// Shape (JSON, schema 1; 2 once it holds a shell space, see `SCHEMA`):
+// Shape (JSON, schema 1; 2 while it holds a shell space, see `SCHEMA`):
 //   { schema: 1 | 2,
 //     spaces: [{ id, dir, project, agent: "claude" | "pi" | "shell", name?,
 //                tiles: [{ id, type: "agent" | "shell", terminal: "t7", order, pinned }
@@ -16,10 +16,11 @@
 /** The hc doc name. */
 export const DOC_NAME = "shoji";
 /**
- * The newest schema this client knows. A doc stays schema 1 until it holds a shell space
- * (`agent: "shell"`, ticket 21); then it is 2 for good. A schema 1 client drops a space whose
- * agent it doesn't know when it reads the doc, so its next write would lose that space: at 2 it
- * refuses to write at all ("update it") and the stored doc stays whole.
+ * The newest schema this client knows. A doc is schema 1 unless it holds a shell space
+ * (`agent: "shell"`, ticket 21); while it does it is 2, and removing the last one drops it back
+ * to 1. A schema 1 client drops a space whose agent it doesn't know when it reads the doc, so its
+ * next write would lose that space: at 2 it refuses to write at all ("update it") and the stored
+ * doc stays whole. A client finding a schema newer than this one says so (`isNewerDoc`).
  */
 export const SCHEMA = 2;
 /** What a doc with no shell space is, so older clients keep working with it. */
@@ -130,9 +131,22 @@ export function addSpace(doc: ShojiDoc, space: Space): ShojiDoc {
   return { ...doc, schema, spaces: [...doc.spaces, space] };
 }
 
-/** Removes the space and its tiles from the doc (ending their terminals is the caller's job). */
+/**
+ * Removes the space and its tiles from the doc (ending their terminals is the caller's job). When
+ * the last shell space goes, a schema 2 doc drops back to 1, so older clients can write it again.
+ * A space of a kind this client doesn't know counts as a shell space (a schema 1 client would
+ * drop it too), and a schema newer than 2 is never lowered.
+ */
 export function removeSpace(doc: ShojiDoc, spaceId: string): ShojiDoc {
-  return doc.spaces.some((s) => s.id === spaceId) ? { ...doc, spaces: doc.spaces.filter((s) => s.id !== spaceId) } : doc;
+  if (!doc.spaces.some((s) => s.id === spaceId)) return doc;
+  const spaces = doc.spaces.filter((s) => s.id !== spaceId);
+  const schema = doc.schema === SHELL_SPACE_SCHEMA && spaces.every((s) => spaceAgentKind(s)) ? BASE_SCHEMA : doc.schema;
+  return { ...doc, schema, spaces };
+}
+
+/** The doc was saved by a newer Shoji (a schema this client doesn't know): this client must not write it. */
+export function isNewerDoc(doc: Pick<ShojiDoc, "schema">): boolean {
+  return doc.schema > SCHEMA;
 }
 
 /** Names the space; a blank name drops it, so the space is called after its project again. */

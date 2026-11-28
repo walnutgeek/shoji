@@ -1,5 +1,5 @@
 // Ticket 20 against a real hc: an agent that is on PATH only through the box's `.bashrc` starts,
-// reads as itself (agent detection, the program label), and a shell tile reads its rc once. Both
+// reads as itself (agent detection, the program label), and a shell tile (a login shell) reads its rc once. Both
 // with a `.bash_profile` that sources `.bashrc` (distro skeletons, omarchy) and with only a `.bashrc`.
 // The "agent" is a stand-in script named `pi`, never a real pi.
 import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -72,7 +72,7 @@ describe.skipIf("missing" in hc).each(PROFILES)("terminals start through the box
     expect(programOf(await rt.get(tile.address!))).toBe("pi");
   });
 
-  test("a shell tile is the box's own interactive shell: rc read once, its own prompt, no program", async () => {
+  test("a shell tile is the box's login, interactive shell: rc read once, its own prompt, reads as the shell", async () => {
     const space = spaces.spaces()[0]!;
     const shell = await spaces.addShell(space.id, { size: { cols: 100, rows: 30 } });
     await expect.poll(() => rt.read(shell.address!), { timeout: 10_000 }).toContain("rc$");

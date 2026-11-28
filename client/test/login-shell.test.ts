@@ -1,6 +1,6 @@
 // Starting a terminal's program through the box's login, interactive shell (ticket 20).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -63,10 +63,38 @@ describe("loginArgv", () => {
     expect(loginArgv("bash", ["pi"])).toEqual(["/bin/sh", "-lc", "exec pi"]); // not a path: not trusted
   });
 
-  test("a shell tile (no argv) is the box's own interactive shell, as before: no wrapper, no second rc", () => {
-    expect(loginArgv("/bin/bash", undefined)).toBeUndefined();
-    expect(loginArgv("/usr/bin/fish", undefined)).toBeUndefined();
+  test("a shell tile (no argv) is the login, interactive shell itself, with no command", () => {
+    expect(loginArgv("/usr/bin/zsh", undefined)).toEqual(["/usr/bin/zsh", "-l", "-i"]);
+    expect(loginArgv("/usr/bin/fish", undefined)).toEqual(["/usr/bin/fish", "-l", "-i"]);
+    expect(loginArgv("/bin/dash", [])).toEqual(["/bin/dash", "-l", "-i"]);
+    // bash: a login shell only when a profile exists to read .bashrc through, else plain interactive.
+    expect(loginArgv("/bin/bash", undefined)).toEqual([
+      "/bin/bash",
+      "-c",
+      "[ -e ~/.bash_profile ] || [ -e ~/.bash_login ] || [ -e ~/.profile ] || exec /bin/bash -i; exec /bin/bash -l -i",
+    ]);
+    // A shell it doesn't know, or none: hc's own shell, as before.
+    expect(loginArgv("/usr/bin/tcsh", undefined)).toBeUndefined();
     expect(loginArgv(null, undefined)).toBeUndefined();
+  });
+
+  test.each([
+    ["a .bash_profile", ".bash_profile", "login"],
+    ["only a .bashrc", null, "plain"],
+  ])("a bash shell tile with %s: rc read once", (_, profile, kind) => {
+    const home = mkdtempSync(join(tmpdir(), "shoji-login-"));
+    try {
+      writeFileSync(join(home, ".bashrc"), `echo rc >> "$HOME/count"\n`);
+      if (profile) writeFileSync(join(home, profile), `. ~/.bashrc\n`);
+      const [file, ...args] = loginArgv("/bin/bash", undefined)!;
+      // Swap the final interactive shell for one that says whether it is a login shell, then exits.
+      const script = args[1]!.replace(/-i(;|$)/g, `-ic 'shopt -q login_shell && echo login || echo plain'$1`);
+      const out = execFileSync(file!, [args[0]!, script], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      expect(out.trim()).toBe(kind);
+      expect(readFileSync(join(home, "count"), "utf8")).toBe("rc\n");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test.each(["/bin/bash", null])("through %s, the program gets exactly its argv", (shell) => {
@@ -80,9 +108,6 @@ describe("loginArgv", () => {
     }
   });
 
-  test("an empty argv is a shell tile too", () => {
-    expect(loginArgv("/bin/bash", [])).toBeUndefined();
-  });
 });
 
 describe("startedProgram", () => {
@@ -92,10 +117,16 @@ describe("startedProgram", () => {
     }
   });
 
+  test.each(["/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"])("a shell tile through %s reads as the shell alone", (shell) => {
+    expect(startedProgram(loginArgv(shell, undefined)!)).toEqual([shell]);
+  });
+
   test("anything else stays as it was started", () => {
     expect(startedProgram(["pi"])).toEqual(["pi"]);
     expect(startedProgram(["/bin/bash"])).toEqual(["/bin/bash"]);
     expect(startedProgram(["/bin/bash", "-l"])).toEqual(["/bin/bash", "-l"]);
+    expect(startedProgram(["/bin/bash", "-l", "-i", "x"])).toEqual(["/bin/bash", "-l", "-i", "x"]);
+    expect(startedProgram(["/bin/zsh", "-c", "exec /bin/zsh -i"])).toEqual(["/bin/zsh", "-c", "exec /bin/zsh -i"]);
     expect(startedProgram(["bash", "-lic", "pi && ls"])).toEqual(["bash", "-lic", "pi && ls"]);
     expect(startedProgram(["bash", "-lic", "exec pi; ls"])).toEqual(["bash", "-lic", "exec pi; ls"]);
     expect(startedProgram(["bash", "-lic", "exec 'unclosed"])).toEqual(["bash", "-lic", "exec 'unclosed"]);

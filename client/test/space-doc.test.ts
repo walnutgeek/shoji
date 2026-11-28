@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, agentKindOf, emptyDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, SPACE_AGENTS, spaceAgentKind, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
+import { addSpace, addTile, agentKindOf, emptyDoc, isNewerDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, SPACE_AGENTS, spaceAgentKind, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -260,7 +260,7 @@ describe("shell spaces (ticket 21)", () => {
     expect(SPACE_AGENTS).toEqual(["claude", "pi", "shell"]);
   });
 
-  test("a doc gets schema 2 once it holds a shell space (older clients then refuse to write it), and keeps it", () => {
+  test("a doc gets schema 2 while it holds a shell space (older clients then refuse to write it)", () => {
     expect(emptyDoc().schema).toBe(1);
     expect(parseDoc({ spaces: [] }).schema).toBe(1);
     const agents = addSpace(emptyDoc(), { ...space, tiles: [] });
@@ -268,7 +268,29 @@ describe("shell spaces (ticket 21)", () => {
     const shell = addSpace(agents, { ...space, id: "s2", agent: "shell", tiles: [] });
     expect(shell.schema).toBe(2);
     expect(SCHEMA).toBe(2);
-    expect(removeSpace(shell, "s2").schema).toBe(2);
+    // Removing another space keeps it at 2.
+    expect(removeSpace(shell, "s1").schema).toBe(2);
+  });
+
+  test("removing the last shell space drops the doc back to schema 1, so older clients can write it again", () => {
+    const two = addSpace(addSpace(addSpace(emptyDoc(), { ...space, tiles: [] }), { ...space, id: "s2", agent: "shell", tiles: [] }), { ...space, id: "s3", agent: "shell", tiles: [] });
+    const one = removeSpace(two, "s2");
+    expect(one.schema).toBe(2);
+    expect(removeSpace(one, "s3").schema).toBe(1);
+    expect(removeSpace(removeSpace(one, "s3"), "s1").schema).toBe(1);
+  });
+
+  test("a space of a kind this client doesn't know keeps schema 2 (a schema 1 client would drop it)", () => {
+    const doc = parseDoc({ schema: 2, spaces: [{ ...space, agent: "codex", tiles: [] }, { ...space, id: "s2", agent: "shell", tiles: [] }], unplaced: [] });
+    expect(removeSpace(doc, "s2").schema).toBe(2);
+  });
+
+  test("a doc of a schema newer than this client's is never lowered, and reads as newer", () => {
+    const doc = parseDoc({ schema: 3, spaces: [{ ...space, id: "s2", agent: "shell", tiles: [] }], unplaced: [] });
+    expect(removeSpace(doc, "s2").schema).toBe(3);
+    expect(isNewerDoc(doc)).toBe(true);
+    expect(isNewerDoc(parseDoc({ schema: 2, spaces: [] }))).toBe(false);
+    expect(isNewerDoc(emptyDoc())).toBe(false);
   });
 
   test("an agent value this client doesn't know is kept, not dropped, and reads as no agent kind", () => {
