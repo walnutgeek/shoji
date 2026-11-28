@@ -21,6 +21,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyState, type Outcome } from "../keys/keymap";
 import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
+import { arrived, type Shown as ShowKind } from "../layout/arrival";
 import { GAP_PX } from "../layout/limits";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
@@ -376,17 +377,56 @@ function screen(): Screen | null {
   return { width: main.clientWidth, height: main.clientHeight, cell: cell() };
 }
 
+// --- What agents show (ticket 22): a new review brings the space's viewer back ---------------------
+
+/**
+ * Spaces (keys) an agent showed something for that this window hasn't acted on yet: "review" (a
+ * new review) wins over "artifact". The shown space acts at once; another space's sidebar row is
+ * badged until you show it, which acts then, as for an agent's tile started while you were away.
+ */
+const shows = new Map<string, ShowKind>();
+boxApi.onShown((box, shown) => {
+  for (const s of states.get(box)?.spaces ?? []) {
+    if (s.project !== shown.project) continue;
+    const key = refKey(box, s.id);
+    shows.set(key, shown.review ? "review" : (shows.get(key) ?? "artifact"));
+  }
+  render();
+});
+
+/** The shown space's viewer after a show there (`arrived`): back by rule 6 for a review, badged for an artifact; a closed one is opened again. */
+function viewerFor(l: ClientLayout, lt: LayoutTile[], s: Screen): ClientLayout {
+  const key = shownSpace;
+  const what = key ? shows.get(key) : undefined;
+  if (!key || !what || !space || !spaceBox || !loaded.has(spaceBox)) return l;
+  shows.delete(key);
+  const r = arrived(l, lt, s, what, Date.now());
+  if (r.open) {
+    // Placed when it is in the doc, as a tile its agent asked for, next to the agent tile.
+    const id = crypto.randomUUID().slice(0, 8);
+    origins[id] = "agent";
+    if (r.open.after) anchors[id] = r.open.after;
+    void api.addViewer(spaceBox, space.id, { id, after: r.open.after ?? undefined, unlessOne: true }).catch((e: Error) => {
+      delete origins[id];
+      delete anchors[id];
+      report(e);
+    });
+  }
+  return r.layout;
+}
+
 /** Brings the layout in line with the space's tiles and the window (placing new tiles, auto-folding), then shows it. */
 function relayout(): void {
   const s = screen();
   if (!space || !s) return apply();
   const lt = layoutTiles();
   agentTiles(space, layout);
-  const next = fit(sync(layout, lt, s, Date.now(), origins, anchors), lt, s);
+  let next = fit(sync(layout, lt, s, Date.now(), origins, anchors), lt, s);
   for (const t of lt) {
     delete origins[t.id];
     delete anchors[t.id];
   }
+  next = viewerFor(next, lt, s);
   commit(next);
 }
 
@@ -1019,6 +1059,7 @@ function renderTileStatus(tile: TileView, t: TileUi): void {
 function spaceBadged(box: string, s: SpaceView): boolean {
   const isShown = refKey(box, s.id) === shownSpace;
   const l = isShown ? layout : saved.get(box)?.[s.id];
+  if (!isShown && shows.has(refKey(box, s.id))) return true;
   if (!l) return false;
   if (s.tiles.some((t) => l.badged.includes(t.id))) return true;
   return !isShown && (l.columns.length > 0 || l.folded.length > 0) && s.tiles.some((t) => isNewAgentTile(s, l, t));

@@ -58,6 +58,7 @@ The rules must be predictable: you should be able to say what will happen before
 - **A new version of the same artifact** reloads in place and keeps the scroll position.
 - **A different artifact** gets a history entry (back/forward). The viewer switches to it only if the viewer is visible and you are not focused on it; otherwise it badges.
 - **Pending reviews** are listed in the viewer's chrome until answered.
+- **A new review brings the viewer back** when it is folded or closed, as a tile the agent asked for (layout rule 6): a folded viewer unfolds next to the agent tile if it fits, and a closed one opens again there. With no room it stays or opens folded, with a badge. It never takes focus (rule 7) and never folds another tile. A new artifact without a review only badges a folded viewer's strip item and the space's sidebar row. Only a client showing the space acts. Another space gets a sidebar badge, and its viewer comes back when you show it.
 - **One viewer per space** by default. An agent may ask for more, under the same layout rules.
 - What an agent can do with a viewer: **navigate** it (show, scroll to an anchor, highlight) and **receive feedback** from it. It cannot observe your viewer. To check that its own artifact renders, it runs headless Playwright on its own box.
 - Viewers are **isolated**: separate storage and cookies, no access to your everyday browser profile.

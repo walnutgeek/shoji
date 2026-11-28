@@ -12,6 +12,7 @@ const api: ShojiApi = {
     setShown: (key) => ipcRenderer.send("window:set-shown", key),
     link: (box) => ipcRenderer.invoke("box:link", box),
     onLink: (cb) => void ipcRenderer.on("box:link", (_e, link) => cb(link)),
+    onShown: (cb) => void ipcRenderer.on("box:shown", (_e, box: string, shown) => cb(box, shown)),
   },
   spaces: {
     state: (box) => ipcRenderer.invoke("spaces:state", box),

@@ -11,8 +11,9 @@ import type { KnownSpace } from "../space/box-set";
 import type { CloseCheck, SpaceView, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
+import type { FeedShown } from "../space/feed";
 
-export type { AgentKind, ClientLayout, CloseCheck, KnownSpace, Outcome, Rect, SpaceView, UnplacedView };
+export type { AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -68,6 +69,8 @@ export interface BoxApi {
   link(box: string): Promise<BoxLink>;
   /** Each change of a box's line. */
   onLink(cb: (link: BoxLink) => void): void;
+  /** Each artifact an agent shows on the box (its gateway's feed, ticket 22): for which project, and whether it is a review. */
+  onShown(cb: (box: string, shown: FeedShown) => void): void;
 }
 
 /** Tile options: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
@@ -90,8 +93,11 @@ export interface SpacesApi {
   addShell(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
   /** Another of the space's agent as a new tile (unpinned), placed like `addShell`. */
   addAgent(box: string, spaceId: string, opts?: TileOpts): Promise<void>;
-  /** A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`. */
-  addViewer(box: string, spaceId: string, opts?: { id?: string; after?: string }): Promise<void>;
+  /**
+   * A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`.
+   * `unlessOne`: only if the space has no viewer tile yet (one reopened for a review, ticket 22).
+   */
+  addViewer(box: string, spaceId: string, opts?: { id?: string; after?: string; unlessOne?: boolean }): Promise<void>;
   /** Pins or unpins a tile in the box's shared doc. */
   setPinned(box: string, tileId: string, pinned: boolean): Promise<void>;
   /** Adds one of the box's unplaced terminals (`t9`) to a space there as a tile, with `id` and `after` as for `addShell`. */
