@@ -348,6 +348,8 @@ ipcMain.on("viewer:place", (e, key: string, rect: Rect | null) => {
     () => {},
   );
 });
+// The e2e tests set `shojiSnapshotFails` to see a failed capture's fallback.
+ipcMain.handle("viewer:snapshot", (e, key: string) => ((globalThis as { shojiSnapshotFails?: boolean }).shojiSnapshotFails ? null : (viewers.get(e.sender)?.snapshot(key) ?? null)));
 ipcMain.on("viewer:focus", (e, key: string | null) => viewers.get(e.sender)?.focus(key));
 ipcMain.on("viewer:drop", (e, key: string) => {
   placing.delete(key);

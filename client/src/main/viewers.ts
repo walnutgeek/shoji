@@ -92,6 +92,18 @@ export class Viewers {
     else this.win.webContents.focus();
   }
 
+  /** A PNG data URL of the tile's view as shown now; null without a shown view, or if the capture fails or is empty. */
+  async snapshot(tileId: string): Promise<string | null> {
+    const v = this.views.get(tileId);
+    if (this.closed || !v || !v.view.getVisible() || v.view.webContents.isDestroyed()) return null;
+    try {
+      const image = await v.view.webContents.capturePage();
+      return image.isEmpty() ? null : image.toDataURL();
+    } catch {
+      return null;
+    }
+  }
+
   /** Ends the tile's view (the tile was closed, or the renderer let it go). */
   drop(tileId: string): void {
     const v = this.views.get(tileId);

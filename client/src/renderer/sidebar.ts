@@ -9,6 +9,7 @@
 import { AGENT_KINDS, spaceName } from "../space/doc";
 import { defaultDir, refKey } from "../space/box-set";
 import { mostUrgent, type Shown } from "../space/attention";
+import { popup } from "./popups";
 import type { AgentKind, BoxApi, BoxLink, BoxState, SpacesApi, SpaceView, TileStatus, UnplacedView } from "../shared/api";
 
 /**
@@ -476,6 +477,7 @@ class NewSpaceForm {
     this.dirInput.value = dir;
     this.error.hidden = true;
     this.el.hidden = false;
+    popup(this.el, true);
     this.dirInput.focus();
     this.dirInput.setSelectionRange(dir.length, dir.length);
   }
@@ -483,6 +485,7 @@ class NewSpaceForm {
   close(): void {
     this.box = null;
     this.el.hidden = true;
+    popup(this.el, false);
     this.createButton.disabled = false;
   }
 

@@ -44,6 +44,18 @@ export function viewBounds(rect: Rect, zoom: number): Rect {
   return { x, y, width: Math.max(0, Math.round((rect.x + rect.width) * zoom) - x), height: Math.max(0, Math.round((rect.y + rect.height) * zoom) - y) };
 }
 
+/**
+ * The viewer tiles (by id, their bodies' rects) that any of `popups` is over. A view is native and
+ * drawn above all of the window's HTML, so each of these has to step aside while the popup is
+ * open. Touching is not overlapping, and an empty rect (a popup not laid out) covers nothing.
+ */
+export function covered(viewers: ReadonlyMap<string, Rect>, popups: readonly Rect[]): Set<string> {
+  const over = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const out = new Set<string>();
+  for (const [id, v] of viewers) if (popups.some((p) => p.width > 0 && p.height > 0 && over(v, p))) out.add(id);
+  return out;
+}
+
 /** What `before-input-event` reports, as far as the key map needs it. */
 export interface ViewInput {
   type: string;
