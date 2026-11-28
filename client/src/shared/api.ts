@@ -141,10 +141,17 @@ export interface ViewerApi {
   onUsed(cb: (key: string) => void): void;
 }
 
+/** The system clipboard, written from the main process. */
+export interface ClipboardApi {
+  /** Puts `text` on the clipboard (on Linux, the primary selection too): a terminal program's OSC 52 copy. */
+  write(text: string): void;
+}
+
 export interface ShojiApi {
   box: BoxApi;
   spaces: SpacesApi;
   tile: TileApi;
   layout: LayoutApi;
   viewer: ViewerApi;
+  clipboard: ClipboardApi;
 }

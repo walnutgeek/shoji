@@ -49,6 +49,9 @@ const api: ShojiApi = {
     onFocused: (cb) => void ipcRenderer.on("viewer:focused", (_e, key: string) => cb(key)),
     onUsed: (cb) => void ipcRenderer.on("viewer:used", (_e, key: string) => cb(key)),
   },
+  clipboard: {
+    write: (text) => ipcRenderer.send("clipboard:write", text),
+  },
 };
 
 contextBridge.exposeInMainWorld("shoji", api);
