@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { startGateway } from "./gateway";
 import { slugify } from "./store";
 import { hcTargetFromEnv, herdrTargetFromEnv } from "./nudge";
-import { installClaudeHooks } from "./claude-hooks";
+import { installAllClaudeHooks } from "./claude-hooks";
 import { installPiExtension } from "./pi-extension";
 import { BUILD_ID, judgeGateway, type Health } from "./build";
 // @ts-ignore -- text import, bundled into the binary
@@ -23,7 +23,7 @@ const USAGE = `usage:
   show help                                         (full manual)
   shoji gateway [--ensure | --supervise] [--port P]   (--supervise: keep one up, restarting it)
   shoji view <box|local>
-  shoji install-claude-hooks                        (claude status hooks, for hc terminals)
+  shoji install-claude-hooks                        (claude status hooks, for hc terminals; also box.json's claude dirs)
   shoji install-pi-extension                        (pi status extension, for hc terminals)
   shoji build-id                                    (this binary's build, see src/build.ts)`;
 
@@ -497,7 +497,11 @@ async function main() {
   if (cmd === "view") return viewCmd(pos);
   if (cmd === "build-id") { console.log(BUILD_ID); return; }
   if (cmd === "install-claude-hooks") {
-    try { console.log(installClaudeHooks({ shojiHome: HOME })); } catch (e) { throw new Exit(1, (e as Error).message); }
+    // Into ~/.claude (or $CLAUDE_CONFIG_DIR), and each CLAUDE_CONFIG_DIR of a claude entry in ~/.config/shoji/box.json.
+    const r = installAllClaudeHooks({ shojiHome: HOME });
+    for (const line of r.done) console.log(line);
+    if (r.boxProblem) console.error(`warning: ${r.boxProblem}`);
+    if (r.problems.length) throw new Exit(1, r.problems.join("\n"));
     return;
   }
   if (cmd === "install-pi-extension") {

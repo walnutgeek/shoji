@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeClaudeHooks } from "../src/claude-hooks";
+import { boxClaudeConfigDirs, mergeClaudeHooks } from "../src/claude-hooks";
 
 // Merging Shoji's status hooks into claude's settings, and `shoji install-claude-hooks`, against
 // fixture settings in temp HOMEs: never the real ~/.claude.
@@ -128,4 +128,55 @@ test("install-claude-hooks leaves settings it can't read alone and says why", as
   expect(r.code).not.toBe(0);
   expect(r.err).toContain("settings.json");
   expect(readFileSync(join(h, ".claude", "settings.json"), "utf8")).toBe('{"hooks": {"Stop": [ // a comment\n]}}');
+});
+
+// --- the claude entries of the box's ~/.config/shoji/box.json (ticket 28) -------------------------
+
+function boxJson(h: string, v: unknown): void {
+  mkdirSync(join(h, ".config", "shoji"), { recursive: true });
+  writeFileSync(join(h, ".config", "shoji", "box.json"), typeof v === "string" ? v : JSON.stringify(v));
+}
+
+test("boxClaudeConfigDirs: each claude entry's CLAUDE_CONFIG_DIR, ~ expanded, once each; other kinds and entries without one are skipped", () => {
+  const h = home();
+  expect(boxClaudeConfigDirs(h)).toEqual({ dirs: [], problem: null }); // no file
+  boxJson(h, {
+    agents: [
+      { name: "claude", kind: "claude" },
+      { name: "ultra", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~/.claude-ultra" } },
+      { name: "abs", kind: "claude", env: { CLAUDE_CONFIG_DIR: "/srv/claude-abs" } },
+      { name: "again", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~/.claude-ultra" } },
+      { name: "bare", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~" } },
+      { name: "pi", kind: "pi", env: { CLAUDE_CONFIG_DIR: "~/.not-claude" } },
+      { name: "aider", kind: "other", command: ["aider"] },
+    ],
+  });
+  expect(boxClaudeConfigDirs(h)).toEqual({ dirs: [join(h, ".claude-ultra"), "/srv/claude-abs", h], problem: null });
+  boxJson(h, "{ nope");
+  expect(boxClaudeConfigDirs(h).dirs).toEqual([]);
+  expect(boxClaudeConfigDirs(h).problem).toContain("box.json");
+  boxJson(h, { agents: "x" });
+  expect(boxClaudeConfigDirs(h)).toMatchObject({ dirs: [] });
+});
+
+test("install-claude-hooks also installs into every CLAUDE_CONFIG_DIR a claude entry in box.json names", async () => {
+  const h = home();
+  boxJson(h, { agents: [{ name: "claude", kind: "claude" }, { name: "ultra", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~/.claude-ultra" } }, { name: "pi", kind: "pi" }] });
+  const r = await install(h);
+  expect(r).toMatchObject({ code: 0, err: "" });
+  const hook = join(h, ".local", "share", "shoji", "claude-status.sh");
+  for (const dir of [".claude", ".claude-ultra"]) expect(JSON.parse(readFileSync(join(h, dir, "settings.json"), "utf8"))).toEqual(mergeClaudeHooks(null, hook) as object);
+  expect(r.out).toContain(join(h, ".claude-ultra", "settings.json"));
+  const again = await install(h);
+  expect(again.code).toBe(0);
+  expect(again.out.match(/already/g)).toHaveLength(2);
+});
+
+test("install-claude-hooks: a bad box.json is reported, and ~/.claude still gets the hooks", async () => {
+  const h = home();
+  boxJson(h, "{ nope");
+  const r = await install(h);
+  expect(r.code).toBe(0);
+  expect(r.err).toContain("box.json");
+  expect(existsSync(join(h, ".claude", "settings.json"))).toBe(true);
 });

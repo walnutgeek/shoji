@@ -38,6 +38,17 @@ export class AgentPicker {
     popup(this.root, true);
   }
 
+  /**
+   * The box's entries again while open (an account check came in, ticket 28): the rows are drawn
+   * anew if the same entries are listed; otherwise it stays as it was opened.
+   */
+  refresh(choices: readonly AgentChoice[]): void {
+    const now = this.now;
+    if (!now || choices.map((c) => c.name).join("\n") !== now.choices.map((c) => c.name).join("\n")) return;
+    now.choices = choices;
+    this.render();
+  }
+
   close(): void {
     if (!this.now) return;
     this.now = null;

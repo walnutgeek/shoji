@@ -111,6 +111,16 @@ export class NameTaken extends Error {
   }
 }
 
+export interface ExecOptions {
+  cwd?: string;
+  /** Seconds before it (and all it started) is ended; a timeout is a result (`code` null), not an error. */
+  timeoutS?: number;
+  /** Through the box's login, interactive shell, as `RunOptions.loginShell` (its rc output may come first). */
+  loginShell?: boolean;
+  /** Set for this program on top of the box's environment, as `RunOptions.env`. Never logged. */
+  env?: Record<string, string>;
+}
+
 export interface ExecResult {
   /** Null when a signal ended it. */
   code: number | null;
@@ -231,7 +241,7 @@ export interface BoxRuntime {
   /** A terminal's screen as text, plus `lines` of history above it; live or finished. */
   read(address: TerminalAddress, lines?: number): Promise<string>;
   /** Run one program on the box without a terminal (60 s at most by default). */
-  exec(argv: string[], options?: { cwd?: string; timeoutS?: number }): Promise<ExecResult>;
+  exec(argv: string[], options?: ExecOptions): Promise<ExecResult>;
   /** The box's home directory (the hc core's `$HOME`), asked once per runtime. */
   home(): Promise<string>;
   /** A text file on the box (absolute path); null when there is none. Other failures (no permission) throw. */

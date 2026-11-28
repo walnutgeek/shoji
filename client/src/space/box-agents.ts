@@ -67,7 +67,7 @@ export class BoxAgents implements AgentStarter {
 
   /** What the window may see of them: never a command or env. Null until first read. */
   choices(): AgentChoice[] | null {
-    return this.text === undefined ? null : this.entries().map(choiceOf);
+    return this.text === undefined ? null : this.entries().map((e) => choiceOf(e));
   }
 
   /** What is wrong with the box's file (or reading it), for the sidebar; null when nothing. */
@@ -79,6 +79,15 @@ export class BoxAgents implements AgentStarter {
     await this.ready;
     const entry = this.entries().find((e) => e.name === name);
     return entry ? startOf(entry, await this.rt.home(), this.programs) : null;
+  }
+
+  /** How each claude entry starts, for its account checks (ticket 28). */
+  async claudeStarts(): Promise<{ name: string; start: AgentStart }[]> {
+    await this.ready;
+    const home = await this.rt.home();
+    return this.entries()
+      .filter((e) => e.kind === "claude")
+      .map((e) => ({ name: e.name, start: startOf(e, home, this.programs) }));
   }
 
   /** Each change of the entries or the problem; returns an unsubscribe. */

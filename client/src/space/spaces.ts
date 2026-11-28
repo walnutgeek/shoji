@@ -38,6 +38,8 @@ export interface TileView {
   program: string | null;
   /** The tile whose terminal started this one's (an agent's sub-agent, dev server, ...), in any space; null for none. */
   parent: string | null;
+  /** An agent tile of an entry other than its space's (`TerminalTile.entry`); absent otherwise. */
+  entry?: string;
 }
 
 /** A terminal in the box's unplaced list: in no space, and with no parent in one. */
@@ -344,7 +346,8 @@ export class BoxSpaces {
     const t = await this.rt.run({ argv: start?.argv, env: start?.env, cwd: space.dir, size: opts.size, loginShell: true });
     this.learn(t);
     const id = opts.id ?? this.newId();
-    const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false }, opts.after)).catch(async (e) => {
+    const other = type === "agent" && entry !== spaceEntry(space) ? { entry: entry! } : {};
+    const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false, ...other }, opts.after)).catch(async (e) => {
       await this.end(t.address);
       throw e;
     });

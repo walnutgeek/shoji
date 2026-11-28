@@ -70,6 +70,12 @@ export interface TerminalTile extends TileBase {
   type: TerminalTileType;
   /** Box-relative terminal address (`t7`). */
   terminal: string;
+  /**
+   * An agent tile started from an entry other than its space's own (the picker's choice): that
+   * entry's name, for its usage badge (ticket 28). Absent: the space's entry. Older clients keep it
+   * (tiles are copied whole), so no schema change.
+   */
+  entry?: string;
 }
 
 /** A tile showing the gateway's viewer page for the space's project (ticket 12): no terminal behind it. */

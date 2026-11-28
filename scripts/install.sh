@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install shoji on a machine: binary to ~/.local/bin (plus `show` symlink), the pinned hc beside it
 # (HC_VERSION in mise.toml, via scripts/install-hc.sh), kit skill for claude and pi, claude's
-# status hooks (merged into ~/.claude/settings.json beside the hooks already there; see
+# status hooks (merged into ~/.claude/settings.json beside the hooks already there, and into the
+# CLAUDE_CONFIG_DIR of each claude entry in the box's ~/.config/shoji/box.json; see
 # src/claude-hooks.ts) and pi's status extension (~/.pi/agent/extensions/shoji-status.ts; see
 # src/pi-extension.ts).
 # Usage: scripts/install.sh <ssh-host|local>
@@ -41,7 +42,9 @@ if [[ "$os" == Darwin ]]; then
 fi
 put skills/shoji-kit/SKILL.md '~/.claude/skills/shoji-kit/SKILL.md'
 put skills/shoji-kit/SKILL.md '~/.agents/skills/shoji-kit/SKILL.md'
-# Writes ~/.local/share/shoji/claude-status.sh; a rerun doesn't duplicate the hooks.
+# Writes ~/.local/share/shoji/claude-status.sh and hooks it into ~/.claude/settings.json and each
+# claude entry's CLAUDE_CONFIG_DIR in ~/.config/shoji/box.json (if there is one); a rerun doesn't
+# duplicate the hooks. After adding an entry with its own dir, run this again.
 run '~/.local/bin/shoji install-claude-hooks'
 # Writes ~/.pi/agent/extensions/shoji-status.ts (or under $PI_CODING_AGENT_DIR); pi loads it at startup.
 run '~/.local/bin/shoji install-pi-extension'

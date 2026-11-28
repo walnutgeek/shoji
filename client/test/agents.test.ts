@@ -1,9 +1,20 @@
 // Agent entries (ticket 27): a box's `~/.config/shoji/box.json`, what a box offers without one,
 // and how an entry starts. Pure: no hc, DOM or Electron.
 import { describe, expect, test } from "vitest";
-import { agentRow, choiceOf, detectedEntries, DETECTED_KINDS, expandHome, isUnknownAgent, offeredEntries, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
+import { agentRow, choiceOf, tileEntry, detectedEntries, DETECTED_KINDS, expandHome, isUnknownAgent, offeredEntries, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
 
 const programs = { claude: ["claude"], pi: ["pi"] };
+
+describe("tileEntry: the entry an agent tile runs", () => {
+  test("its own when the picker chose one, else its space's; none for a shell or viewer tile, or an agent tile in a shell space without one", () => {
+    expect(tileEntry({ type: "agent" }, { agent: "ultra" })).toBe("ultra");
+    expect(tileEntry({ type: "agent", entry: "claude" }, { agent: "ultra" })).toBe("claude");
+    expect(tileEntry({ type: "agent", entry: "claude" }, { agent: "shell" })).toBe("claude");
+    expect(tileEntry({ type: "agent" }, { agent: "shell" })).toBeNull();
+    expect(tileEntry({ type: "shell" }, { agent: "ultra" })).toBeNull();
+    expect(tileEntry({ type: "viewer" }, { agent: "ultra" })).toBeNull();
+  });
+});
 
 describe("parsing box.json", () => {
   test("the ticket's example: names, kinds, commands, env and notes", () => {
@@ -135,7 +146,8 @@ describe("starting an entry", () => {
 describe("what the window sees of an entry, and its picker row", () => {
   test("a choice has the name, kind and note, never the command or env", () => {
     const e: AgentEntry = { name: "ultra", kind: "claude", command: ["c"], env: { TOKEN: "secret" }, note: "renews 12 Dec" };
-    expect(choiceOf(e)).toEqual({ name: "ultra", kind: "claude", note: "renews 12 Dec" });
+    expect(choiceOf(e)).toEqual({ name: "ultra", kind: "claude", note: "renews 12 Dec", account: null });
+    expect(choiceOf({ ...e, kind: "pi" })).toEqual({ name: "ultra", kind: "pi", note: "renews 12 Dec" });
   });
 
   test("a space's agent is unknown when the box's entries are known and don't list it; shell never is", () => {
@@ -148,7 +160,12 @@ describe("what the window sees of an entry, and its picker row", () => {
   });
 
   test("a row: the name, the kind when it isn't the name, and the note", () => {
-    expect(agentRow({ name: "claude", kind: "claude", note: null })).toEqual({ name: "claude", kind: null, details: [] });
-    expect(agentRow({ name: "ultra", kind: "claude", note: "renews 12 Dec" })).toEqual({ name: "ultra", kind: "claude", details: ["renews 12 Dec"] });
+    expect(agentRow({ name: "pi", kind: "pi", note: null })).toEqual({ name: "pi", kind: null, details: [] });
+    expect(agentRow({ name: "aider", kind: "other", note: "mine" })).toEqual({ name: "aider", kind: "other", details: ["mine"] });
+    // A claude entry: its account line first (ticket 28), then the note.
+    expect(agentRow({ name: "claude", kind: "claude", note: null, account: null })).toEqual({ name: "claude", kind: null, details: ["checking account…"] });
+    const now = new Date(2026, 10, 27, 12, 0).getTime();
+    const account = { at: now, auth: { loggedIn: true, email: "u@example.com", plan: "max_5x", loginEndsAt: new Date(2026, 11, 13, 12).getTime() }, usage: [{ label: "Current session", short: "5h", percent: 17, resets: "8:40pm", main: true }] };
+    expect(agentRow({ name: "ultra", kind: "claude", note: "renews 12 Dec", account }, now)).toEqual({ name: "ultra", kind: "claude", details: ["max_5x · u@example.com · login ends 13 Dec · 5h 17%", "renews 12 Dec"] });
   });
 });

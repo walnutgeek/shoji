@@ -70,7 +70,8 @@ test("Ctrl+B ? lists A", async () => {
 test("in a shell space, Ctrl+B a opens the picker; Esc closes it and starts nothing", async () => {
   await prefix(page, "a");
   await expect(picker(page)).toBeVisible();
-  expect(await page.getByTestId("agent-picker-item").allTextContents()).toEqual(["cclaude", "ppi"]);
+  // A claude entry also shows its account (ticket 28): this stand-in has none it can tell, pi none at all.
+  expect(await page.getByTestId("agent-picker-item").allTextContents()).toEqual([expect.stringMatching(/^cclaude(checking account…|account unknown)$/), "ppi"]);
   await page.keyboard.press("Escape");
   await expect(picker(page)).toBeHidden();
   expect((await spaceOf("shelly")).tiles).toHaveLength(1);

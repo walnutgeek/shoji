@@ -27,7 +27,8 @@ import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { spaceEntry, spaceName } from "../space/doc";
-import { isUnknownAgent, type AgentChoice } from "../space/agents";
+import { isUnknownAgent, tileEntry, type AgentChoice } from "../space/agents";
+import { usageBadge } from "../space/claude-account";
 import { stripLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
@@ -61,6 +62,8 @@ interface TileParts {
 
 interface TermUi extends TileParts {
   kind: "terminal";
+  /** Its claude account's usage, only while a limit is above 80% (ticket 28). */
+  usage: HTMLElement;
   overlay: HTMLElement;
   term: Terminal;
   fit: FitAddon;
@@ -243,6 +246,7 @@ api.onState((state) => {
   if (!boxList.boxes.includes(state.box)) return;
   states.set(state.box, state);
   markEarly(state.box);
+  if (state.box === spaceBox && state.agents) agentPicker.refresh(state.agents);
   if (loaded.has(state.box)) render();
 });
 // A box's state arrives once it is reached (which may take retries). Reading it can still fail
@@ -723,6 +727,8 @@ function mount(box: string, tile: TileView): TermUi {
   const label = el("span", {});
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
+  const usage = el("span", { class: "usage-badge", "data-testid": "usage-badge" });
+  usage.hidden = true;
   const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
   const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
   const termEl = el("div", { class: "term" });
@@ -730,7 +736,7 @@ function mount(box: string, tile: TileView): TermUi {
   // A box that's down: its tiles can't attach until it's back.
   overlay.classList.toggle("shown", links.get(box)?.link === "reconnecting");
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), termEl);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, usage, status, foldBtn, close), termEl);
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
@@ -766,7 +772,7 @@ function mount(box: string, tile: TileView): TermUi {
   root.addEventListener("paste", mine(() => userTouch(tile.id)), true);
   root.addEventListener("wheel", mine(() => userTouch(tile.id)), { capture: true, passive: true });
 
-  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, overlay, term, fit, search, attached: false, ended: false };
+  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, usage, overlay, term, fit, search, attached: false, ended: false };
   tiles.set(key, t);
   window.shojiTerms[tile.id] = term;
   return t;
@@ -843,6 +849,7 @@ function update(box: string, tile: TileView, t: TileUi): void {
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
   renderTileStatus(tile, t);
+  renderUsage(box, tile, t);
   if (t.el.style.display !== "none") activate(tile, t);
 }
 
@@ -1085,6 +1092,8 @@ function openAgentPicker(): void {
   if (!choices.length) return hint(`${spaceBox} offers no agents: list some in its ~/.config/shoji/box.json`);
   if (!help.hidden) closeHelp();
   agentPicker.show(shownSpace, choices, spaceEntry(space));
+  // Its claude accounts are checked again unless checked in the last minute; the rows follow.
+  if (spaceBox) api.pickerOpened(spaceBox);
   if (viewerKeyboard) {
     viewerKeyboard = false;
     viewerApi.focus(null);
@@ -1144,6 +1153,17 @@ function renderTileStatus(tile: TileView, t: TileUi): void {
   t.agent.dataset.status = shown ?? "";
   t.agent.textContent = shown ?? "";
   t.agent.title = shown ? statusTitle(tile, shown) : "";
+}
+
+/** An agent tile's usage badge (ticket 28): its entry's highest limit, while one is above 80%. Never the email. */
+function renderUsage(box: string, tile: TileView, t: TermUi): void {
+  const state = states.get(box);
+  const space = state?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id));
+  const entry = space ? tileEntry(tile, space) : null;
+  const badge = usageBadge((entry && state?.agents?.find((c) => c.name === entry)?.account) || null);
+  t.usage.hidden = !badge;
+  t.usage.textContent = badge?.text ?? "";
+  t.usage.title = badge?.title ?? "";
 }
 
 /**
