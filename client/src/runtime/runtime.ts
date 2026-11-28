@@ -18,8 +18,9 @@ export interface RunOptions {
   size?: Size;
   /**
    * Start it through the box's login, interactive shell (`$SHELL -lic 'exec …'`), so a PATH set
-   * in the user's rc files applies; with no argv, the box's own shell as without it. The
-   * terminal's `argv` still reads as the program's own, and after `exec` its foreground is that
+   * in the user's rc files applies; with no argv, that shell itself, login and interactive (a
+   * shell tile; `loginArgv` in `login-shell.ts`). The terminal's `argv` still reads as the
+   * program's own (the shell alone for a shell tile), and after `exec` its foreground is that
    * program.
    */
   loginShell?: boolean;

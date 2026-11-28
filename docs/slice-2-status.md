@@ -64,7 +64,8 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
 - Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
-- Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are still hc's plain interactive shell: `$SHELL -l` made the keys e2e flaky on omarchy (systemd's OSC 3008 prompt hooks), cause not found.
+- Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are login shells too (`$SHELL -l -i`; bash only when a profile exists to read `.bashrc` through, else plain `bash -i`), so rc output still shows once. The keys e2e flake seen with `$SHELL -l` did not come back headless (10/10 keys, 5/5 full runs); it was with the display on and other windows open, not OSC 3008.
+- A box's doc is schema 2 only while it holds a shell space (ticket 21); older clients can't write it then. Removing the last shell space drops it back to 1. A client from now on that finds a newer schema says so under that box in the sidebar; older ones fail silently on writes.
 
 **Untested**
 - Real ssh drops and laptop sleep (only a fake ssh in tests).

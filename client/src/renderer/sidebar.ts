@@ -65,6 +65,7 @@ interface BoxUi {
   conn: HTMLElement;
   agg: HTMLElement;
   note: HTMLElement;
+  newer: HTMLElement;
   plus: HTMLButtonElement;
   count: HTMLElement;
   list: HTMLElement;
@@ -183,7 +184,10 @@ export class Sidebar {
     // While down, its statuses are stale: the note says what matters.
     ui.agg.hidden = down;
     ui.note.title = b.link?.problem ?? "";
-    ui.plus.hidden = b.collapsed || down;
+    // A doc saved by a newer Shoji: this client writes nothing to it (ticket 21), so it says why.
+    const newer = b.state?.newerDoc === true;
+    ui.newer.hidden = !newer;
+    ui.plus.hidden = b.collapsed || down || newer;
     ui.count.hidden = !b.collapsed;
     ui.count.textContent = `${spaces.length} space${spaces.length === 1 ? "" : "s"}`;
     ui.list.hidden = b.collapsed;
@@ -225,14 +229,16 @@ export class Sidebar {
     const unplacedList = el("ul", {});
     const unplaced = el("section", { class: "unplaced", "data-testid": "unplaced" }, unplacedTitle, unplacedList);
     unplaced.hidden = true;
-    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, list, unplaced);
+    const newer = el("div", { class: "newer", "data-testid": "box-newer-doc", role: "status" }, "This box's spaces were saved by a newer Shoji: update this client");
+    newer.hidden = true;
+    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, list, unplaced);
     chev.onclick = () => {
       const b = this.model.boxes.find((x) => x.box === box);
       if (b) this.host.boxes.setCollapsed(box, !b.collapsed);
     };
     plus.onclick = () => (this.formBox === box ? this.closeForm() : this.openForm(box));
     forget.onclick = () => void this.host.boxes.remove(box).catch((e: Error) => this.host.report(e));
-    const ui: BoxUi = { section, chev, conn, agg, note, plus, count, list, unplaced, unplacedTitle, unplacedList };
+    const ui: BoxUi = { section, chev, conn, agg, note, newer, plus, count, list, unplaced, unplacedTitle, unplacedList };
     this.boxUis.set(box, ui);
     return ui;
   }
