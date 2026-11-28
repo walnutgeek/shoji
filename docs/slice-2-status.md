@@ -1,6 +1,6 @@
 # Step 2 status: where we are
 
-Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box). Read this file first when you pick up step 2 or start step 3.
+Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box), `19–25` (from the second grill: clipboard, login shell, shell spaces, viewer comes back, agent width, small fixes, popups over the viewer) and `26` (trial 2, for you). Read this file first when you pick up step 2 or start step 3.
 
 ## What exists
 
@@ -62,6 +62,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
 - Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
 - Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
+- Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - claude and pi must be on the PATH of the hc core's environment, or agent tiles fail to start.
 
