@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, spaces, stopHc, typeInto } from "./app";
+import { appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, spaces, stopHc, typeInto, picker } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -52,7 +52,6 @@ test.afterAll(async () => {
 
 const spaceOf = async () => (await spaces(page)).find((s) => s.project === "proj")!;
 const tileText = (id: string) => screen(page, page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`)).catch(() => "");
-const picker = () => page.getByTestId("agent-picker");
 
 test("the new space form lists the box's entries, then shell", async () => {
   await openNewSpace(page);
@@ -70,7 +69,7 @@ test("a space of claude-ultra starts its command with its env, ~ expanded on the
 
 test("Ctrl+B A lists both entries, with the note; the plain one starts without the other's env", async () => {
   await prefix(page, "Shift+A");
-  await expect(picker()).toBeVisible();
+  await expect(picker(page)).toBeVisible();
   const items = page.getByTestId("agent-picker-item");
   expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("data-name")))).toEqual(["claude", "claude-ultra"]);
   await expect(items.nth(1)).toContainText("renews 12 Dec");
@@ -78,7 +77,7 @@ test("Ctrl+B A lists both entries, with the note; the plain one starts without t
   // It opens on the first entry other than the space's own.
   await expect(items.nth(0)).toHaveAttribute("data-selected", "true");
   await page.keyboard.press("Enter");
-  await expect(picker()).toBeHidden();
+  await expect(picker(page)).toBeHidden();
   await expect.poll(async () => (await spaceOf()).tiles.length).toBe(2);
   await expect.poll(async () => tileText((await spaceOf()).tiles[1]!.id), { timeout: 15_000 }).toContain("plain-claude cfg=[]");
 });

@@ -91,9 +91,9 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Real claude or pi inside Shoji end to end; the nudge waiting out a half-typed draft.
 
 **Code quality (judgement calls from the review)**
-- Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client).
+- Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client). The client's env rule is now one, `isHcVar` in `runtime/runtime.ts` (review of 27/28); the root's are still apart.
 - e2e helpers: `prefix`, `createSpace` and the hc stop are in `e2e/app.ts` now; `spaceOf` is still per spec (each reads its own box).
-- `client/src/renderer/main.ts` (~990 lines; the sidebar moved to `sidebar.ts` in ticket 18) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
+- `client/src/renderer/main.ts` (~1170 lines; the sidebar moved to `sidebar.ts` in ticket 18, the agent bits to `agent-ui.ts` and the picker to `picker.ts` in 27/28) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
 - `client/src/main/index.ts` knows hc details (path, `server stop`) that belong behind the adapter.
 - Two Linux CI flakes: the root viewer test's Chromium launch, and the window sizing in `e2e/agents.spec.ts`.
 

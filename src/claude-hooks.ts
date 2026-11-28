@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 // @ts-ignore -- text import, bundled into the binary
 import HOOK_SCRIPT from "./hooks/claude-status.sh" with { type: "text" };
+import { BOX_CONFIG_PATH, expandHome, jsonWhere, readJson } from "./box-json";
 
 /** Which claude hooks run ours, and with what matcher. The script maps each to a status. */
 const OUR_HOOKS: { event: string; matcher?: string }[] = [
@@ -62,12 +63,16 @@ export function mergeClaudeHooks(settings: unknown, hookPath: string): Json {
   return { ...base, hooks };
 }
 
+/** What installing did to one config dir: our hooks added, or they were there already. */
+export type HooksInstalled = "added" | "already";
+
 /**
  * Writes the hook script into `shojiHome` and merges our hooks into claude's settings
  * (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`). Writes are atomic, and a
- * symlinked settings file is written through. Returns what it did, for the installer to print.
+ * symlinked settings file is written through. Its errors name `settings.json` but never its dir
+ * or its text (a settings file can hold env values).
  */
-export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): string {
+export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): HooksInstalled {
   const env = opts.env ?? process.env;
   const hookPath = join(opts.shojiHome, "claude-status.sh");
   mkdirSync(opts.shojiHome, { recursive: true });
@@ -83,72 +88,90 @@ export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.Proce
   }
   let parsed: unknown = null;
   if (text !== null && text.trim()) {
-    try {
-      parsed = JSON.parse(text);
-    } catch (e) {
-      throw new Error(`${settingsPath} is not plain JSON (${(e as Error).message}); left it alone, add the hooks by hand`);
-    }
+    const r = readJson(text);
+    if (!r.ok) throw new Error(`settings.json is not plain JSON (${jsonWhere(r)}); left it alone, add the hooks by hand`);
+    parsed = r.value;
   }
   let merged: Json;
   try {
     merged = mergeClaudeHooks(parsed, hookPath);
   } catch (e) {
-    throw new Error(`${settingsPath}: ${(e as Error).message}; left it alone`);
+    throw new Error(`settings.json: ${(e as Error).message}; left it alone`);
   }
-  if (parsed !== null && JSON.stringify(merged) === JSON.stringify(parsed)) return `claude status hooks already in ${settingsPath}`;
+  if (parsed !== null && JSON.stringify(merged) === JSON.stringify(parsed)) return "already";
   mkdirSync(dirname(settingsPath), { recursive: true });
   atomicWrite(settingsPath, `${JSON.stringify(merged, null, 2)}\n`);
-  return `claude status hooks added to ${settingsPath} (hook: ${hookPath})`;
+  return "added";
+}
+
+/** A config dir to install into, and the box.json claude entries that use it. */
+export interface ClaudeConfigDir {
+  dir: string;
+  names: string[];
 }
 
 /**
  * The `CLAUDE_CONFIG_DIR` of each claude entry in the box's `~/.config/shoji/box.json` (ticket
- * 27's agent entries), `~` and `~/…` expanded to `home`, each once, in file order. Such an entry
- * doesn't read `~/.claude/settings.json`, so the hooks go into its own dir too. No file: none. A
- * file that isn't JSON or has no list: none, and what is wrong (the client names the same in its
- * sidebar). Entries are read leniently: one that isn't a claude entry with that variable is skipped.
+ * 27's agent entries), `~` and `~/…` expanded to `home`, each once, in file order, with the
+ * entries that name it. Such an entry doesn't read `~/.claude/settings.json`, so the hooks go into
+ * its own dir too. `defaultNames`: the claude entries without one. No file: none. A file that isn't
+ * JSON or has no list: none, and what is wrong (the client names the same in its sidebar), never
+ * the file's text. Entries are read leniently: one that isn't a claude entry is skipped.
  */
-export function boxClaudeConfigDirs(home: string): { dirs: string[]; problem: string | null } {
-  const path = join(home, ".config", "shoji", "box.json");
-  if (!existsSync(path)) return { dirs: [], problem: null };
-  let v: unknown;
-  try {
-    v = JSON.parse(readFileSync(path, "utf8"));
-  } catch (e) {
-    return { dirs: [], problem: `${path} is not valid JSON (${(e as Error).message})` };
-  }
-  if (!isObject(v) || (v.agents !== undefined && !Array.isArray(v.agents))) return { dirs: [], problem: `${path}: expected an object with an agents list` };
-  const dirs: string[] = [];
+export function boxClaudeConfigDirs(home: string): { dirs: ClaudeConfigDir[]; defaultNames: string[]; problem: string | null } {
+  const path = join(home, BOX_CONFIG_PATH);
+  const none = { dirs: [], defaultNames: [] };
+  if (!existsSync(path)) return { ...none, problem: null };
+  const r = readJson(readFileSync(path, "utf8"));
+  if (!r.ok) return { ...none, problem: `box.json is not valid JSON (${jsonWhere(r)})` };
+  const v = r.value;
+  if (!isObject(v) || (v.agents !== undefined && !Array.isArray(v.agents))) return { ...none, problem: "box.json: expected an object with an agents list" };
+  const dirs: ClaudeConfigDir[] = [];
+  const defaultNames: string[] = [];
   for (const a of (v.agents as unknown[] | undefined) ?? []) {
-    if (!isObject(a) || a.kind !== "claude" || !isObject(a.env)) continue;
-    const dir = a.env.CLAUDE_CONFIG_DIR;
-    if (typeof dir !== "string" || !dir) continue;
-    const full = dir === "~" ? home : dir.startsWith("~/") ? home + dir.slice(1) : dir;
-    if (!dirs.includes(full)) dirs.push(full);
+    if (!isObject(a) || a.kind !== "claude") continue;
+    const name = typeof a.name === "string" ? a.name : "?";
+    const dir = isObject(a.env) ? a.env.CLAUDE_CONFIG_DIR : undefined;
+    if (typeof dir !== "string" || !dir) {
+      defaultNames.push(name);
+      continue;
+    }
+    const full = expandHome(dir, home);
+    const known = dirs.find((d) => d.dir === full);
+    if (known) known.names.push(name);
+    else dirs.push({ dir: full, names: [name] });
   }
-  return { dirs, problem: null };
+  return { dirs, defaultNames, problem: null };
 }
 
 /**
  * `installClaudeHooks` for the default config dir (`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and
- * then for each one box.json's claude entries name (`boxClaudeConfigDirs`), each once. What it did
- * per dir, the dirs it couldn't change, and what is wrong with box.json, for the installer to print.
+ * then for each one box.json's claude entries name (`boxClaudeConfigDirs`), each once. What it
+ * says names entries (the default dir is `default` when no entry uses it), never a dir: one
+ * line for the installer to print, the dirs it couldn't change, and what is wrong with box.json.
  */
-export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): { done: string[]; problems: string[]; boxProblem: string | null } {
+export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): { summary: string; problems: string[]; boxProblem: string | null } {
   const env = opts.env ?? process.env;
   const home = env.HOME || homedir();
   const first = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const box = boxClaudeConfigDirs(home);
-  const done: string[] = [];
+  const sameAsFirst = box.dirs.find((d) => d.dir === first)?.names ?? [];
+  const targets: ClaudeConfigDir[] = [{ dir: first, names: [...box.defaultNames, ...sameAsFirst] }, ...box.dirs.filter((d) => d.dir !== first)];
+  const added: string[] = [];
+  const already: string[] = [];
   const problems: string[] = [];
-  for (const dir of [first, ...box.dirs.filter((d) => d !== first)]) {
+  for (const { dir, names } of targets) {
+    const label = names.length ? names.join(", ") : "default";
     try {
-      done.push(installClaudeHooks({ shojiHome: opts.shojiHome, env: { ...env, CLAUDE_CONFIG_DIR: dir } }));
+      (installClaudeHooks({ shojiHome: opts.shojiHome, env: { ...env, CLAUDE_CONFIG_DIR: dir } }) === "added" ? added : already).push(label);
     } catch (e) {
-      problems.push((e as Error).message);
+      problems.push(`${label}: ${(e as Error).message}`);
     }
   }
-  return { done, problems, boxProblem: box.problem && `${box.problem}; the hooks went into ${first} only` };
+  const parts = [added.length ? `installed for ${added.join(", ")}` : "", already.length ? `already in place for ${already.join(", ")}` : ""].filter(Boolean);
+  const n = targets.length;
+  const summary = parts.length ? `claude status hooks ${parts.join("; ")} (${n} config dir${n === 1 ? "" : "s"})` : "";
+  return { summary, problems, boxProblem: box.problem && `${box.problem}; the hooks went into the default config dir only` };
 }
 
 export function atomicWrite(path: string, content: string): void {

@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, agentKindOf, emptyDoc, isNewerDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, BASE_AGENTS, spaceEntry, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
+import { addSpace, addTile, emptyDoc, isNewerDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, BASE_AGENTS, spaceEntry, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -236,16 +236,6 @@ describe("terminals agents start, and the unplaced list", () => {
     // Already in a space (another client was first), or no such space: nothing changes.
     expect(placeUnplaced(out, "t9", "s2", { id: "again", type: "shell" })).toBe(out);
     expect(placeUnplaced(doc, "t9", "nope", { id: "m", type: "shell" })).toBe(doc);
-  });
-
-  test("an agent's program: claude or pi, by path too, also behind env", () => {
-    expect(agentKindOf(["claude", "--resume"])).toBe("claude");
-    expect(agentKindOf(["/home/u/.local/bin/pi"])).toBe("pi");
-    expect(agentKindOf(["env", "FOO=1", "-u", "BAR", "pi", "-p", "x"])).toBe("pi");
-    expect(agentKindOf(["env", "FOO=1", "claude"])).toBe("claude");
-    expect(agentKindOf(["sleep", "600"])).toBe(null);
-    expect(agentKindOf(["npm", "run", "dev"])).toBe(null);
-    expect(agentKindOf(null)).toBe(null);
   });
 });
 

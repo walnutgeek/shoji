@@ -27,6 +27,7 @@ import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
 import { findArgv, foundPrograms, loginArgv, startedProgram } from "../login-shell";
+import { retryableOnce } from "../../shared/once";
 
 interface HcTerminal {
   address: string;
@@ -57,10 +58,19 @@ const MAX_EVENT_LINE = 8 << 20;
 export class HcBoxRuntime implements BoxRuntime {
   private attachments = new Set<LiveAttachment>();
   private watchers = new Set<Watcher>();
-  /** The box's `$SHELL`, asked once (again only after a failed ask). */
-  private shell: Promise<string | null> | null = null;
-  /** The box's `$HOME`, asked once (again only after a failed ask). */
-  private homeDir: Promise<string> | null = null;
+  /** The box's `$SHELL` (the hc core's), or null when unset or not an absolute path: asked once (again only after a failed ask). */
+  private readonly shell = retryableOnce(async () => {
+    const r = await this.exec(["/bin/sh", "-c", 'printf %s "$SHELL"'], { timeoutS: 10 });
+    const shell = r.stdout.trim();
+    return r.code === 0 && shell.startsWith("/") ? shell : null;
+  });
+  /** The box's `$HOME`: asked once (again only after a failed ask). */
+  private readonly homeDir = retryableOnce(async () => {
+    const r = await this.exec(["/bin/sh", "-c", 'printf %s "$HOME"'], { timeoutS: 10 });
+    const home = r.stdout.trim();
+    if (r.code !== 0 || !home.startsWith("/")) throw new Error(`${this.box} has no usable $HOME`);
+    return home;
+  });
 
   constructor(
     readonly box: string,
@@ -108,7 +118,7 @@ export class HcBoxRuntime implements BoxRuntime {
   async run(options: RunOptions = {}): Promise<TerminalInfo> {
     const params: Record<string, unknown> = {};
     const conn = await this.line.ready();
-    const argv = options.loginShell ? loginArgv(await this.loginShell(conn), options.argv) : options.argv;
+    const argv = options.loginShell ? loginArgv(await this.shell.get(), options.argv) : options.argv;
     if (argv) params.argv = argv;
     if (options.cwd) params.cwd = options.cwd;
     if (options.name) params.name = options.name;
@@ -158,7 +168,7 @@ export class HcBoxRuntime implements BoxRuntime {
 
   async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
     const conn = await this.line.ready();
-    const params: Record<string, unknown> = { argv: options.loginShell ? (loginArgv(await this.loginShell(conn), argv) ?? argv) : argv };
+    const params: Record<string, unknown> = { argv: options.loginShell ? (loginArgv(await this.shell.get(), argv) ?? argv) : argv };
     if (options.cwd) params.cwd = options.cwd;
     if (options.timeoutS) params.timeout = options.timeoutS;
     if (options.env && Object.keys(options.env).length) params.env = options.env;
@@ -167,16 +177,7 @@ export class HcBoxRuntime implements BoxRuntime {
   }
 
   home(): Promise<string> {
-    this.homeDir ??= this.exec(["/bin/sh", "-c", 'printf %s "$HOME"'], { timeoutS: 10 }).then((r) => {
-      const home = r.stdout.trim();
-      if (r.code !== 0 || !home.startsWith("/")) throw new Error(`${this.box} has no usable $HOME`);
-      return home;
-    });
-    const asked = this.homeDir;
-    asked.catch(() => {
-      if (this.homeDir === asked) this.homeDir = null;
-    });
-    return asked;
+    return this.homeDir.get();
   }
 
   async readFile(path: string): Promise<string | null> {
@@ -191,8 +192,7 @@ export class HcBoxRuntime implements BoxRuntime {
 
   async findPrograms(programs: readonly string[]): Promise<string[]> {
     if (!programs.length) return [];
-    const conn = await this.line.ready();
-    const r = await this.exec(findArgv(await this.loginShell(conn), programs), { timeoutS: 20 });
+    const r = await this.exec(findArgv(await this.shell.get(), programs), { timeoutS: 20 });
     return foundPrograms(r.stdout, programs);
   }
 
@@ -242,21 +242,6 @@ export class HcBoxRuntime implements BoxRuntime {
       parent: typeof t.parent === "string" && t.parent ? this.qualify(t.parent) : null,
       argv: Array.isArray(t.argv) && t.argv.every((a) => typeof a === "string") ? startedProgram(t.argv as string[]) : null,
     };
-  }
-
-  /** The box's `$SHELL` (the hc core's), or null when unset or not an absolute path. */
-  private loginShell(conn: HcConnection): Promise<string | null> {
-    this.shell ??= conn
-      .call<{ code: number | null; stdout: string }>("machine.exec", { argv: ["/bin/sh", "-c", 'printf %s "$SHELL"'], timeout: 10 })
-      .then((r) => {
-        const shell = base64Text(r.stdout).trim();
-        return r.code === 0 && shell.startsWith("/") ? shell : null;
-      });
-    const asked = this.shell;
-    asked.catch(() => {
-      if (this.shell === asked) this.shell = null;
-    });
-    return asked;
   }
 
   private keepalive(conn: HcConnection): void {

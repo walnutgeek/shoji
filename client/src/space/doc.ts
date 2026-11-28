@@ -15,6 +15,8 @@
 
 /** The hc doc name. */
 export const DOC_NAME = "shoji";
+/** A space with no agent of its own (ticket 21): its `agent`. Never an entry name. */
+export const SHELL = "shell";
 /**
  * The newest schema this client knows. A doc is schema 1 unless a space's agent is something other
  * than `claude` or `pi`: a shell space (`agent: "shell"`, ticket 21) or another agent entry
@@ -30,7 +32,7 @@ export const SCHEMA = 2;
 const BASE_SCHEMA = 1;
 const SHELL_SPACE_SCHEMA = 2;
 
-/** The agent programs Shoji knows by name, for telling an agent's terminal from a shell's (`agentKindOf`). */
+/** The agent kinds whose programs Shoji knows by name (`claude`, `pi`): a space's agent before ticket 27. */
 export type AgentKind = "claude" | "pi";
 export const AGENT_KINDS: readonly AgentKind[] = ["claude", "pi"];
 /**
@@ -47,7 +49,7 @@ export const BASE_AGENTS: readonly string[] = ["claude", "pi"];
 
 /** The entry name a space's `a` key opens; null for a shell space. */
 export function spaceEntry(space: Pick<Space, "agent">): string | null {
-  return space.agent === "shell" ? null : space.agent;
+  return space.agent === SHELL ? null : space.agent;
 }
 
 /** A schema 1 client would keep the space: its agent is one of the names it knew. */
@@ -120,7 +122,7 @@ export interface BoxTerminal {
   /** The terminal it was started from (hc's `parent`, set once at start), box-relative; null for none. */
   parent: string | null;
   live: boolean;
-  /** It runs one of the agent kinds' programs, so it is an agent tile. */
+  /** It runs one of the box's agent entries (by its argv, `kindOfArgv`), so it is an agent tile. */
   agent: boolean;
   /**
    * Just started, perhaps by a client about to add it as a tile itself: not offered as unplaced yet.
@@ -261,22 +263,6 @@ export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, 
   if (!findSpace(doc, spaceId) || doc.spaces.some((s) => s.tiles.some((t) => isTerminalTile(t) && t.terminal === terminal))) return doc;
   const next = addTile(doc, spaceId, { ...tile, terminal, pinned: false }, after);
   return { ...next, unplaced: next.unplaced.filter((x) => x !== terminal) };
-}
-
-/** The agent kind whose program `argv` runs (by its basename, also behind `env`), else null. */
-export function agentKindOf(argv: readonly string[] | null): AgentKind | null {
-  if (!argv) return null;
-  let i = 0;
-  if (basename(argv[0] ?? "") === "env") {
-    i = 1;
-    while (i < argv.length && (argv[i]!.startsWith("-") || argv[i]!.includes("="))) i += argv[i] === "-u" || argv[i] === "-C" ? 2 : 1;
-  }
-  const program = basename(argv[i] ?? "");
-  return AGENT_KINDS.find((k) => k === program) ?? null;
-}
-
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** `t12` → 12, so terminals sort in the order they started; other shapes sort last. */

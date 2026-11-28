@@ -238,9 +238,9 @@ export class Sidebar {
     const unplacedList = el("ul", {});
     const unplaced = el("section", { class: "unplaced", "data-testid": "unplaced" }, unplacedTitle, unplacedList);
     unplaced.hidden = true;
-    const newer = el("div", { class: "newer", "data-testid": "box-newer-doc", role: "status" }, "This box's spaces were saved by a newer Shoji: update this client");
+    const newer = el("div", { class: "box-notice", "data-testid": "box-newer-doc", role: "status" }, "This box's spaces were saved by a newer Shoji: update this client");
     newer.hidden = true;
-    const agentsProblem = el("div", { class: "newer", "data-testid": "box-agents-problem", role: "status" });
+    const agentsProblem = el("div", { class: "box-notice", "data-testid": "box-agents-problem", role: "status" });
     agentsProblem.hidden = true;
     const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, agentsProblem, list, unplaced);
     chev.onclick = () => {

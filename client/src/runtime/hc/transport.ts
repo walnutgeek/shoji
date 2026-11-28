@@ -4,6 +4,7 @@
 // Node APIs only: this runs in Electron's main process.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
+import { isHcVar } from "../runtime";
 
 export type Transport =
   | {
@@ -81,7 +82,7 @@ export const REMOTE_HC = "~/.local/bin/herdr-core";
 export function isolatedEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) {
-    if (k.startsWith("HERDR_") || k.startsWith("HC_")) continue;
+    if (isHcVar(k)) continue;
     env[k] = v;
   }
   return { ...env, ...extra };

@@ -13,7 +13,7 @@ import { freeLocalPort } from "../src/runtime/connect";
 import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, inStrip } from "./app";
+import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, inStrip, picker } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -241,7 +241,7 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   // keys come to it, not the page; Esc closes it and the keyboard goes back to the viewer.
   await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "A", ["shift"]);
-  const pickerEl = page.getByTestId("agent-picker");
+  const pickerEl = picker(page);
   await expect(pickerEl).toBeVisible();
   const [p, v] = [(await pickerEl.boundingBox())!, (await body.boundingBox())!];
   const over = p.x < v.x + v.width && v.x < p.x + p.width && p.y < v.y + v.height && v.y < p.y + p.height;

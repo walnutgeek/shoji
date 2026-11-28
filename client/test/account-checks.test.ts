@@ -48,7 +48,7 @@ function fakeRuntime() {
 function fakeSource(entries: Record<string, AgentStart>) {
   const cbs = new Set<() => void>();
   const source: AccountSource & { set(e: Record<string, AgentStart>): void } = {
-    async claudeStarts() {
+    async claudeChecks() {
       return Object.entries(entries).map(([name, start]) => ({ name, start }));
     },
     onChange(cb) {
@@ -78,7 +78,7 @@ describe("account checks: schedule and order (fake runtime)", () => {
   const two = () =>
     fakeSource({
       claude: { argv: ["claude"], env: {} },
-      ultra: { argv: ["/opt/claude", "--x"], env: { CLAUDE_CONFIG_DIR: "/h/.claude-ultra" } },
+      ultra: { argv: ["/opt/claude"], env: { CLAUDE_CONFIG_DIR: "/h/.claude-ultra" } },
     });
 
   test("on connect each entry is checked, one at a time: auth status, then /usage when logged in, through the login shell with its env", async () => {
@@ -233,7 +233,16 @@ exit 2
     delete scratch.env.CLAUDE_CONFIG_DIR;
     writeFileSync(
       join(scratch.dir, ".config", "shoji", "box.json"),
-      JSON.stringify({ agents: [{ name: "claude", kind: "claude" }, { name: "ultra", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~/.claude-ultra" } }, { name: "pi", kind: "pi" }] }),
+      JSON.stringify({
+        agents: [
+          { name: "claude", kind: "claude" },
+          { name: "ultra", kind: "claude", env: { CLAUDE_CONFIG_DIR: "~/.claude-ultra" } },
+          { name: "pi", kind: "pi" },
+          // A wrapper command: checked with its `check`, not as `sh auth status`.
+          { name: "wrapped", kind: "claude", command: ["sh", "-c", "exec claude --wrapped"], check: ["claude"], env: { CLAUDE_CONFIG_DIR: "~/.claude-wrapped" } },
+          { name: "bare-wrapper", kind: "claude", command: ["sh", "-c", "exec claude"], env: { CLAUDE_CONFIG_DIR: "~/.claude-bare" } },
+        ],
+      }),
     );
     rt = await connectBox("local", { kind: "local", command: path, env: scratch.env });
   });
@@ -252,6 +261,11 @@ exit 2
     expect(accountLine(checks.reading("ultra"), now)).toMatch(/^max_20x · u@example\.com · week 91% \(resets .+1pm\)$/);
     expect(checks.reading("ultra")?.usage).toEqual([{ label: "Current week (all models)", short: "week", percent: 91, resets: "Nov 28, 1pm", main: true }]);
     expect(checks.reading("pi")).toBeNull();
+    await expect.poll(() => checks.reading("wrapped"), { timeout: 15_000 }).not.toBeNull();
+    expect(accountLine(checks.reading("wrapped"), now)).toMatch(/^max_20x · u@example\.com · /);
+    // Without `check`, a wrapper's program (sh) can't tell its account.
+    await expect.poll(() => checks.reading("bare-wrapper"), { timeout: 15_000 }).not.toBeNull();
+    expect(accountLine(checks.reading("bare-wrapper"), now)).toBe("account unknown");
     checks.close();
     agents.close();
   });

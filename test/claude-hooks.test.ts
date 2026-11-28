@@ -96,7 +96,7 @@ test("install-claude-hooks writes the hook script and merges the settings; a rer
   expect(JSON.parse(settings)).toEqual(mergeClaudeHooks(JSON.parse(readFileSync(FIXTURE, "utf8")), hook) as object);
   const again = await install(h);
   expect(again.code).toBe(0);
-  expect(again.out).toContain("already");
+  expect(again.out.trim()).toBe("claude status hooks already in place for default (1 config dir)");
   expect(readFileSync(join(h, ".claude", "settings.json"), "utf8")).toBe(settings);
   expect(readdirSync(join(h, ".claude"))).toEqual(["settings.json"]); // no temp file left
 });
@@ -126,7 +126,8 @@ test("install-claude-hooks leaves settings it can't read alone and says why", as
   const h = home('{"hooks": {"Stop": [ // a comment\n]}}');
   const r = await install(h);
   expect(r.code).not.toBe(0);
-  expect(r.err).toContain("settings.json");
+  expect(r.err).toContain("default: settings.json is not plain JSON (line 1, column 22)");
+  expect(r.err).not.toContain(h);
   expect(readFileSync(join(h, ".claude", "settings.json"), "utf8")).toBe('{"hooks": {"Stop": [ // a comment\n]}}');
 });
 
@@ -139,7 +140,7 @@ function boxJson(h: string, v: unknown): void {
 
 test("boxClaudeConfigDirs: each claude entry's CLAUDE_CONFIG_DIR, ~ expanded, once each; other kinds and entries without one are skipped", () => {
   const h = home();
-  expect(boxClaudeConfigDirs(h)).toEqual({ dirs: [], problem: null }); // no file
+  expect(boxClaudeConfigDirs(h)).toEqual({ dirs: [], defaultNames: [], problem: null }); // no file
   boxJson(h, {
     agents: [
       { name: "claude", kind: "claude" },
@@ -151,10 +152,18 @@ test("boxClaudeConfigDirs: each claude entry's CLAUDE_CONFIG_DIR, ~ expanded, on
       { name: "aider", kind: "other", command: ["aider"] },
     ],
   });
-  expect(boxClaudeConfigDirs(h)).toEqual({ dirs: [join(h, ".claude-ultra"), "/srv/claude-abs", h], problem: null });
+  expect(boxClaudeConfigDirs(h)).toEqual({
+    dirs: [
+      { dir: join(h, ".claude-ultra"), names: ["ultra", "again"] },
+      { dir: "/srv/claude-abs", names: ["abs"] },
+      { dir: h, names: ["bare"] },
+    ],
+    defaultNames: ["claude"],
+    problem: null,
+  });
   boxJson(h, "{ nope");
   expect(boxClaudeConfigDirs(h).dirs).toEqual([]);
-  expect(boxClaudeConfigDirs(h).problem).toContain("box.json");
+  expect(boxClaudeConfigDirs(h).problem).toBe("box.json is not valid JSON (line 1, column 3)");
   boxJson(h, { agents: "x" });
   expect(boxClaudeConfigDirs(h)).toMatchObject({ dirs: [] });
 });
@@ -166,10 +175,11 @@ test("install-claude-hooks also installs into every CLAUDE_CONFIG_DIR a claude e
   expect(r).toMatchObject({ code: 0, err: "" });
   const hook = join(h, ".local", "share", "shoji", "claude-status.sh");
   for (const dir of [".claude", ".claude-ultra"]) expect(JSON.parse(readFileSync(join(h, dir, "settings.json"), "utf8"))).toEqual(mergeClaudeHooks(null, hook) as object);
-  expect(r.out).toContain(join(h, ".claude-ultra", "settings.json"));
+  // Entry names and a count, never a config dir's path.
+  expect(r.out.trim()).toBe("claude status hooks installed for claude, ultra (2 config dirs)");
   const again = await install(h);
   expect(again.code).toBe(0);
-  expect(again.out.match(/already/g)).toHaveLength(2);
+  expect(again.out.trim()).toBe("claude status hooks already in place for claude, ultra (2 config dirs)");
 });
 
 test("install-claude-hooks: a bad box.json is reported, and ~/.claude still gets the hooks", async () => {
@@ -179,4 +189,30 @@ test("install-claude-hooks: a bad box.json is reported, and ~/.claude still gets
   expect(r.code).toBe(0);
   expect(r.err).toContain("box.json");
   expect(existsSync(join(h, ".claude", "settings.json"))).toBe(true);
+});
+
+test("install-claude-hooks never prints a box.json env value or a config dir, whatever is wrong with the file", async () => {
+  const secret = "sk-ant-TOPSECRET-123";
+  for (const text of [
+    `{"agents": [{"name": "x", "kind": "claude", "env": {"ANTHROPIC_API_KEY": "${secret}", "CLAUDE_CONFIG_DIR": "~/.c-x"}}`, // cut short
+    `{"agents": [{"name": "x", "kind": "claude", "env": {"ANTHROPIC_API_KEY": ${secret}}}]}`, // unquoted value
+    `{"agents": [{"name": "x", "kind": "claude", "env": {"ANTHROPIC_API_KEY": "${secret}", "CLAUDE_CONFIG_DIR": "~/.c-x"}}]}`, // fine
+  ]) {
+    const h = home();
+    boxJson(h, text);
+    mkdirSync(join(h, ".c-x"));
+    writeFileSync(join(h, ".c-x", "settings.json"), `{"env": {"TOKEN": "${secret}"}, oops}`);
+    const r = await install(h);
+    for (const out of [r.out, r.err]) {
+      expect(out).not.toContain(secret);
+      expect(out).not.toContain("TOPSECRET");
+      expect(out).not.toContain(".c-x");
+    }
+    expect(boxClaudeConfigDirs(h).problem ?? "").not.toContain("TOPSECRET");
+  }
+});
+
+test("src/box-json.ts and client/src/space/box-json.ts are the same but for the line naming the other", () => {
+  const body = (p: string) => readFileSync(join(import.meta.dir, "..", p), "utf8").split("\n").filter((l) => !l.startsWith("// A copy of"));
+  expect(body("client/src/space/box-json.ts")).toEqual(body("src/box-json.ts"));
 });

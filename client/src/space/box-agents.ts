@@ -4,7 +4,8 @@
 // finds when the file lists none. Detection runs once per connection. Built on the runtime
 // adapter only; the parsing and starting rules are `agents.ts`.
 import type { BoxRuntime } from "../runtime/runtime";
-import { BOX_CONFIG_PATH, choiceOf, DEFAULT_PROGRAMS, DETECTED_KINDS, detectedEntries, offeredEntries, parseBoxConfig, startOf, type AgentChoice, type AgentEntry, type AgentStart, type BoxConfig, type KindPrograms } from "./agents";
+import { retryableOnce } from "../shared/once";
+import { BOX_CONFIG_PATH, checkOf, choiceOf, DEFAULT_PROGRAMS, DETECTED_KINDS, detectedEntries, kindOfArgv, parseBoxConfig, startOf, type AgentChoice, type AgentEntry, type AgentStart, type BoxConfig, type EntryKind, type KindPrograms, type NamedStart } from "./agents";
 
 export interface BoxAgentsOptions {
   /** The program each kind runs when an entry gives none (`SHOJI_AGENTS`); default `claude`, `pi`. */
@@ -15,9 +16,12 @@ export interface BoxAgentsOptions {
   pollMs?: number;
 }
 
-/** Starts a space's or picker's entry by name; null when the box doesn't list it. What `BoxSpaces` needs. */
+/** What `BoxSpaces` needs of the box's entries. */
 export interface AgentStarter {
+  /** How a space's or the picker's entry starts, by name; null when the box doesn't list it. */
   start(name: string): Promise<AgentStart | null>;
+  /** The kind a terminal runs, from its argv (`kindOfArgv`); null: not an agent. */
+  kindOf(argv: readonly string[] | null): EntryKind | null;
 }
 
 export class BoxAgents implements AgentStarter {
@@ -25,8 +29,10 @@ export class BoxAgents implements AgentStarter {
   /** The file's text as last read (null: none); undefined before the first read. */
   private text: string | null | undefined = undefined;
   private readProblem: string | null = null;
-  /** This connection's detection; null until asked, and again after a reconnect. */
-  private detected: Promise<AgentEntry[]> | null = null;
+  /** This connection's detection: asked once, again after a reconnect or a failed ask. */
+  private readonly detected = retryableOnce(() => this.findKinds());
+  /** The box's home once known, for `kindOf`, which can't wait for it. */
+  private homeNow: string | null = null;
   private detectedNow: AgentEntry[] = [];
   private loading: Promise<void> | null = null;
   private changeCbs = new Set<() => void>();
@@ -48,7 +54,7 @@ export class BoxAgents implements AgentStarter {
     this.stopLink = rt.onLink((state) => {
       if (state !== "connected" || this.closed) return;
       // A new connection: what the box has may have changed while it was down.
-      this.detected = null;
+      this.detected.reset();
       void this.load();
     });
     this.timer = setInterval(() => {
@@ -62,7 +68,7 @@ export class BoxAgents implements AgentStarter {
 
   /** What the box offers now, in order (shell besides, always). */
   entries(): AgentEntry[] {
-    return offeredEntries(this.config, this.detectedNow);
+    return this.config.agents ?? this.detectedNow;
   }
 
   /** What the window may see of them: never a command or env. Null until first read. */
@@ -81,13 +87,19 @@ export class BoxAgents implements AgentStarter {
     return entry ? startOf(entry, await this.rt.home(), this.programs) : null;
   }
 
-  /** How each claude entry starts, for its account checks (ticket 28). */
-  async claudeStarts(): Promise<{ name: string; start: AgentStart }[]> {
+  /** How each claude entry's account is checked (ticket 28, `checkOf`): the argv before `auth status`, and its env. */
+  async claudeChecks(): Promise<NamedStart[]> {
     await this.ready;
     const home = await this.rt.home();
     return this.entries()
       .filter((e) => e.kind === "claude")
-      .map((e) => ({ name: e.name, start: startOf(e, home, this.programs) }));
+      .map((e) => ({ name: e.name, start: checkOf(e, home, this.programs) }));
+  }
+
+  kindOf(argv: readonly string[] | null): EntryKind | null {
+    const home = this.homeNow ?? "~";
+    const starts = this.entries().map((e) => ({ kind: e.kind, argv: startOf(e, home, this.programs).argv }));
+    return kindOfArgv(argv, [...starts, ...DETECTED_KINDS.map((k) => ({ kind: k, argv: this.programs[k] }))]);
   }
 
   /** Each change of the entries or the problem; returns an unsubscribe. */
@@ -113,7 +125,8 @@ export class BoxAgents implements AgentStarter {
     const before = this.snapshot();
     let text: string | null;
     try {
-      text = await this.rt.readFile(`${await this.rt.home()}/${BOX_CONFIG_PATH}`);
+      this.homeNow = await this.rt.home();
+      text = await this.rt.readFile(`${this.homeNow}/${BOX_CONFIG_PATH}`);
       this.readProblem = null;
     } catch (e) {
       // The line went (the next connect reads it again), or the file can't be read: no list.
@@ -130,14 +143,14 @@ export class BoxAgents implements AgentStarter {
 
   private detectOnce(): Promise<AgentEntry[]> {
     if (!this.detect) return Promise.resolve(detectedEntries(DETECTED_KINDS));
-    const program = (k: (typeof DETECTED_KINDS)[number]) => this.programs[k][0]!;
-    this.detected ??= this.rt.findPrograms(DETECTED_KINDS.map(program)).then((found) => detectedEntries(DETECTED_KINDS.filter((k) => found.includes(program(k)))));
-    const asked = this.detected;
     // A failed ask (the line dropped) is asked again next time.
-    return asked.catch(() => {
-      if (this.detected === asked) this.detected = null;
-      return this.detectedNow;
-    });
+    return this.detected.get().catch(() => this.detectedNow);
+  }
+
+  private async findKinds(): Promise<AgentEntry[]> {
+    const program = (k: (typeof DETECTED_KINDS)[number]) => this.programs[k][0]!;
+    const found = await this.rt.findPrograms(DETECTED_KINDS.map(program));
+    return detectedEntries(DETECTED_KINDS.filter((k) => found.includes(program(k))));
   }
 
   /** What subscribers see, to tell a real change from a re-read of the same. */

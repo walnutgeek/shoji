@@ -242,6 +242,8 @@ export const tile = (page: Page, id: string): Locator => page.locator(`${SHOWN_T
 export const anyTile = (page: Page, id: string): Locator => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
 /** A tile's item in the strip, by id. */
 export const inStrip = (page: Page, id: string): Locator => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
+/** The agent picker (Ctrl+B A). */
+export const picker = (page: Page): Locator => page.getByTestId("agent-picker");
 
 /** What the main process reports for each viewer tile's view (`Viewers.info`). */
 export interface ViewInfo {

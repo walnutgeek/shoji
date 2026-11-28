@@ -130,4 +130,27 @@ describe.skipIf("missing" in hc)("a box's agent entries", () => {
     await expect(spaces.createSpace({ dir: project, agent: "ultra" })).rejects.toThrow("unknown agent ultra");
     await spaces.removeSpace(s.id);
   });
+
+  test("a terminal placed by hand is an agent tile when it runs any of the box's entries: an other kind, a wrapper; else a shell tile", async () => {
+    write({
+      agents: [
+        { name: "aider", kind: "other", command: ["fake-agent", "--no-auto-commits"] },
+        { name: "wrapped", kind: "claude", command: ["sh", "-c", "exec sleep 601"] },
+      ],
+    });
+    const a = agents();
+    await a.ready;
+    const spaces = await BoxSpaces.open(rt, { entries: a, viewer: false, settleMs: 0 });
+    open.push(spaces);
+    const s = await spaces.createSpace({ dir: project, agent: "shell" });
+    const started = async (argv: string[]) => (await rt.run({ argv, cwd: project, loginShell: true })).address;
+    const aider = await started(["fake-agent", "--no-auto-commits", "x.py"]);
+    const wrapped = await started(["sh", "-c", "exec sleep 601"]);
+    const plain = await started(["sleep", "600"]);
+    await expect.poll(() => spaces.unplaced().length, { timeout: 5_000 }).toBe(3);
+    const types = [];
+    for (const t of [aider, wrapped, plain]) types.push((await spaces.placeTerminal(t, s.id)).type);
+    expect(types).toEqual(["agent", "agent", "shell"]);
+    await spaces.removeSpace(s.id);
+  });
 });

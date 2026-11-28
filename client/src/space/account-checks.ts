@@ -1,7 +1,7 @@
 // One box's claude accounts (ticket 28), kept current: each claude entry is checked when the line
 // comes up, every 10 minutes while it is up, and when the picker opens if its last check is over a
-// minute old. A check runs the entry's program as `<program> auth status` and, when logged in,
-// `<program> -p /usage`, on the box through its login shell with the entry's env (as the agent
+// minute old. A check runs `<check> auth status` and, when logged in, `<check> -p /usage`, where
+// `<check>` is the entry's `check` or else its program (`checkOf` in `agents.ts`), on the box through its login shell with the entry's env (as the agent
 // itself starts), one check at a time per box. `/usage` makes no model request (it reads the
 // plan's usage endpoint), but that endpoint is rate limited: hence the schedule. Built on the
 // runtime adapter only; reading the output is `claude-account.ts`.
@@ -9,12 +9,13 @@
 // A reading holds the account's email: it goes to the window for the picker, and nowhere else.
 // Nothing here logs a reading or a command's output.
 import type { BoxRuntime } from "../runtime/runtime";
-import type { AgentStart } from "./agents";
+import type { NamedStart } from "./agents";
 import { readingOf, type AccountReading } from "./claude-account";
 
-/** The box's claude entries and how each starts (`BoxAgents`). */
+/** The box's claude entries and how each is checked (`BoxAgents`). */
 export interface AccountSource {
-  claudeStarts(): Promise<{ name: string; start: AgentStart }[]>;
+  /** Each entry's check: the argv `auth status` and `-p /usage` follow, and the entry's env. */
+  claudeChecks(): Promise<NamedStart[]>;
   /** The entries changed; returns an unsubscribe. */
   onChange(cb: () => void): () => void;
 }
@@ -101,7 +102,7 @@ export class AccountChecks {
 
   private async names(): Promise<string[]> {
     try {
-      return (await this.source.claudeStarts()).map((s) => s.name);
+      return (await this.source.claudeChecks()).map((s) => s.name);
     } catch {
       return [];
     }
@@ -131,13 +132,13 @@ export class AccountChecks {
 
   private async check(name: string): Promise<void> {
     // Its start as of now: the file may have changed since it was queued.
-    const entry = (await this.source.claudeStarts().catch(() => [])).find((s) => s.name === name);
-    const program = entry?.start.argv[0];
-    if (!entry || !program) return;
+    const entry = (await this.source.claudeChecks().catch(() => [])).find((s) => s.name === name);
+    const check = entry?.start.argv;
+    if (!entry || !check?.length) return;
     const options = { loginShell: true, env: entry.start.env };
     // A failed exec: if the line dropped, the next connect checks again, so what was read stays;
     // anything else reads as unknown (no usage, or no account).
-    const run = (args: string[], timeoutS: number) => this.rt.exec([program, ...args], { ...options, timeoutS }).catch(() => (this.rt.link === "connected" ? null : undefined));
+    const run = (args: string[], timeoutS: number) => this.rt.exec([...check, ...args], { ...options, timeoutS }).catch(() => (this.rt.link === "connected" ? null : undefined));
     const auth = await run(["auth", "status"], AUTH_TIMEOUT_S);
     if (auth === undefined) return;
     const loggedIn = auth !== null && readingOf(0, auth, null).auth?.loggedIn === true;

@@ -138,9 +138,7 @@ class Box {
     this.agents = a;
     this.accounts = AccountChecks.open(rt, a);
     const tell = () => {
-      if (this.closed || !this.now) return;
-      const state = this.state(this.now);
-      for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+      if (!this.closed && this.now) this.broadcast(this.now);
     };
     a.onChange(tell);
     this.accounts.onChange(tell);
@@ -159,8 +157,7 @@ class Box {
       this.remember(s);
       s.onChange(() => {
         this.remember(s);
-        const state = this.state(s);
-        for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
+        this.broadcast(s);
         keepViewers();
       });
       return s;
@@ -179,6 +176,12 @@ class Box {
     if (this.closed || JSON.stringify(known) === JSON.stringify(prefs.known[this.name] ?? null)) return;
     prefs.known[this.name] = known;
     savePrefsNow();
+  }
+
+  /** Every watching window gets the box's state anew. */
+  private broadcast(s: BoxSpaces): void {
+    const state = this.state(s);
+    for (const w of watchers) if (!w.isDestroyed()) w.send("spaces:state", state);
   }
 
   state(s: BoxSpaces): BoxState {

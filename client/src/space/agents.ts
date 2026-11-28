@@ -8,7 +8,14 @@
 //       { "name": "claude-ultra", "kind": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-ultra" }, "note": "renews 12 Dec" },
 //       { "name": "aider", "kind": "other", "command": ["aider", "--no-auto-commits"] } ] }
 
+import { isHcVar } from "../runtime/runtime";
+import type { BoxState, TileView } from "../shared/api";
+import { expandHome, jsonWhere, readJson } from "./box-json";
 import { accountLine, type AccountReading } from "./claude-account";
+import { SHELL } from "./doc";
+
+export { BOX_CONFIG_PATH, expandHome } from "./box-json";
+export { SHELL } from "./doc";
 
 /** Which status integration applies: claude's hooks and its own OSC 7501, pi's extension, or none. */
 export type EntryKind = "claude" | "pi" | "other";
@@ -20,10 +27,6 @@ export type DetectedKind = (typeof DETECTED_KINDS)[number];
 export type KindPrograms = Record<DetectedKind, string[]>;
 export const DEFAULT_PROGRAMS: KindPrograms = { claude: ["claude"], pi: ["pi"] };
 
-/** Where the file is, under the box's home. */
-export const BOX_CONFIG_PATH = ".config/shoji/box.json";
-/** What a space runs when it has no agent: not an entry name. */
-export const SHELL = "shell";
 
 export interface AgentEntry {
   /** Unique on the box; what the picker, the sidebar and a space's doc call it. */
@@ -35,6 +38,11 @@ export interface AgentEntry {
   env: Record<string, string>;
   /** Free text shown in the picker. */
   note: string | null;
+  /**
+   * A claude entry's account check (ticket 28) runs `<check> auth status` and `<check> -p /usage`
+   * with the entry's env. Absent: its program (`checkOf`). Set it when `command` is a wrapper.
+   */
+  check?: string[];
 }
 
 /**
@@ -53,12 +61,10 @@ const NAME_RULE = "expected 1-32 of letters, digits, . _ -";
 /** Reads `box.json`'s text (null: no file). Any bad entry drops the whole list; every problem is named, never an env value. */
 export function parseBoxConfig(text: string | null): BoxConfig {
   if (text === null) return { agents: null, problem: null };
-  let v: unknown;
-  try {
-    v = JSON.parse(text);
-  } catch (e) {
-    return { agents: null, problem: `box.json is not valid JSON (${(e as Error).message})` };
-  }
+  // Where it goes wrong, never JSON.parse's message: that quotes the text, and an env value may be a secret.
+  const read = readJson(text);
+  if (!read.ok) return { agents: null, problem: `box.json is not valid JSON (${jsonWhere(read)})` };
+  const v = read.value;
   if (!isRecord(v)) return { agents: null, problem: "box.json: expected an object" };
   if (v.agents === undefined) return { agents: null, problem: null };
   if (!Array.isArray(v.agents)) return { agents: null, problem: "box.json: agents: expected a list" };
@@ -84,19 +90,24 @@ export function parseBoxConfig(text: string | null): BoxConfig {
       if (Array.isArray(raw.command) && raw.command.length > 0 && raw.command.every((a) => typeof a === "string" && a !== "")) command = raw.command as string[];
       else problems.push(`${where}: command: expected a non-empty list of strings`);
     } else if (kind === "other") problems.push(`${where}: kind other needs a command`);
+    const isArgv = (a: unknown): a is string[] => Array.isArray(a) && a.length > 0 && a.every((w) => typeof w === "string" && w !== "");
+    if (raw.check !== undefined && kind !== "claude") problems.push(`${where}: check: only a claude entry has an account check`);
+    else if (raw.check !== undefined && !isArgv(raw.check)) problems.push(`${where}: check: expected a non-empty list of strings`);
     const env: Record<string, string> = {};
     if (raw.env !== undefined) {
       if (!isRecord(raw.env)) problems.push(`${where}: env: expected an object`);
       else
         for (const [k, val] of Object.entries(raw.env)) {
           if (!VAR.test(k)) problems.push(`${where}: env: ${k} is not a variable name`);
-          else if (k.startsWith("HC_") || k.startsWith("HERDR_")) problems.push(`${where}: env: ${k} is hc's own`);
+          else if (isHcVar(k)) problems.push(`${where}: env: ${k} is hc's own`);
           else if (typeof val !== "string") problems.push(`${where}: env.${k}: expected a string`);
           else env[k] = val;
         }
     }
     if (raw.note !== undefined && typeof raw.note !== "string") problems.push(`${where}: note: expected a string`);
-    if (problems.length === before && kind) agents.push({ name, kind, command, env, note: typeof raw.note === "string" && raw.note ? raw.note : null });
+    if (problems.length === before && kind) {
+      agents.push({ name, kind, command, env, note: typeof raw.note === "string" && raw.note ? raw.note : null, ...(isArgv(raw.check) ? { check: raw.check } : {}) });
+    }
   });
   if (problems.length) return { agents: null, problem: problems.map((p) => `box.json: ${p}`).join("; ") };
   return { agents, problem: null };
@@ -107,29 +118,74 @@ export function detectedEntries(found: readonly string[]): AgentEntry[] {
   return DETECTED_KINDS.filter((k) => found.includes(k)).map((k) => ({ name: k, kind: k, command: null, env: {}, note: null }));
 }
 
-/** What the box offers: the file's list when it has a good one, else what was detected. Shell is always offered besides. */
-export function offeredEntries(config: BoxConfig, detected: AgentEntry[]): AgentEntry[] {
-  return config.agents ?? detected;
-}
-
-/** `~` or `~/…` at the start of a value is the box's home; anything else as it is. */
-export function expandHome(value: string, home: string): string {
-  if (value === "~") return home;
-  return value.startsWith("~/") ? home + value.slice(1) : value;
-}
-
 /** How an entry starts (through the login shell, by the adapter): its argv and the env for its process alone. */
 export interface AgentStart {
   argv: string[];
   env: Record<string, string>;
 }
 
+/** An entry's start, by the entry's name. */
+export interface NamedStart {
+  name: string;
+  start: AgentStart;
+}
+
 export function startOf(entry: AgentEntry, home: string, programs: KindPrograms): AgentStart {
   const argv = entry.command ?? (entry.kind === "other" ? [] : programs[entry.kind]);
-  return {
-    argv: argv.map((a) => expandHome(a, home)),
-    env: Object.fromEntries(Object.entries(entry.env).map(([k, v]) => [k, expandHome(v, home)])),
-  };
+  return { argv: argv.map((a) => expandHome(a, home)), env: envOf(entry, home) };
+}
+
+/**
+ * How a claude entry's account is checked (ticket 28): the argv that `auth status` and
+ * `-p /usage` follow, with the entry's env. Its `check` when given (a wrapper `command`, such as
+ * `sh -c …`, needs one), else its program: the command's first word, else the kind's program.
+ */
+export function checkOf(entry: AgentEntry, home: string, programs: KindPrograms): AgentStart {
+  const argv = entry.check ?? [startOf(entry, home, programs).argv[0] ?? "claude"];
+  return { argv: argv.map((a) => expandHome(a, home)), env: envOf(entry, home) };
+}
+
+function envOf(entry: AgentEntry, home: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(entry.env).map(([k, v]) => [k, expandHome(v, home)]));
+}
+
+/** What a terminal's argv is matched against to tell its kind: an entry's start, or a kind's program. */
+export interface KindStart {
+  kind: EntryKind;
+  argv: readonly string[];
+}
+
+/**
+ * The kind of agent a terminal runs, from the argv it was started with, for a terminal no entry
+ * was started for here (an agent's `hc run`, an unplaced one added by hand): the first of `starts`
+ * (the box's entries, then the kinds' programs) whose argv it is or begins with, the program
+ * compared by basename and behind `env`; else claude or pi by the program's name. Null: not an
+ * agent, so a shell tile. An `other` entry (aider) or a wrapper command (`sh -c …`) is found by its
+ * own start, so its tile is an agent tile wherever it is placed.
+ */
+export function kindOfArgv(argv: readonly string[] | null, starts: readonly KindStart[]): EntryKind | null {
+  if (!argv) return null;
+  const run = behindEnv(argv);
+  if (!run.length) return null;
+  for (const s of starts) {
+    const want = behindEnv(s.argv);
+    if (!want.length || want.length > run.length || basename(want[0]!) !== basename(run[0]!)) continue;
+    if (want.every((w, i) => i === 0 || w === run[i])) return s.kind;
+  }
+  const program = basename(run[0]!);
+  return DETECTED_KINDS.find((k) => DEFAULT_PROGRAMS[k][0] === program) ?? null;
+}
+
+/** `argv` past a leading `env [-u X] [-C dir] [VAR=…]`. */
+function behindEnv(argv: readonly string[]): readonly string[] {
+  if (basename(argv[0] ?? "") !== "env") return argv;
+  let i = 1;
+  while (i < argv.length && (argv[i]!.startsWith("-") || argv[i]!.includes("="))) i += argv[i] === "-u" || argv[i] === "-C" ? 2 : 1;
+  return argv.slice(i);
+}
+
+function basename(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** What the window learns of an entry: never its command or env. */
@@ -161,6 +217,13 @@ export function isUnknownAgent(space: { agent: string }, choices: readonly Agent
 export function tileEntry(tile: { type: string; entry?: string }, space: { agent: string }): string | null {
   if (tile.type !== "agent") return null;
   return tile.entry ?? (space.agent === SHELL ? null : space.agent);
+}
+
+/** The account reading of the entry a tile runs (`tileEntry`), from its box's state; null for none or not read yet. Never logged. */
+export function accountOfTile(state: Pick<BoxState, "spaces" | "agents"> | undefined, tile: TileView): AccountReading | null {
+  const space = state?.spaces.find((s) => s.tiles.some((t) => t.id === tile.id));
+  const entry = space ? tileEntry(tile, space) : null;
+  return (entry && state?.agents?.find((c) => c.name === entry)?.account) || null;
 }
 
 /** One row of the agent picker: the one place an entry becomes what the picker shows. */

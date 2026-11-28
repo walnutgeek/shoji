@@ -1,9 +1,33 @@
 // Agent entries (ticket 27): a box's `~/.config/shoji/box.json`, what a box offers without one,
 // and how an entry starts. Pure: no hc, DOM or Electron.
 import { describe, expect, test } from "vitest";
-import { agentRow, choiceOf, tileEntry, detectedEntries, DETECTED_KINDS, expandHome, isUnknownAgent, offeredEntries, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
+import { accountOfTile, agentRow, checkOf, choiceOf, tileEntry, detectedEntries, DETECTED_KINDS, expandHome, isUnknownAgent, kindOfArgv, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
+import type { SpaceView, TileView } from "../src/shared/api";
 
 const programs = { claude: ["claude"], pi: ["pi"] };
+
+describe("accountOfTile: the reading of the entry a tile runs", () => {
+  test("its own entry's, else its space's; none for a shell tile, an entry without one, or an unknown tile", () => {
+    const reading = (email: string) => ({ at: 1, auth: { loggedIn: true, email, plan: null, loginEndsAt: null }, usage: [] });
+    const tile = (id: string, type: TileView["type"], entry?: string) => ({ id, type, ...(entry ? { entry } : {}) }) as TileView;
+    const a = tile("a", "agent");
+    const b = tile("b", "agent", "plain");
+    const sh = tile("s", "shell");
+    const state = {
+      spaces: [{ id: "x", agent: "ultra", tiles: [a, b, sh] } as unknown as SpaceView],
+      agents: [
+        { name: "ultra", kind: "claude" as const, note: null, account: reading("u@example.com") },
+        { name: "plain", kind: "claude" as const, note: null, account: null },
+      ],
+    };
+    expect(accountOfTile(state, a)?.auth?.email).toBe("u@example.com");
+    expect(accountOfTile(state, b)).toBeNull();
+    expect(accountOfTile(state, sh)).toBeNull();
+    expect(accountOfTile(state, tile("gone", "agent"))).toBeNull();
+    expect(accountOfTile(undefined, a)).toBeNull();
+    expect(accountOfTile({ ...state, agents: null }, a)).toBeNull();
+  });
+});
 
 describe("tileEntry: the entry an agent tile runs", () => {
   test("its own when the picker chose one, else its space's; none for a shell or viewer tile, or an agent tile in a shell space without one", () => {
@@ -50,7 +74,8 @@ describe("parsing box.json", () => {
   test("invalid JSON is a problem, and nothing is listed", () => {
     const r = parseBoxConfig('{"agents": [');
     expect(r.agents).toBeNull();
-    expect(r.problem).toMatch(/^box\.json is not valid JSON/);
+    expect(r.problem).toBe("box.json is not valid JSON (line 1, column 13)");
+    expect(parseBoxConfig('{\n  "agents": [\n    {"name": "a",, }\n  ]\n}').problem).toBe("box.json is not valid JSON (line 3, column 18)");
     expect(parseBoxConfig("[1]").problem).toBe("box.json: expected an object");
     expect(parseBoxConfig('{"agents": {}}').problem).toBe("box.json: agents: expected a list");
   });
@@ -97,6 +122,34 @@ describe("parsing box.json", () => {
     expect(r.problem).toBe('box.json: "a": env.TOKEN: expected a string');
     expect(r.problem).not.toContain("hunter2");
   });
+
+  test("no message ever quotes a secret-looking env value, however the file is broken", () => {
+    const secret = "sk-ant-api03-TOPSECRET";
+    const good = `{"agents": [{"name": "a", "kind": "claude", "env": {"ANTHROPIC_API_KEY": "${secret}"}}]}`;
+    for (const text of [
+      good.slice(0, -2), // cut short after the value
+      good.replace(`"${secret}"`, secret), // the value unquoted: JSON.parse's own message would quote it
+      good.replace(`"${secret}"`, `"${secret}\\u00"`), // a bad escape inside it
+      good.replace(`"${secret}"`, `"${secret}" "x"`),
+      good.replace('"kind": "claude"', '"kind": "codex"'),
+      good.replace("ANTHROPIC_API_KEY", "HC_SECRET"),
+      good.replace('"env"', '"check": [], "env"'),
+      `{"agents": [{"name": "${secret}", "kind": "claude"}]}`.replace(secret, "x".repeat(40)), // a long name: shown, but no env
+    ]) {
+      const r = parseBoxConfig(text);
+      expect(r.problem).not.toBeNull();
+      expect(r.problem).not.toContain("TOPSECRET");
+    }
+    expect(parseBoxConfig(good).problem).toBeNull();
+  });
+
+  test("check: a claude entry's own argv for its account check", () => {
+    expect(parseBoxConfig(JSON.stringify({ agents: [{ name: "w", kind: "claude", command: ["sh", "-c", "exec claude"], check: ["~/bin/claude"] }] })).agents).toEqual([
+      { name: "w", kind: "claude", command: ["sh", "-c", "exec claude"], env: {}, note: null, check: ["~/bin/claude"] },
+    ]);
+    expect(parseBoxConfig(JSON.stringify({ agents: [{ name: "p", kind: "pi", check: ["pi"] }] })).problem).toBe('box.json: "p": check: only a claude entry has an account check');
+    expect(parseBoxConfig(JSON.stringify({ agents: [{ name: "c", kind: "claude", check: [] }] })).problem).toBe('box.json: "c": check: expected a non-empty list of strings');
+  });
 });
 
 describe("what a box offers", () => {
@@ -110,13 +163,6 @@ describe("what a box offers", () => {
     expect(detectedEntries([])).toEqual([]);
   });
 
-  test("the file's list when it has one, else what was detected", () => {
-    const listed: AgentEntry[] = [{ name: "ultra", kind: "claude", command: null, env: {}, note: null }];
-    const detected = detectedEntries(["claude"]);
-    expect(offeredEntries({ agents: listed, problem: null }, detected)).toBe(listed);
-    expect(offeredEntries({ agents: null, problem: null }, detected)).toBe(detected);
-    expect(offeredEntries({ agents: null, problem: "box.json is not valid JSON" }, detected)).toBe(detected);
-  });
 });
 
 describe("starting an entry", () => {
@@ -135,11 +181,53 @@ describe("starting an entry", () => {
     });
   });
 
+  test("an account check: its `check`, else its program (the command's first word, else the kind's), with its env", () => {
+    const env = { CLAUDE_CONFIG_DIR: "~/.claude-ultra" };
+    const entry = (more: Partial<AgentEntry>): AgentEntry => ({ name: "c", kind: "claude", command: null, env, note: null, ...more });
+    const expanded = { CLAUDE_CONFIG_DIR: "/home/u/.claude-ultra" };
+    expect(checkOf(entry({}), home, programs)).toEqual({ argv: ["claude"], env: expanded });
+    expect(checkOf(entry({ command: ["~/bin/claude", "--model", "opus"] }), home, programs)).toEqual({ argv: ["/home/u/bin/claude"], env: expanded });
+    // A wrapper is checked with its `check`, so its account is still known.
+    expect(checkOf(entry({ command: ["sh", "-c", "exec claude --x"], check: ["~/.local/bin/claude"] }), home, programs)).toEqual({ argv: ["/home/u/.local/bin/claude"], env: expanded });
+  });
+
   test("~ expands only at the start of a value, as `~` or `~/…`", () => {
     expect(expandHome("~", "/h")).toBe("/h");
     expect(expandHome("~/a", "/h")).toBe("/h/a");
     expect(expandHome("~bob/a", "/h")).toBe("~bob/a");
     expect(expandHome("/a/~", "/h")).toBe("/a/~");
+  });
+});
+
+describe("the kind a terminal runs, from its argv (a tile placed without an entry)", () => {
+  const starts = [
+    { kind: "claude" as const, argv: ["claude"] },
+    { kind: "claude" as const, argv: ["sh", "-c", "exec claude --wrapped"] },
+    { kind: "other" as const, argv: ["aider", "--no-auto-commits"] },
+    { kind: "pi" as const, argv: ["/opt/pi/bin/pi"] },
+  ];
+
+  test("an entry's start, the program by basename, with more arguments after it, also behind env", () => {
+    expect(kindOfArgv(["claude", "--resume"], starts)).toBe("claude");
+    expect(kindOfArgv(["/home/u/.local/bin/claude"], starts)).toBe("claude");
+    expect(kindOfArgv(["aider", "--no-auto-commits", "x.py"], starts)).toBe("other");
+    expect(kindOfArgv(["/usr/bin/aider", "--no-auto-commits"], starts)).toBe("other");
+    expect(kindOfArgv(["sh", "-c", "exec claude --wrapped"], starts)).toBe("claude");
+    expect(kindOfArgv(["pi", "-p", "x"], starts)).toBe("pi");
+    expect(kindOfArgv(["env", "FOO=1", "-u", "BAR", "aider", "--no-auto-commits"], starts)).toBe("other");
+    expect(kindOfArgv(["env", "FOO=1", "claude"], [])).toBe("claude");
+  });
+
+  test("not an entry's: claude or pi by name still are; anything else is a shell tile", () => {
+    expect(kindOfArgv(["/home/u/.local/bin/pi"], [])).toBe("pi");
+    expect(kindOfArgv(["claude"], [{ kind: "other", argv: ["aider"] }])).toBe("claude");
+    expect(kindOfArgv(["aider"], starts)).toBeNull(); // without the entry's own arguments
+    expect(kindOfArgv(["sh", "-c", "echo hi"], starts)).toBeNull();
+    expect(kindOfArgv(["sh"], starts)).toBeNull();
+    expect(kindOfArgv(["sleep", "600"], starts)).toBeNull();
+    expect(kindOfArgv(["npm", "run", "dev"], starts)).toBeNull();
+    expect(kindOfArgv(null, starts)).toBeNull();
+    expect(kindOfArgv([], starts)).toBeNull();
   });
 });
 

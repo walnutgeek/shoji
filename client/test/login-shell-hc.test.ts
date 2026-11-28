@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime } from "../src/runtime/runtime";
-import { agentKindOf } from "../src/space/doc";
+import { kindOfArgv } from "../src/space/agents";
 import { programOf } from "../src/space/label";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, scratchHc } from "./hc";
@@ -66,7 +66,7 @@ describe.skipIf("missing" in hc).each(PROFILES)("terminals start through the box
     expect(t.state).toBe("live");
     // hc keeps the start argv (`/bin/bash -lic 'exec pi …'`); the adapter gives the program's.
     expect(t.argv).toEqual(["pi", "--say", "it's here"]);
-    expect(agentKindOf(t.argv)).toBe("pi");
+    expect(kindOfArgv(t.argv, [])).toBe("pi");
     // After `exec` the shell is gone: the terminal's own process, and its foreground, is pi.
     await expect.poll(async () => (await rt.get(tile.address!))?.foreground, { timeout: 5_000 }).toEqual({ pid: t.pid, name: "pi" });
     expect(programOf(await rt.get(tile.address!))).toBe("pi");

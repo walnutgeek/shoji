@@ -7,8 +7,8 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, AGENT_KINDS, agentKindOf, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceEntry, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
-import type { AgentStart } from "./agents";
+import { addSpace, addTile, AGENT_KINDS, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceEntry, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import { kindOfArgv, type AgentStart } from "./agents";
 import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
@@ -114,7 +114,10 @@ export class BoxSpaces {
     options: SpacesOptions,
   ) {
     const programs = { ...DEFAULT_AGENTS, ...options.agents };
-    this.entries = options.entries ?? { start: async (name) => (AGENT_KINDS.find((k) => k === name) ? { argv: programs[name as AgentKind], env: {} } : null) };
+    this.entries = options.entries ?? {
+      start: async (name) => (AGENT_KINDS.find((k) => k === name) ? { argv: programs[name as AgentKind], env: {} } : null),
+      kindOf: (argv) => kindOfArgv(argv, AGENT_KINDS.map((kind) => ({ kind, argv: programs[kind] }))),
+    };
     this.newId = options.newId ?? (() => randomUUID().slice(0, 8));
     this.settleMs = options.settleMs ?? 3000;
     this.withViewer = options.viewer ?? true;
@@ -203,7 +206,8 @@ export class BoxSpaces {
     const info = this.terminals.get(address) ?? (await this.rt.get(address));
     if (!info) throw new Error(`no terminal ${terminal} on the box`);
     const id = opts.id ?? this.newId();
-    const type = agentKindOf(info.argv) ? "agent" : "shell";
+    // An agent tile when it runs one of the box's entries (any kind, wrappers too), else a shell tile.
+    const type = this.entries.kindOf(info.argv) ? "agent" : "shell";
     const doc = await this.update((d) => placeUnplaced(d, this.relative(address), spaceId, { id, type }, opts.after));
     const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
     if (!tile) throw new Error(`${terminal} is already in a space`);
@@ -403,7 +407,7 @@ export class BoxSpaces {
         terminal: this.relative(t.address),
         parent: t.parent ? this.relative(t.parent) : null,
         live: t.state === "live",
-        agent: agentKindOf(t.argv) !== null,
+        agent: this.entries.kindOf(t.argv) !== null,
         settling: this.settling.has(t.address),
       }));
   }

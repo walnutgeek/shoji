@@ -1,6 +1,14 @@
 // The runtime adapter: everything layout and UI code may know about terminals on a box.
 // No hc protocol type appears here (ADR 0001); src/runtime/hc/ is one implementation behind it.
 
+/**
+ * hc's own variables, and herdr's (a herdr pane hands its `HERDR_*` to every child): never passed
+ * on to hc or to a program Shoji starts, and never set by an agent entry. The one rule for both.
+ */
+export function isHcVar(name: string): boolean {
+  return name.startsWith("HC_") || name.startsWith("HERDR_");
+}
+
 /** A box-qualified terminal address, `box/t7`, so more boxes per window need no migration. */
 export type TerminalAddress = string;
 

@@ -499,7 +499,7 @@ async function main() {
   if (cmd === "install-claude-hooks") {
     // Into ~/.claude (or $CLAUDE_CONFIG_DIR), and each CLAUDE_CONFIG_DIR of a claude entry in ~/.config/shoji/box.json.
     const r = installAllClaudeHooks({ shojiHome: HOME });
-    for (const line of r.done) console.log(line);
+    if (r.summary) console.log(r.summary);
     if (r.boxProblem) console.error(`warning: ${r.boxProblem}`);
     if (r.problems.length) throw new Exit(1, r.problems.join("\n"));
     return;

@@ -1,7 +1,7 @@
 // The boxes one client is connected to (ticket 18), and the window's state across them. Pure: no
 // Electron, DOM or hc. Each box keeps its own connection, doc, gateway and per-client layout; a
 // space belongs to one box, so spaces and tiles are addressed by box and id (`refKey`).
-import type { Space, SpaceAgent } from "./doc";
+import { SHELL, type Space, type SpaceAgent } from "./doc";
 
 /** The box a client reaches when nothing else is asked for: hc on this machine. */
 export const DEFAULT_BOX = "local";
@@ -110,7 +110,7 @@ export function parsePrefs(raw: unknown): ClientPrefs {
  * then shell): its last choice there while still offered, else the first entry.
  */
 export function defaultAgent(remembered: SpaceAgent | undefined, offered: readonly SpaceAgent[]): SpaceAgent {
-  return remembered && offered.includes(remembered) ? remembered : (offered[0] ?? "shell");
+  return remembered && offered.includes(remembered) ? remembered : (offered[0] ?? SHELL);
 }
 
 /** The directory holding `dir`, with a trailing `/` so completion carries on from it. */

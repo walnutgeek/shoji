@@ -27,13 +27,13 @@ import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { spaceEntry, spaceName } from "../space/doc";
-import { isUnknownAgent, tileEntry, type AgentChoice } from "../space/agents";
-import { usageBadge } from "../space/claude-account";
+import { accountOfTile, isUnknownAgent } from "../space/agents";
 import { stripLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { takeCopies } from "./clipboard";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
+import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
 import { AgentPicker } from "./picker";
 import { el, Sidebar, statusText } from "./sidebar";
 
@@ -170,20 +170,7 @@ const loading = new Set<string>();
 const linkBanner = document.getElementById("link")!;
 const spaceWait = el("div", { class: "reconnecting", "data-testid": "space-reconnecting", "aria-live": "polite" }, el("span", {}, ""));
 main.append(spaceWait);
-// A space whose agent entry its box no longer lists (ticket 27) still opens; with no agent tile
-// left, this stands where one would be.
-const agentMissing = el("div", { class: "reconnecting", "data-testid": "unknown-agent" }, el("span", {}, ""));
-main.append(agentMissing);
-
-/** A box's agent entries (names, kinds, notes); null until its first state, or until it has read them. */
-function choicesOf(box: string | null): AgentChoice[] | null {
-  return box ? (states.get(box)?.agents ?? null) : null;
-}
-
-/** What the bar and the placeholder call the shown space's agent: its entry name, or "unknown agent <name>". */
-function agentLabel(s: SpaceView, box: string | null): string {
-  return isUnknownAgent(s, choicesOf(box)) ? `unknown agent ${s.agent}` : s.agent;
-}
+const agentMissing = new AgentMissing(main);
 function showLink(l: BoxLink): void {
   if (!boxList.boxes.includes(l.box)) return;
   links.set(l.box, l);
@@ -213,9 +200,7 @@ function renderBanner(): void {
   const waiting = space && spaceBox && !states.has(spaceBox) ? spaceBox : null;
   spaceWait.classList.toggle("shown", waiting !== null);
   if (waiting) spaceWait.firstElementChild!.textContent = `${down(waiting) ? "Reconnecting" : "Connecting"} to ${waiting}…`;
-  const missing = !waiting && space && !space.tiles.some((t) => t.type === "agent") && isUnknownAgent(space, choicesOf(spaceBox)) ? space : null;
-  agentMissing.classList.toggle("shown", missing !== null);
-  if (missing) agentMissing.firstElementChild!.textContent = `unknown agent ${missing.agent}: it isn't in ${spaceBox}'s box.json any more (Ctrl+B A picks another)`;
+  agentMissing.render(waiting ? null : space, spaceBox, choicesOf(states, spaceBox));
 }
 
 function takeList(list: BoxList): void {
@@ -313,7 +298,7 @@ function render(): void {
   for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
   document.title = shown ? `Shoji — ${box} · ${spaceName(shown)}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
-  const barKey = shown ? `${key}\n${shown.name ?? ""}\n${agentLabel(shown, box)}` : "";
+  const barKey = shown ? `${key}\n${shown.name ?? ""}\n${agentLabel(shown, choicesOf(states, box))}` : "";
   if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown, box);
   barFor = barKey;
   // A space shown before its box's layouts were read (known from an earlier run) takes its saved layout once they are.
@@ -680,7 +665,7 @@ function userTouch(id: string): void {
 function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
   if (!space || !spaceBox) return hint("No space yet: create one first");
   if (type === "agent" && !agent && !spaceEntry(space)) return openAgentPicker();
-  if (type === "agent" && !agent && isUnknownAgent(space, choicesOf(spaceBox))) return hint(`unknown agent ${space.agent}: pick another (Ctrl+B A)`);
+  if (type === "agent" && !agent && isUnknownAgent(space, choicesOf(states, spaceBox))) return hint(`unknown agent ${space.agent}: pick another (Ctrl+B A)`);
   const id = crypto.randomUUID().slice(0, 8);
   origins[id] = "user";
   const opts = { id, after: layout.focus ?? undefined };
@@ -696,7 +681,7 @@ function renderBar(space: SpaceView | null, box: string | null): void {
     const add = el("button", { "data-testid": "add-shell" }, "+ shell");
     add.onclick = () => newTile("shell");
     const named = space.name ? [el("strong", {}, space.name), el("span", {}, space.project)] : [el("strong", {}, space.project)];
-    bar.replaceChildren(...named, el("span", {}, `${agentLabel(space, box)} · ${space.dir}`), add);
+    bar.replaceChildren(...named, el("span", {}, `${agentLabel(space, choicesOf(states, box))} · ${space.dir}`), add);
     return;
   }
   bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
@@ -849,7 +834,7 @@ function update(box: string, tile: TileView, t: TileUi): void {
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
   renderTileStatus(tile, t);
-  renderUsage(box, tile, t);
+  renderUsage(t.usage, accountOfTile(state, tile));
   if (t.el.style.display !== "none") activate(tile, t);
 }
 
@@ -1087,7 +1072,7 @@ const agentPicker = new AgentPicker(document.getElementById("picker")!, {
 /** Opens the picker over the tiles for the shown space; the keyboard comes to this page, as for the help. */
 function openAgentPicker(): void {
   if (!space || !shownSpace) return hint("No space yet: create one first");
-  const choices = choicesOf(spaceBox);
+  const choices = choicesOf(states, spaceBox);
   if (!choices) return hint(`Still reading ${spaceBox}'s agents`);
   if (!choices.length) return hint(`${spaceBox} offers no agents: list some in its ~/.config/shoji/box.json`);
   if (!help.hidden) closeHelp();
@@ -1153,17 +1138,6 @@ function renderTileStatus(tile: TileView, t: TileUi): void {
   t.agent.dataset.status = shown ?? "";
   t.agent.textContent = shown ?? "";
   t.agent.title = shown ? statusTitle(tile, shown) : "";
-}
-
-/** An agent tile's usage badge (ticket 28): its entry's highest limit, while one is above 80%. Never the email. */
-function renderUsage(box: string, tile: TileView, t: TermUi): void {
-  const state = states.get(box);
-  const space = state?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id));
-  const entry = space ? tileEntry(tile, space) : null;
-  const badge = usageBadge((entry && state?.agents?.find((c) => c.name === entry)?.account) || null);
-  t.usage.hidden = !badge;
-  t.usage.textContent = badge?.text ?? "";
-  t.usage.title = badge?.title ?? "";
 }
 
 /**

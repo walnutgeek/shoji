@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
-import { agentKindOf, DOC_NAME, parseDoc } from "../src/space/doc";
+import { DOC_NAME, parseDoc } from "../src/space/doc";
+import { kindOfArgv } from "../src/space/agents";
 import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
 
@@ -164,7 +165,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const shell = space.tiles[0]!;
     expect(shell.agentStatus).toBeNull();
     // The login shell, as for any shell tile: no program of an agent kind.
-    expect(agentKindOf((await rt.get(shell.address!))?.argv ?? null)).toBeNull();
+    expect(kindOfArgv((await rt.get(shell.address!))?.argv ?? null, [])).toBeNull();
     // A shell at its prompt closes without asking, as any shell tile.
     await expect.poll(async () => (await box.closeCheck(shell.id)).ask).toBe(false);
     const stored = (await rt.getDoc(DOC_NAME)).value as { schema: number };

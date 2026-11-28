@@ -8,6 +8,9 @@ import { agentRow, type AgentChoice } from "../space/agents";
 import { popup } from "./popups";
 import { el } from "./sidebar";
 
+/** How often an open picker redraws its rows (their age text is in minutes). */
+const AGE_TICK_MS = 30_000;
+
 export interface AgentPickerHooks {
   /** An entry (by name) was chosen for the space (key) the picker was opened for. */
   chosen(agent: string, space: string): void;
@@ -18,6 +21,8 @@ export interface AgentPickerHooks {
 export class AgentPicker {
   /** While open: its state over entry names, the entries, the space (key) it adds the tile to, and that space's own entry. */
   private now: { state: PickerState<string>; choices: readonly AgentChoice[]; space: string; own: string | null } | null = null;
+  /** While open: redraws the rows now and then, so an account line's "checked N min ago" keeps up. */
+  private tick: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -33,6 +38,7 @@ export class AgentPicker {
     const names = choices.map((c) => c.name);
     this.now = { state: openPicker(names, names.find((n) => n !== own)), choices, space, own };
     this.render();
+    if (this.tick === null) this.tick = setInterval(() => this.render(), AGE_TICK_MS);
     this.root.hidden = false;
     // Like the help: viewer views under it step aside.
     popup(this.root, true);
@@ -52,6 +58,8 @@ export class AgentPicker {
   close(): void {
     if (!this.now) return;
     this.now = null;
+    if (this.tick !== null) clearInterval(this.tick);
+    this.tick = null;
     this.root.hidden = true;
     popup(this.root, false);
     this.hooks.closed();
