@@ -28,6 +28,7 @@ import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { spaceName } from "../space/doc";
 import { stripLabel, tileLabel } from "../space/label";
 import type { BoxLink, BoxList, BoxState, ShojiApi, SpaceView, TileView } from "../shared/api";
+import { takeCopies } from "./clipboard";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -655,6 +656,7 @@ function mount(box: string, tile: TileView): TermUi {
   fit.fit();
   term.onData((data) => tileApi.input(key, data));
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
+  takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
   new ResizeObserver(() => fit.fit()).observe(termEl);
   close.onclick = () => void closeTile(key);
   foldBtn.onclick = () => userFold(tile.id);

@@ -35,6 +35,7 @@ import { parseLayout, type ClientLayout } from "../layout/engine";
 import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
+import { handleClipboard } from "./clipboard";
 
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
@@ -455,6 +456,7 @@ ipcMain.handle("tile:close", async (_e, key: string) => {
 ipcMain.on("tile:input", (_e, key: string, data: string) => attachments.get(key)?.input(data));
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => attachments.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => attachments.get(key)?.consumed(bytes));
+handleClipboard();
 
 void app.whenReady().then(() => {
   createWindow();
