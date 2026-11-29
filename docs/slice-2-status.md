@@ -1,6 +1,14 @@
 # Step 2 status: where we are
 
-Status: built (2026-11-25), in trial. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes: `.scratch/client-shell/issues/01–13` (done), `14` (the trial, for you), and `15–18` (fixes from the trial's first grill: `Ctrl+B` prefix, program in shell titles, stale gateway, multi-box), `19–25` (from the second grill: clipboard, login shell, shell spaces, viewer comes back, agent width, small fixes, popups over the viewer), `26` (trial 2, for you) and `27` (per-box config: the agents a box offers). Read this file first when you pick up step 2 or start step 3.
+Status: built (2026-11-25); trial 1 done (ticket 14, closed 2026-11-27); fixes 15–28 built and merged (2026-11-28); **trial 2 next (ticket 26, for you)**. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes, all in `.scratch/client-shell/issues/`:
+- `01–13`: the step 2 build.
+- `14`: trial 1 and its two grills (outcomes at the end of the file).
+- `15–18` (grill 1): `Ctrl+B` prefix, program in shell titles, stale gateway (build id), multi-box.
+- `19–25` (grill 2): OSC 52 clipboard, login-shell start, shell spaces and the `Ctrl+B A` picker, a review brings the viewer back, agent width cap, chevron/search/restore, popup snapshots.
+- `27–28` (grill 3): per-box `box.json` agent entries; claude account, plan, login end and usage in the picker.
+- `26`: trial 2's hand test plan, for you.
+
+Read this file first when you pick up step 2 or start step 3.
 
 ## What exists
 
@@ -86,9 +94,24 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are login shells too (`$SHELL -l -i`; bash only when a profile exists to read `.bashrc` through, else plain `bash -i`), so rc output still shows once. The keys e2e flake seen with `$SHELL -l` did not come back headless (10/10 keys, 5/5 full runs); it was with the display on and other windows open, not OSC 3008.
 - A box's doc is schema 2 only while a space's agent is neither `claude` nor `pi` (a shell space, ticket 21, or another agent entry, ticket 27); older clients can't write it then. Removing the last such space drops it back to 1. A client from now on that finds a newer schema says so under that box in the sidebar; older ones fail silently on writes. A schema 2 client from before ticket 27 shows a space of an entry it doesn't know as a shell space.
 
+- A plain artifact (no review) shown while a box's gateway feed is down is missed (it would only badge). A review still pending at client start reopens a closed viewer once per run (the seen list isn't saved).
+- Two agent entries with the same command can't be told apart by argv, so a re-placed tile's usage badge follows its space's entry.
+- A wrapper entry whose inner program is on PATH only through `.bashrc` isn't found; a wrapper needs `check` for account checks (README).
+- × forgets a box without asking, and leaves its layout file behind.
+- An OSC 52 copy from a tile in a space you aren't looking at still writes and shows the banner.
+- A plain-text question from claude or pi shows **done**, not blocked (grill 2, r12 revisited). If done gets missed in practice, make done more visible.
+- macOS: whether two `CLAUDE_CONFIG_DIR` logins stay separate in the Keychain is unchecked (ticket 26 has the check).
+
+**Step 3 backlog (each to be grilled first)**
+- Manual layout: drag a tile into another column or stack, resize column boundaries.
+- A settings menu (client side; box side is `box.json`, ticket 27).
+- Whatever trial 2 (ticket 26) turns up.
+
 **Untested**
 - Real ssh drops and laptop sleep (only a fake ssh in tests).
 - Real claude or pi inside Shoji end to end; the nudge waiting out a half-typed draft.
+- The restored window position (ticket 24) only in unit tests; e2e resizes every window.
+- One `client/test/spaces.test.ts` close-check test failed once and passed on rerun (seen in the 27/28 review fixes).
 
 **Code quality (judgement calls from the review)**
 - Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client). The client's env rule is now one, `isHcVar` in `runtime/runtime.ts` (review of 27/28); the root's are still apart.
@@ -99,7 +122,11 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 
 ## How to continue
 
-- **During the trial:** follow ticket 14. Write down every time you reopen herdr, and why; that list becomes step 3 (DESIGN.md build order).
+- **During the trial:** follow ticket 26 (ticket 14 is closed). Write down every time you reopen herdr, and why; that list becomes step 3 (DESIGN.md build order).
+- **This box (omarchy, `local`)** has a `~/.config/shoji/box.json` (2026-11-28): entries `claude`, `claude-ultra` (`CLAUDE_CONFIG_DIR=~/.claude-ultra`) and `pi`. Run `scripts/install.sh local` so `~/.claude-ultra` gets the status hooks too (not done yet).
+- **Install on every machine before** making a shell space or a non-default agent entry: older clients stop saving a schema 2 doc.
+- **Run e2e headless:** `cd client && env -u DISPLAY -u WAYLAND_DISPLAY bun run test:e2e` (63 pass at `5312905`). With the display on (Hyprland, 1.5x), other Electron windows cause random sizing and focus failures, and two specs fail on scaling.
+- **How the last rounds were built:** a grill per batch of trial notes (rounds of numbered questions with a recommendation each), tickets written from the outcome, then one subagent per ticket in its own git worktree, merged one by one, then a two-axis review (standards, spec) and one fix pass. Worktree agents may start from an older commit: tell them to `git merge --ff-only main` first.
 - **Safety rules for agents working here** (they held through all 13 tickets):
   - Run every herdr-core call in a scratch environment (temp HOME/XDG, `scratchHc` in `client/test/hc.ts`).
   - Strip `HERDR_*`/`HC_*` from child environments, and never install into the real HOME.
