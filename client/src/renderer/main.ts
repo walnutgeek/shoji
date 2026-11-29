@@ -740,6 +740,16 @@ function mount(box: string, tile: TileView): TermUi {
   }
   fit.fit();
   term.onData((data) => tileApi.input(key, data));
+  // Shift+Enter: xterm sends a plain \r, the same as Enter, so agents submit. ESC CR is what
+  // Claude Code and pi read as a new line (what their terminal setup binds Shift+Enter to).
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return true;
+    if (e.type === "keydown") {
+      e.preventDefault(); // no keypress after it, which xterm would send as \r
+      tileApi.input(key, "\x1b\r");
+    }
+    return false;
+  });
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
   new ResizeObserver(() => fit.fit()).observe(termEl);

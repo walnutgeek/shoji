@@ -125,6 +125,14 @@ test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Esca
   expect(await screen(ids.s2)).not.toMatch(/002\s+(q|t|033|002)/);
 });
 
+test("Shift+Enter sends ESC CR, the new line agents read, not the plain CR of Enter", async () => {
+  await page.keyboard.type("stty -icanon -icrnl min 1; head -c 3 | od -An -c; stty icanon icrnl\n");
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => screen(ids.s2)).toMatch(/033\s+\\r\s+\\r\s*$/m);
+});
+
 test("prefix + / searches the focused terminal: the find bar selects the match, and nothing typed there reaches the shell", async () => {
   await page.keyboard.type("echo needle-$((6*7))\n");
   await expect.poll(() => screen(ids.s2)).toMatch(/^needle-42$/m);
