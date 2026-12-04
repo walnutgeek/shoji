@@ -39,7 +39,8 @@ Current week (Sonnet only): 3% used · resets Nov 28, 1pm (America/Los_Angeles)
 const NO_SESSION = `Current week (all models): 20% used · resets Dec 2, 9am (Europe/Berlin)\nCurrent week (Opus): 85% used · resets Dec 2, 9am (Europe/Berlin)\n`;
 
 // Friday, 27 Nov 2026, 9pm local.
-const NOW = new Date(2026, 10, 27, 21, 0).getTime();
+// Nov 27, 5:20pm in Los Angeles.
+const NOW = Date.UTC(2026, 10, 28, 1, 20);
 
 describe("parseAuthStatus", () => {
   test("logged in: email, plan tier, when the login ends", () => {
@@ -75,9 +76,9 @@ describe("parseAuthStatus", () => {
 describe("parseUsage", () => {
   test("each `<label>: <N>% used · resets <when>` line; the rest is ignored", () => {
     expect(parseUsage(USAGE)).toEqual([
-      { label: "Current session", short: "5h", percent: 17, resets: "Nov 27, 8:40pm", main: true },
-      { label: "Current week (all models)", short: "week", percent: 76, resets: "Nov 28, 1pm", main: true },
-      { label: "Current week (Sonnet only)", short: "Sonnet week", percent: 3, resets: "Nov 28, 1pm", main: false },
+      { label: "Current session", short: "5h", percent: 17, resets: "Nov 27, 8:40pm", zone: "America/Los_Angeles", main: true },
+      { label: "Current week (all models)", short: "week", percent: 76, resets: "Nov 28, 1pm", zone: "America/Los_Angeles", main: true },
+      { label: "Current week (Sonnet only)", short: "Sonnet week", percent: 3, resets: "Nov 28, 1pm", zone: "America/Los_Angeles", main: false },
     ]);
   });
 
@@ -90,8 +91,8 @@ describe("parseUsage", () => {
 
   test("a line without a reset, other separators, decimals", () => {
     expect(parseUsage("Current session: 4.5% used\nCurrent week (all models): 9% used - Resets Dec 1\n")).toEqual([
-      { label: "Current session", short: "5h", percent: 4.5, resets: null, main: true },
-      { label: "Current week (all models)", short: "week", percent: 9, resets: "Dec 1", main: true },
+      { label: "Current session", short: "5h", percent: 4.5, resets: null, zone: null, main: true },
+      { label: "Current week (all models)", short: "week", percent: 9, resets: "Dec 1", zone: null, main: true },
     ]);
   });
 
@@ -105,18 +106,18 @@ describe("parseUsage", () => {
 const reading = (auth: string, code: number | null, usage: string | null, at = NOW): AccountReading => readingOf(at, { code, stdout: auth }, usage === null ? null : { code: 0, stdout: usage });
 
 describe("accountLine: what the picker shows for an entry", () => {
-  test("plan, email, login end, the main limits, a reset beside one at 50% or more", () => {
-    expect(accountLine(reading(LOGGED_IN, 0, USAGE), NOW)).toBe("max_20x · someone@example.com · login ends 25 Dec · 5h 17% · week 76% (resets Sat 1pm)");
+  test("plan, email, the main limits named by the time left until they reset", () => {
+    expect(accountLine(reading(LOGGED_IN, 0, USAGE), NOW)).toBe("max_20x · someone@example.com · 3h 17% · week(20h) 76%");
   });
 
-  test("no session line; another limit shows only above 80%", () => {
-    expect(accountLine(reading(LOGGED_IN, 0, NO_SESSION), NOW)).toBe("max_20x · someone@example.com · login ends 25 Dec · week 20% · Opus week 85% (resets Wed 9am)");
+  test("no session line; another limit shows only above 80%; days and hours, in the reset's zone", () => {
+    expect(accountLine(reading(LOGGED_IN, 0, NO_SESSION), NOW)).toBe("max_20x · someone@example.com · week(4d7h) 20% · Opus week(4d7h) 85%");
   });
 
   test("logged out; unknown account; usage unknown; not checked yet", () => {
     expect(accountLine(reading(LOGGED_OUT, 1, null), NOW)).toBe("logged out");
     expect(accountLine(reading("garbage", 0, null), NOW)).toBe("account unknown");
-    expect(accountLine(reading(LOGGED_IN, 0, "garbage"), NOW)).toBe("max_20x · someone@example.com · login ends 25 Dec · usage unknown");
+    expect(accountLine(reading(LOGGED_IN, 0, "garbage"), NOW)).toBe("max_20x · someone@example.com · usage unknown");
     expect(accountLine(null, NOW)).toBe("checking account…");
   });
 
@@ -126,27 +127,45 @@ describe("accountLine: what the picker shows for an entry", () => {
     expect(accountLine(reading(LOGGED_OUT, 1, null, NOW - 3 * 3600_000), NOW)).toBe("logged out · checked 3 h ago");
   });
 
-  test("a reset far off shows its date; one in another form as said, without the zone", () => {
-    const far = "Current week (all models): 90% used · resets Dec 20, 1pm (UTC)\nCurrent session: 60% used · resets 8:40pm (UTC)\n";
-    expect(accountLine(reading('{"loggedIn": true}', 0, far), NOW)).toBe("week 90% (resets 20 Dec 1pm) · 5h 60% (resets 8:40pm)");
+  test("hours round to the nearest: 29 minutes left is 0h, 30 is 1h", () => {
+    const at = (time: string) => accountLine(reading('{"loggedIn": true}', 0, `Current session: 60% used · resets ${time} (UTC)\n`), NOW);
+    expect(at("1:49am")).toBe("0h 60%");
+    expect(at("1:50am")).toBe("1h 60%");
+    expect(at("4:20am")).toBe("3h 60%");
   });
 
-  test("a login that has ended", () => {
-    expect(accountLine(reading('{"loggedIn": true, "loginExpiresAt": "2026-11-01T12:00:00Z"}', 0, null), NOW)).toBe("login ended 1 Nov · usage unknown");
+  test("a time alone is the next one after the reading; a far date; a date alone is midnight", () => {
+    const usage = "Current session: 10% used · resets 1am (UTC)\nCurrent week (all models): 90% used · resets Dec 20, 1pm (UTC)\nCurrent week (Opus): 95% used · resets Dec 1 (UTC)\n";
+    expect(accountLine(reading('{"loggedIn": true}', 0, usage), NOW)).toBe("24h 10% · week(22d12h) 90% · Opus week(2d23h) 95%");
+  });
+
+  test("time left counts from now, not the reading; a reset already past is 0h", () => {
+    const usage = "Current session: 10% used · resets 3:20am (UTC)\n";
+    expect(accountLine(reading('{"loggedIn": true}', 0, usage, NOW - 60 * 60_000), NOW + 60 * 60_000)).toBe("1h 10% · checked 2 h ago");
+    expect(accountLine(reading('{"loggedIn": true}', 0, usage, NOW), NOW + 3 * 3600_000)).toBe("0h 10% · checked 3 h ago");
+  });
+
+  test("a reset it can't read, or none: named as before", () => {
+    const usage = "Current session: 4% used\nCurrent week (all models): 9% used · resets someday (UTC)\n";
+    expect(accountLine(reading('{"loggedIn": true}', 0, usage), NOW)).toBe("5h 4% · week 9%");
+  });
+
+  test("the login's end isn't shown", () => {
+    expect(accountLine(reading('{"loggedIn": true, "loginExpiresAt": "2026-11-01T12:00:00Z"}', 0, null), NOW)).toBe("usage unknown");
   });
 });
 
 describe("usageBadge: shown on an agent tile only above 80%", () => {
   test("none at or below 80%", () => {
-    expect(usageBadge(reading(LOGGED_IN, 0, USAGE))).toBeNull();
-    expect(usageBadge(reading(LOGGED_IN, 0, "Current week (all models): 80% used\n"))).toBeNull();
-    expect(usageBadge(null)).toBeNull();
-    expect(usageBadge(reading(LOGGED_OUT, 1, null))).toBeNull();
+    expect(usageBadge(reading(LOGGED_IN, 0, USAGE), NOW)).toBeNull();
+    expect(usageBadge(reading(LOGGED_IN, 0, "Current week (all models): 80% used\n"), NOW)).toBeNull();
+    expect(usageBadge(null, NOW)).toBeNull();
+    expect(usageBadge(reading(LOGGED_OUT, 1, null), NOW)).toBeNull();
   });
 
   test("the highest limit above 80%, of any kind; never the email", () => {
-    const b = usageBadge(reading(LOGGED_IN, 0, "Current session: 81% used · resets 8:40pm (UTC)\nCurrent week (Opus): 95% used · resets Dec 2, 9am (UTC)\n"));
-    expect(b).toEqual({ text: "Opus week 95%", title: "Opus week 95% used, resets Dec 2, 9am; 5h 81% used, resets 8:40pm" });
+    const b = usageBadge(reading(LOGGED_IN, 0, "Current session: 81% used · resets 4:20am (UTC)\nCurrent week (Opus): 95% used · resets Dec 2, 9am (UTC)\n"), NOW);
+    expect(b).toEqual({ text: "Opus week(4d8h) 95%", title: "Opus week(4d8h) 95% used; 3h 81% used" });
     expect(JSON.stringify(b)).not.toContain("@");
   });
 });

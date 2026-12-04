@@ -70,7 +70,7 @@ describe("account checks: schedule and order (fake runtime)", () => {
   let now: number;
   beforeEach(() => {
     vi.useFakeTimers();
-    now = new Date(2026, 10, 27, 12, 0).getTime();
+    now = Date.UTC(2026, 10, 27, 12, 0);
     vi.setSystemTime(now);
   });
   afterEach(() => vi.useRealTimers());
@@ -96,7 +96,7 @@ describe("account checks: schedule and order (fake runtime)", () => {
     calls[1]!.done(ok(USAGE));
     await flush();
     expect(checks.reading("claude")).toMatchObject({ at: now, auth: { email: "a@example.com" } });
-    expect(accountLine(checks.reading("claude"), now)).toBe("max_5x · a@example.com · 5h 17% · week 20%");
+    expect(accountLine(checks.reading("claude"), now)).toBe("max_5x · a@example.com · 9h 17% · week(1d1h) 20%");
     expect(changes).toHaveBeenCalledTimes(1);
     // Then the next entry, with its own program and env; logged out, so no /usage.
     expect(calls).toHaveLength(3);
@@ -258,8 +258,8 @@ exit 2
     await expect.poll(() => checks.reading("claude"), { timeout: 15_000 }).not.toBeNull();
     const now = Date.now();
     expect(accountLine(checks.reading("claude"), now)).toBe("logged out");
-    expect(accountLine(checks.reading("ultra"), now)).toMatch(/^max_20x · u@example\.com · week 91% \(resets .+1pm\)$/);
-    expect(checks.reading("ultra")?.usage).toEqual([{ label: "Current week (all models)", short: "week", percent: 91, resets: "Nov 28, 1pm", main: true }]);
+    expect(accountLine(checks.reading("ultra"), now)).toMatch(/^max_20x · u@example\.com · week\((\d+d)?\d+h\) 91%$/);
+    expect(checks.reading("ultra")?.usage).toEqual([{ label: "Current week (all models)", short: "week", percent: 91, resets: "Nov 28, 1pm", zone: "UTC", main: true }]);
     expect(checks.reading("pi")).toBeNull();
     await expect.poll(() => checks.reading("wrapped"), { timeout: 15_000 }).not.toBeNull();
     expect(accountLine(checks.reading("wrapped"), now)).toMatch(/^max_20x · u@example\.com · /);

@@ -78,7 +78,7 @@ test("each entry is checked on connect with its own env; /usage only for the one
   );
 });
 
-test("the picker shows each account: plan, email, login end, usage with its reset; logged out; the note after", async () => {
+test("the picker shows each account: plan, email, usage named by the time left; logged out; the note after", async () => {
   await createSpace(page, join(realpathSync(dir), "proj"), { agent: "claude-ultra" });
   await prefix(page, "Shift+A");
   await expect(picker(page)).toBeVisible();
@@ -86,7 +86,7 @@ test("the picker shows each account: plan, email, login end, usage with its rese
   const details = (i: number) => items.nth(i).getByTestId("agent-picker-detail").allTextContents();
   await expect.poll(() => details(0), { timeout: 15_000 }).toEqual(["logged out"]);
   const [line, note] = await details(1);
-  expect(line).toMatch(/^max_20x · ultra@example\.com · login ends 25 Dec · 5h 17% · week 91% \(resets .*1pm\)$/);
+  expect(line).toMatch(/^max_20x · ultra@example\.com · \d+h 17% · week\((\d+d)?\d+h\) 91%$/);
   expect(note).toBe("renews 12 Dec");
   await page.keyboard.press("Escape");
   await expect(picker(page)).toBeHidden();
@@ -95,8 +95,8 @@ test("the picker shows each account: plan, email, login end, usage with its rese
 test("an agent tile of the entry above 80% shows a usage badge; a tile of the other entry doesn't", async () => {
   const s = (await spaces(page)).find((x) => x.project === "proj")!;
   const ultra = page.locator(`${SHOWN_TILES}[data-tile-id="${s.tiles[0]!.id}"]`);
-  await expect(ultra.getByTestId("usage-badge")).toHaveText("week 91%");
-  await expect(ultra.getByTestId("usage-badge")).toHaveAttribute("title", "week 91% used, resets Nov 28, 1pm");
+  await expect(ultra.getByTestId("usage-badge")).toHaveText(/^week\((\d+d)?\d+h\) 91%$/);
+  await expect(ultra.getByTestId("usage-badge")).toHaveAttribute("title", /^week\((\d+d)?\d+h\) 91% used$/);
   await expect(ultra.getByTestId("usage-badge")).not.toHaveAttribute("title", /@/);
   await expect.poll(() => screen(page, ultra), { timeout: 15_000 }).toContain(`fake-claude-agent cfg=[${home}/.claude-ultra]`);
   // The picker's other entry (logged out): its tile has none.

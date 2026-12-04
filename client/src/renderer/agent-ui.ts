@@ -38,7 +38,7 @@ export class AgentMissing {
 
 /** An agent tile's usage badge: its entry's highest limit, while one is above 80% (`usageBadge`). Never the email. */
 export function renderUsage(badgeEl: HTMLElement, account: AccountReading | null): void {
-  const badge = usageBadge(account);
+  const badge = usageBadge(account, Date.now());
   badgeEl.hidden = !badge;
   badgeEl.textContent = badge?.text ?? "";
   badgeEl.title = badge?.title ?? "";

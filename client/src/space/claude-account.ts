@@ -25,6 +25,8 @@ export interface UsageLimit {
   percent: number;
   /** When it resets, as said, without the time zone in parentheses (`Nov 28, 1pm`); null when unsaid. */
   resets: string | null;
+  /** The time zone that was in parentheses (`America/Los_Angeles`); null when unsaid. */
+  zone: string | null;
   /** The session or the all-models week: always shown. Others (per model) only when high. */
   main: boolean;
 }
@@ -67,8 +69,9 @@ export function parseUsage(text: string): UsageLimit[] {
     const m = LIMIT.exec(line);
     if (!m) continue;
     const label = m[1]!;
+    const zone = m[3] ? (/\(([^)]*)\)\s*$/.exec(m[3])?.[1]?.trim() ?? null) || null : null;
     const resets = m[3] ? m[3].replace(/\s*\([^)]*\)\s*$/, "").trim() || null : null;
-    limits.push({ label, ...shortOf(label), percent: Number(m[2]), resets });
+    limits.push({ label, ...shortOf(label), percent: Number(m[2]), resets, zone });
   }
   return limits;
 }
@@ -91,14 +94,13 @@ export function readingOf(at: number, auth: Printed, usage: Printed | null): Acc
 
 /** A limit above this shows on its tile, and in the picker even when it isn't a main one. */
 export const HIGH_PERCENT = 80;
-/** A limit at or above this shows when it resets. */
-const RESETS_PERCENT = 50;
 /** A reading older than this says how old it is. */
 export const STALE_MS = 15 * 60_000;
 
 /**
- * The picker's line for a claude entry: `max_20x · <email> · login ends 25 Dec · 5h 17% · week 76%
- * (resets Sat 1pm)`, or `logged out`, `account unknown`, `usage unknown`, `checking account…`.
+ * The picker's line for a claude entry: `max_20x · <email> · 3h 17% · week(1d13h) 76%` (the time
+ * left until each limit resets, when said), or `logged out`, `account unknown`, `usage unknown`,
+ * `checking account…`.
  */
 export function accountLine(r: AccountReading | null, now: number): string {
   if (!r) return "checking account…";
@@ -108,45 +110,101 @@ export function accountLine(r: AccountReading | null, now: number): string {
   else {
     if (r.auth.plan) parts.push(r.auth.plan);
     if (r.auth.email) parts.push(r.auth.email);
-    if (r.auth.loginEndsAt !== null) parts.push(`login ${r.auth.loginEndsAt < now ? "ended" : "ends"} ${dayMonth(new Date(r.auth.loginEndsAt))}`);
     if (!r.usage.length) parts.push("usage unknown");
     for (const l of r.usage) {
       if (!l.main && l.percent <= HIGH_PERCENT) continue;
-      parts.push(`${l.short} ${l.percent}%${l.resets && l.percent >= RESETS_PERCENT ? ` (resets ${resetsShort(l.resets, now)})` : ""}`);
+      parts.push(`${limitName(l, r.at, now)} ${l.percent}%`);
     }
   }
   if (now - r.at > STALE_MS) parts.push(`checked ${age(now - r.at)} ago`);
   return parts.join(" · ");
 }
 
-/** The tile's badge: the highest limit above 80% (`week 86%`), with all such in its title; null when none. No email. */
-export function usageBadge(r: AccountReading | null): { text: string; title: string } | null {
+/** The tile's badge: the highest limit above 80%, named as in the picker (`week(1d13h) 86%`), with all such in its title; null when none. No email. */
+export function usageBadge(r: AccountReading | null, now: number): { text: string; title: string } | null {
   const high = (r?.auth?.loggedIn ? r.usage : []).filter((l) => l.percent > HIGH_PERCENT).sort((a, b) => b.percent - a.percent);
-  if (!high.length) return null;
-  return { text: `${high[0]!.short} ${high[0]!.percent}%`, title: high.map((l) => `${l.short} ${l.percent}% used${l.resets ? `, resets ${l.resets}` : ""}`).join("; ") };
+  if (!r || !high.length) return null;
+  const name = (l: UsageLimit) => `${limitName(l, r.at, now)} ${l.percent}%`;
+  return { text: name(high[0]!), title: high.map((l) => `${name(l)} used`).join("; ") };
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const RESET_DATE = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:\s*,?\s+(.+))?$/;
+const RESET_TIME = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
 
-/** `Nov 28, 1pm` as `Sat 1pm` within the coming week, else `28 Nov 1pm`; any other form as said. */
-function resetsShort(when: string, now: number): string {
-  const m = RESET_DATE.exec(when);
-  const month = m ? MONTHS.findIndex((x) => x.toLowerCase() === m[1]!.toLowerCase()) : -1;
-  if (!m || month < 0) return when;
-  const day = Number(m[2]);
-  const today = new Date(now);
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  // The year that puts it nearest to now (it's said without one).
-  const date = [-1, 0, 1].map((dy) => new Date(today.getFullYear() + dy, month, day)).sort((a, b) => Math.abs(a.getTime() - start) - Math.abs(b.getTime() - start))[0]!;
-  const time = m[3] ? ` ${m[3]}` : "";
-  const ahead = (date.getTime() - start) / 86_400_000;
-  return ahead >= 0 && ahead < 7 ? `${DAYS[date.getDay()]}${time}` : `${dayMonth(date)}${time}`;
+/**
+ * A limit as the picker names it, with the time left until it resets: the session as whole hours
+ * left (`3h`; 29 minutes is `0h`), a week as `week(1d13h)`. Without a reset it can read, as
+ * `5h`/`week`.
+ */
+function limitName(l: UsageLimit, at: number, now: number): string {
+  const when = l.resets ? resetsAt(l.resets, l.zone, at) : null;
+  if (when === null) return l.short;
+  const hours = Math.round(Math.max(0, when - now) / 3_600_000);
+  if (l.short === "5h") return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return `${l.short}(${days ? `${days}d` : ""}${hours % 24}h)`;
 }
 
-function dayMonth(d: Date): string {
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+/**
+ * When a limit resets (ms), from how claude says it: `Nov 28, 1pm`, `Dec 1` (midnight) or `8:40pm`
+ * (the next one after the reading), as a wall time in `zone` (else this machine's). A date comes
+ * without a year: the one nearest the reading. Null for anything else.
+ */
+function resetsAt(when: string, zone: string | null, at: number): number | null {
+  const z = zone && validZone(zone) ? zone : null;
+  const today = wallOf(at, z);
+  const date = RESET_DATE.exec(when);
+  const month = date ? MONTHS.indexOf(date[1]!.toLowerCase()) : -1;
+  const time = clock(date ? (date[3] ?? null) : when);
+  if (!time || (date && month < 0)) return null;
+  if (!date) {
+    const t = epochOf(today.y, today.mo, today.d, time.h, time.mi, z);
+    return t > at ? t : epochOf(today.y, today.mo, today.d + 1, time.h, time.mi, z);
+  }
+  return [today.y - 1, today.y, today.y + 1].map((y) => epochOf(y, month, Number(date[2]), time.h, time.mi, z)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0]!;
+}
+
+/** `1pm`, `8:40pm`, `13:00` as hours and minutes; null (no time) as midnight; null for anything else. */
+function clock(s: string | null): { h: number; mi: number } | null {
+  if (s === null) return { h: 0, mi: 0 };
+  const m = RESET_TIME.exec(s.trim());
+  if (!m) return null;
+  const h = Number(m[1]) % (m[3] ? 12 : 24) + (m[3]?.toLowerCase() === "pm" ? 12 : 0);
+  const mi = Number(m[2] ?? 0);
+  return h < 24 && mi < 60 ? { h, mi } : null;
+}
+
+function validZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The wall clock at `t` in `zone` (null: this machine's), month from 0. */
+function wallOf(t: number, zone: string | null): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
+  if (!zone) {
+    const d = new Date(t);
+    return { y: d.getFullYear(), mo: d.getMonth(), d: d.getDate(), h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds() };
+  }
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+  const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+  return { y: p.year!, mo: p.month! - 1, d: p.day!, h: p.hour!, mi: p.minute!, s: p.second! };
+}
+
+/** A wall time in `zone` (null: this machine's) as ms since the epoch; days past the month's end roll over. */
+function epochOf(y: number, mo: number, d: number, h: number, mi: number, zone: string | null): number {
+  if (!zone) return new Date(y, mo, d, h, mi).getTime();
+  const guess = Date.UTC(y, mo, d, h, mi);
+  const offset = (t: number) => {
+    const w = wallOf(t, zone);
+    return Date.UTC(w.y, w.mo, w.d, w.h, w.mi, w.s) - Math.floor(t / 1000) * 1000;
+  };
+  const t = guess - offset(guess);
+  return guess - offset(t);
 }
 
 function age(ms: number): string {

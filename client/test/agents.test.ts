@@ -253,7 +253,7 @@ describe("what the window sees of an entry, and its picker row", () => {
     // A claude entry: its account line first (ticket 28), then the note.
     expect(agentRow({ name: "claude", kind: "claude", note: null, account: null })).toEqual({ name: "claude", kind: null, details: ["checking account…"] });
     const now = new Date(2026, 10, 27, 12, 0).getTime();
-    const account = { at: now, auth: { loggedIn: true, email: "u@example.com", plan: "max_5x", loginEndsAt: new Date(2026, 11, 13, 12).getTime() }, usage: [{ label: "Current session", short: "5h", percent: 17, resets: "8:40pm", main: true }] };
-    expect(agentRow({ name: "ultra", kind: "claude", note: "renews 12 Dec", account }, now)).toEqual({ name: "ultra", kind: "claude", details: ["max_5x · u@example.com · login ends 13 Dec · 5h 17%", "renews 12 Dec"] });
+    const account = { at: now, auth: { loggedIn: true, email: "u@example.com", plan: "max_5x", loginEndsAt: new Date(2026, 11, 13, 12).getTime() }, usage: [{ label: "Current session", short: "5h", percent: 17, resets: "8:40pm", zone: null, main: true }] };
+    expect(agentRow({ name: "ultra", kind: "claude", note: "renews 12 Dec", account }, now)).toEqual({ name: "ultra", kind: "claude", details: ["max_5x · u@example.com · 9h 17%", "renews 12 Dec"] });
   });
 });
