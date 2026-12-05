@@ -7,8 +7,6 @@ import {
   parse,
   dragDivider,
   dragEdge,
-  moveColumn,
-  moveTile,
   resetWidths,
   arrive,
   review,
@@ -18,7 +16,6 @@ import {
   focus,
   initial,
   moveFocus,
-  open,
   unfoldLast,
   fits,
   floorPx,
@@ -236,17 +233,6 @@ describe("your actions", () => {
     expect(s.folded).toEqual([]);
     expect(s.autoFolded).toEqual(["cc", "cb"]);
     expect(initial(row([shell("a"), shell("b")]), room(2)).focus).toBe("a");
-  });
-
-  test("a new tile: a new column right of the focused one, focused; with no room the farthest auto-folds", () => {
-    const r = row([shell("a"), shell("b"), shell("c"), shell("n")], [col("ca", ["a"]), col("cb", ["b"]), col("cc", ["c"])]);
-    const sc = room(3, 1);
-    const l = open(r, settle(r, state({ focus: "a" }), sc), sc, "n", "cn", 5);
-    expect(l.columns.map((c) => c.id)).toEqual(["ca", "cn", "cb", "cc"]);
-    expect(l.columns[1]).toEqual(col("cn", ["n"]));
-    expect(l.state.focus).toBe("n");
-    expect(l.state.used.n).toBe(5);
-    expect(l.state.autoFolded).toEqual(["cc"]);
   });
 
   test("fold: the column becomes folded, also when auto-folded; nothing else moves", () => {
@@ -585,81 +571,6 @@ describe("dragging a line between stacked tiles", () => {
     expect(cs[0]!.heights[1]! * 1000).toBeCloseTo(minH);
     const up = dragDivider(r, { width: 2000, height: 1004, cell }, "c1", 0, [500, 500], -1000);
     expect(up[0]!.heights[0]! * 1000).toBeCloseTo(minH);
-  });
-});
-
-describe("moves", () => {
-  const r = row([agent("g"), shell("a"), shell("b"), viewer("v")], [col("cg", ["g"]), col("c1", ["a", "b"], { heights: [0.75, 0.25], min: { value: 100, unit: "cells" } }), col("cv", ["v"], { max: { value: 900, unit: "px" } })]);
-  const sc = screen([T, cols(100), V], 2000);
-  function cols(n: number) {
-    return n * cell.width + TERMINAL_CHROME.x;
-  }
-
-  test("a tile to a new column: its own column there with only its floor; the old column keeps its limits", () => {
-    const l = moveTile(r, state({ focus: "b" }), sc, "b", { kind: "column", index: 0 }, "cn");
-    expect(l.columns.map((c) => [c.id, c.tiles])).toEqual([["cn", ["b"]], ["cg", ["g"]], ["c1", ["a"]], ["cv", ["v"]]]);
-    expect(l.columns[0]).toEqual(col("cn", ["b"]));
-    expect(l.columns[2]).toMatchObject({ heights: [1], min: { value: 100, unit: "cells" } });
-    expect(l.state.focus).toBe("b");
-  });
-
-  test("a lone tile to a new column: the old column is gone; positions count from before the move", () => {
-    const l = moveTile(r, state(), sc, "g", { kind: "column", index: 2 }, "cn");
-    expect(l.columns.map((c) => c.id)).toEqual(["c1", "cn", "cv"]);
-  });
-
-  test("into a stack: an equal share, the others scale down; limits raised to the new floor", () => {
-    const r2 = { ...r, columns: [col("cg", ["g"], { max: { value: 60, unit: "cells" } }), ...r.columns.slice(1)] };
-    const l = moveTile(r2, state(), sc, "v", { kind: "stack", column: "cg", index: 1 }, "cn");
-    expect(l.columns.map((c) => c.id)).toEqual(["cg", "c1"]);
-    expect(l.columns[0]).toMatchObject({ tiles: ["g", "v"], heights: [0.5, 0.5], max: { value: 80, unit: "cells" } });
-    const l2 = moveTile(r, state(), sc, "g", { kind: "stack", column: "c1", index: 0 }, "cn");
-    expect(l2.columns[0]).toMatchObject({ tiles: ["g", "a", "b"] });
-    expect(l2.columns[0]!.heights.map((h) => Math.round(h * 1000))).toEqual([333, 500, 167]);
-  });
-
-  test("a stack holds 3 at most: a fourth is refused", () => {
-    const r2 = row([shell("a"), shell("b"), shell("c"), shell("d")], [col("c1", ["a", "b", "c"]), col("cd", ["d"])]);
-    const l = moveTile(r2, state(), sc, "d", { kind: "stack", column: "c1", index: 3 }, "cn");
-    expect(l.columns).toEqual(r2.columns);
-  });
-
-  test("within its own stack: reordered, keeping its share", () => {
-    const l = moveTile(r, state(), sc, "a", { kind: "stack", column: "c1", index: 2 }, "cn");
-    expect(l.columns[1]).toMatchObject({ tiles: ["b", "a"], heights: [0.25, 0.75] });
-  });
-
-  test("a column changing between terminal and viewer-only has its limits converted once", () => {
-    const r2 = row([shell("a"), viewer("v")], [col("c1", ["a", "v"], { min: { value: 100, unit: "cells" } })]);
-    const l = moveTile(r2, state(), sc, "a", { kind: "column", index: 0 }, "cn");
-    expect(l.columns[1]).toMatchObject({ tiles: ["v"], min: { value: cols(100) - VIEWER_CHROME.x, unit: "px" } });
-    const back = moveTile({ ...r2, columns: l.columns }, l.state, sc, "a", { kind: "stack", column: "c1", index: 0 }, "cx");
-    expect(back.columns[0]).toMatchObject({ tiles: ["a", "v"], min: { value: 100, unit: "cells" } });
-  });
-
-  test("swapped: the two tiles trade places; both columns keep their limits and shares", () => {
-    const l = moveTile(r, state({ focus: "v" }), sc, "v", { kind: "swap", tile: "a" }, "cn");
-    expect(l.columns.map((c) => [c.tiles, c.min, c.max])).toEqual([
-      [["g"], null, null],
-      [["v", "b"], { value: 100, unit: "cells" }, null],
-      [["a"], null, { value: 900, unit: "px" }],
-    ]);
-    expect(l.columns[1]!.heights).toEqual([0.75, 0.25]);
-    expect(l.state.focus).toBe("v");
-  });
-
-  test("a column to a new position, folded or not", () => {
-    const l = moveColumn(r, state({ folded: ["cv"] }), sc, "cv", 0);
-    expect(l.columns.map((c) => c.id)).toEqual(["cv", "cg", "c1"]);
-    expect(l.state.folded).toEqual(["cv"]);
-    expect(moveColumn(r, state(), sc, "cg", 2).columns.map((c) => c.id)).toEqual(["c1", "cg", "cv"]);
-    expect(moveColumn(r, state(), sc, "cg", 3).columns.map((c) => c.id)).toEqual(["c1", "cv", "cg"]);
-  });
-
-  test("a drop that makes the row not fit auto-folds the farthest from the focused column", () => {
-    const r2 = row([shell("a"), shell("b"), shell("c"), shell("d")], [col("ca", ["a"]), col("cb", ["b"]), col("cc", ["c", "d"])]);
-    const l = moveTile(r2, state({ focus: "a" }), room(3, 1), "d", { kind: "column", index: 3 }, "cd");
-    expect(l.state.autoFolded).toEqual(["cd"]);
   });
 });
 

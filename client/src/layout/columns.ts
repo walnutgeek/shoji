@@ -14,7 +14,7 @@
 // The rule: nothing moves unless it must, and then the column farthest from the focused one goes.
 // Every function ends in `settle`: auto-fold until the row fits, then bring back the column
 // auto-folded last while it fits.
-import { FLOOR, GAP_PX, MAX_STACK, MIN_ROWS, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
+import { FLOOR, GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 
 export type TileKind = "agent" | "shell" | "viewer";
 
@@ -160,12 +160,12 @@ export function floorPx(r: Row, c: Column, cell: Cell): number {
 }
 
 /** A column's minimum in px: its floor, or the minimum set by drag if larger. */
-export function minPx(r: Row, c: Column, cell: Cell): number {
+function minPx(r: Row, c: Column, cell: Cell): number {
   return Math.max(floorPx(r, c, cell), c.min ? widthPx(c.min, cell) : 0);
 }
 
 /** A column's maximum in px (Infinity: none); never below its minimum. */
-export function maxPx(r: Row, c: Column, cell: Cell): number {
+function maxPx(r: Row, c: Column, cell: Cell): number {
   return c.max ? Math.max(widthPx(c.max, cell), minPx(r, c, cell)) : Infinity;
 }
 
@@ -314,20 +314,6 @@ export function initial(r: Row, screen: Screen): ClientState {
   const tiles = r.columns.flatMap((c) => c.tiles);
   const agent = tiles.find((t) => kindOf(r, t) === "agent") ?? tiles[0] ?? null;
   return settle(r, { ...emptyState(), focus: agent }, screen);
-}
-
-/**
- * You open a tile (already in `r.tiles`, in no column yet): a new column `columnId` right of the
- * focused column (at the end with no focus), focused. With no room, the farthest auto-folds.
- */
-export function open(r: Row, s0: ClientState, screen: Screen, tile: string, columnId: string, now: number): Layout {
-  const fc = focusColumn(r, s0);
-  const columns = copyColumns(r.columns);
-  columns.splice(fc ? indexOf(r, fc.id) + 1 : columns.length, 0, { id: columnId, tiles: [tile], heights: [1], min: null, max: null });
-  const s = copy(s0);
-  use(s, tile, now);
-  const next = { ...r, columns };
-  return { columns, state: settle(next, s, screen) };
 }
 
 /**
@@ -492,7 +478,7 @@ export function resetWidths(r: Row, s: ClientState, screen: Screen, colId: strin
 }
 
 /** A stacked tile's minimum height in px for a divider drag (MIN_ROWS terminal rows plus chrome). */
-export function minHeightPx(cell: Cell): number {
+function minHeightPx(cell: Cell): number {
   return MIN_ROWS * cell.height + TERMINAL_CHROME.y;
 }
 
@@ -515,87 +501,12 @@ export function dragDivider(r: Row, screen: Screen, colId: string, j: number, st
 // ── Moves ──
 
 /**
- * Where a dragged tile lands: `column`, a new column at a gap (0..n: 0 is left of the first,
- * counted before the move); `stack`, into the column `column` at `index` (0 is the top, counted
- * before the move; a column of `MAX_STACK` other tiles refuses); `swap`, the other tile's place.
+ * Where a dragged tile lands (`space/doc.ts` moves it): `column`, a new column at a gap (0..n: 0
+ * is left of the first, counted before the move); `stack`, into the column `column` at `index` (0
+ * is the top, counted before the move; a column of `MAX_STACK` other tiles refuses); `swap`, the
+ * other tile's place.
  */
 export type TileDrop = { kind: "column"; index: number } | { kind: "stack"; column: string; index: number } | { kind: "swap"; tile: string };
-
-/**
- * You drag a tile. To a gap: a new column `newColumnId` with only its type's floor. Into a stack:
- * an equal height share, the others scaled down; a column of MAX_STACK refuses. Onto a tile: the
- * two swap, and both columns keep their limits and shares. A column that gains or loses a tile
- * keeps its limits, raised to its new floor and converted when it changes between terminal and
- * viewer-only. The focused tile stays focused; if the row no longer fits, the rule applies.
- */
-export function moveTile(r: Row, s: ClientState, screen: Screen, tile: string, to: TileDrop, newColumnId: string): Layout {
-  const src = columnOf(r, tile);
-  const unchanged = () => ({ columns: r.columns, state: settle(r, s, screen) });
-  if (!src) return unchanged();
-  const { cell } = screen;
-  let columns = copyColumns(r.columns);
-  if (to.kind === "swap") {
-    if (to.tile === tile) return unchanged();
-    const a = columns.find((c) => c.id === src.id)!;
-    const b = columns.find((c) => c.tiles.includes(to.tile));
-    if (!b) return unchanged();
-    const i = a.tiles.indexOf(tile);
-    const j = b.tiles.indexOf(to.tile);
-    a.tiles[i] = to.tile;
-    b.tiles[j] = tile;
-  } else if (to.kind === "stack") {
-    const dst = columns.find((c) => c.id === to.column);
-    if (!dst) return unchanged();
-    if (dst.id === src.id) {
-      const j = dst.tiles.indexOf(tile);
-      const at = Math.max(0, Math.min(dst.tiles.length - 1, j < to.index ? to.index - 1 : to.index));
-      const hs = shares(dst);
-      const [h] = hs.splice(j, 1);
-      dst.tiles.splice(j, 1);
-      dst.tiles.splice(at, 0, tile);
-      hs.splice(at, 0, h!);
-      dst.heights = hs;
-    } else {
-      if (dst.tiles.length >= MAX_STACK) return unchanged();
-      columns = removeFrom(r, columns, tile, cell);
-      const before = hasTerminal(r, dst);
-      const n = dst.tiles.length + 1;
-      const hs = shares(dst).map((h) => (h * (n - 1)) / n);
-      const at = Math.max(0, Math.min(dst.tiles.length, to.index));
-      hs.splice(at, 0, 1 / n);
-      dst.tiles.splice(at, 0, tile);
-      dst.heights = hs;
-      convertLimits(r, dst, before, cell);
-      raiseToFloor(r, dst, cell);
-    }
-  } else {
-    const i = indexOf(r, src.id);
-    columns = removeFrom(r, columns, tile, cell);
-    const gone = !columns.some((c) => c.id === src.id);
-    const at = Math.max(0, Math.min(columns.length, gone && i < to.index ? to.index - 1 : to.index));
-    columns.splice(at, 0, { id: newColumnId, tiles: [tile], heights: [1], min: null, max: null });
-  }
-  return { columns, state: settle({ ...r, columns }, s, screen) };
-}
-
-/** Raises a column's limits (in place) to its floor, when they are below it. */
-function raiseToFloor(r: Row, c: Column, cell: Cell): void {
-  const floor = floorPx(r, c, cell);
-  const terminal = hasTerminal(r, c);
-  const raise = (w: Width | null) => (w && widthPx(w, cell) < floor ? toWidth(floor, terminal, cell, Math.ceil) : w);
-  c.min = raise(c.min);
-  c.max = raise(c.max);
-}
-
-/** You drag a column (by its grip or its spine) to the gap `index` (0..n, counted before the move). It keeps its state here, folded or not. */
-export function moveColumn(r: Row, s: ClientState, screen: Screen, colId: string, index: number): Layout {
-  const from = indexOf(r, colId);
-  if (from < 0) return { columns: r.columns, state: settle(r, s, screen) };
-  const columns = [...r.columns];
-  const [c] = columns.splice(from, 1);
-  columns.splice(Math.max(0, Math.min(columns.length, from < index ? index - 1 : index)), 0, c!);
-  return { columns, state: settle({ ...r, columns }, s, screen) };
-}
 
 // ── Columns you didn't make ──
 
