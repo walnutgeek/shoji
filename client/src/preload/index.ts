@@ -27,6 +27,9 @@ const api: ShojiApi = {
     adoptColumns: (box, spaceId, columns) => ipcRenderer.invoke("spaces:adopt-columns", box, spaceId, columns),
     pickerOpened: (box) => ipcRenderer.send("spaces:picker-opened", box),
     setPinned: (box, tileId, pinned) => ipcRenderer.invoke("spaces:pin", box, tileId, pinned),
+    setHeights: (box, spaceId, columnId, heights) => ipcRenderer.invoke("spaces:set-heights", box, spaceId, columnId, heights),
+    setWidthLimits: (box, spaceId, columnId, limits) => ipcRenderer.invoke("spaces:set-width-limits", box, spaceId, columnId, limits),
+    clearWidthLimits: (box, spaceId, columnId) => ipcRenderer.invoke("spaces:clear-width-limits", box, spaceId, columnId),
     place: (box, terminal, spaceId, opts) => ipcRenderer.invoke("spaces:place", box, terminal, spaceId, opts),
   },
   layout: {

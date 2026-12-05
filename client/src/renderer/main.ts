@@ -41,6 +41,7 @@ import { takeCopies } from "./clipboard";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
 import { AgentPicker } from "./picker";
+import { Edges } from "./edges";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -387,7 +388,7 @@ function showSpace(shown: SpaceView | null, kept: { box: string; space: SpaceVie
  */
 function rowOf(s: SpaceView): Row {
   const tiles = s.tiles.map((t) => ({ id: t.id, type: t.type, pinned: t.pinned }));
-  const columns = !s.sharedColumns && legacy && s === space ? legacyColumns(legacy, s.tiles.map((t) => t.id)) : s.columns;
+  const columns = edges.columns(s.id) ?? (!s.sharedColumns && legacy && s === space ? legacyColumns(legacy, s.tiles.map((t) => t.id)) : s.columns);
   return { columns, tiles };
 }
 
@@ -529,6 +530,23 @@ function commit(next: ClientState, show = true): void {
 /** The spines on screen, by column id: kept across renders, so a click on one is never lost to a redraw. */
 const spines = new Map<string, HTMLElement>();
 
+/** The handles on column edges and between stacked tiles (ticket 04): drags followed live here, written to the doc once. */
+const edges = new Edges({
+  main,
+  space: () => (space && spaceBox && loaded.has(spaceBox) ? space.id : null),
+  row: () => (space ? rowOf(space) : null),
+  state: () => layout,
+  screen,
+  show: (next) => commit(next),
+  refresh: () => relayout(),
+  write: (spaceId, w) => {
+    const box = spaceBox!;
+    if (w.kind === "heights") return api.setHeights(box, spaceId, w.column, w.heights);
+    return w.min === null && w.max === null ? api.clearWidthLimits(box, spaceId, w.column) : api.setWidthLimits(box, spaceId, w.column, { min: w.min, max: w.max });
+  },
+  report,
+});
+
 /**
  * Draws the shown space as the engine arranges it: each column (`renderColumn`) or spine
  * (`renderSpine`) in its place; tiles not placed are hidden. Moves the keyboard if the focus moved.
@@ -546,6 +564,7 @@ function apply(): void {
       shownSpines.add(c.id);
     } else for (const id of renderColumn(c, at)) placed.add(id);
   });
+  edges.render(g);
   for (const [id, sp] of spines) {
     if (shownSpines.has(id)) continue;
     sp.remove();
