@@ -10,10 +10,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, w
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { freeLocalPort } from "../src/runtime/connect";
-import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, inStrip, picker } from "./app";
+import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, spineName, picker } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -30,7 +30,7 @@ let port: number;
 let gatewayHome: string;
 let projectDir: string;
 const ids = { agent: "", viewer: "", shell: "", viewer2: "" };
-const VIEWER_MIN = MIN_WIDTH.viewer.px + VIEWER_CHROME.x;
+const VIEWER_MIN = FLOOR.viewer.value + VIEWER_CHROME.x;
 
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-vw-");
@@ -129,9 +129,9 @@ async function clickInViewer(id: string, x: number, y: number): Promise<void> {
   );
 }
 test("smoke: a card shown from a shell tile is answered by a click in the space's viewer tile", async () => {
-  // The agent with the shell stacked under it, and the viewer beside them: exactly the minimums.
+  // The agent, a shell and the viewer side by side: exactly the floors (room for a second viewer later).
   const est = await minimums(page);
-  await zoomToFit(app, page, Math.ceil((est.agent + GAP_PX + VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
+  await zoomToFit(app, page, Math.ceil((2 * est.agent + 3 * GAP_PX + 2 * VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
 
   // A new space opens its agent and a viewer tile.
   await createSpace(page, projectDir);
@@ -141,20 +141,22 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   ids.agent = shown[0]![1]!;
   ids.viewer = shown[1]![1]!;
   const m = await minimums(page);
-  await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2 + GAP_PX + 2));
+  await setMainSize(app, page, Math.ceil(2 * m.agent + 2 * GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2 + GAP_PX + 2));
   await expect(anyTile(page, ids.viewer)).toContainText("viewer · viewer-demo");
 
   // Its page: the viewer for this space's project, through the gateway's port, once the gateway is up.
   await expect.poll(async () => (await view(ids.viewer))?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=viewer-demo`);
   await expect.poll(() => inViewer(ids.viewer, `document.getElementById("status")?.textContent`), { timeout: 30_000 }).toBe("live");
   await expectOnBody(ids.viewer);
-  expect((await view(ids.viewer))!.bounds.width).toBeGreaterThanOrEqual(Math.floor(MIN_WIDTH.viewer.px * (await page.evaluate(() => window.devicePixelRatio))) - 1);
+  expect((await view(ids.viewer))!.bounds.width).toBeGreaterThanOrEqual(Math.floor(FLOOR.viewer.value * (await page.evaluate(() => window.devicePixelRatio))) - 1);
 
-  // A shell, stacked under the agent (focused): the viewer stays.
+  // Focus the viewer (a click on its title), then a shell: a column right of it; the viewer stays.
+  await anyTile(page, ids.viewer).getByTestId("tile-title").click();
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
   await page.getByTestId("add-shell").click();
   await expect(page.locator(SHOWN_TILES)).toHaveCount(3);
   ids.shell = (await page.locator(`${SHOWN_TILES}[data-type=shell]`).getAttribute("data-tile-id"))!;
-  await expect.poll(() => page.evaluate(() => window.shojiLayout().columns)).toEqual([[ids.agent, ids.shell], [ids.viewer]]);
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().shown)).toEqual([[ids.agent], [ids.viewer], [ids.shell]]);
   await expectOnBody(ids.viewer);
 
   // Type into the shell: show the card as a review, which waits for the answer.
@@ -256,8 +258,8 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   // A key that is no command goes to the page; the prefix and its key never do.
   await keyInViewer(ids.viewer, "q");
   await keyInViewer(ids.viewer, "b", ["control"]);
-  await keyInViewer(ids.viewer, "h", ["control"]);
-  // Ctrl+B h: focus to the tile on the left (the shell, used last), and the keyboard with it.
+  await keyInViewer(ids.viewer, "l", ["control"]);
+  // Ctrl+B l: focus to the column on the right (the shell), and the keyboard with it.
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.shell);
   await expect.poll(async () => { const v = await view(ids.viewer); return [v?.keyboard, v?.focused]; }).toEqual([false, false]);
   expect(await inViewer(ids.viewer, `__keys`)).toEqual(["q"]);
@@ -275,23 +277,23 @@ test("the viewer folds and unfolds like any tile, follows a resize, and a second
   await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
   await expect(anyTile(page, ids.viewer)).toBeHidden();
 
-  // Unfolding it from the strip: placed (and shown) again, on its body.
-  await inStrip(page, ids.viewer).click();
+  // Unfolding it from its spine: placed (and shown) again, on its body.
+  await spineName(page, ids.viewer).click();
   await expect.poll(() => page.evaluate(() => window.shojiLayout().folded)).toEqual([]);
   await expectOnBody(ids.viewer);
 
   // A taller window: the view follows its body.
   const m = await minimums(page);
-  await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2.4));
+  await setMainSize(app, page, Math.ceil(2 * m.agent + 3 * GAP_PX + 2 * VIEWER_MIN), Math.ceil(m.height * 2.4));
   await expectOnBody(ids.viewer);
 
-  // Ctrl+B v, from the viewer: a second viewer tile, stacked under it (no room beside).
+  // Ctrl+B v, from the viewer: a second viewer tile, a column right of it (there is room).
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
   await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "v");
   await expect(page.locator(`${SHOWN_TILES}[data-type=viewer]`)).toHaveCount(2);
   ids.viewer2 = (await page.locator(`${SHOWN_TILES}[data-type=viewer]`).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).find((i) => i !== ids.viewer)!;
-  await expect.poll(() => page.evaluate(() => window.shojiLayout().columns)).toEqual([[ids.agent, ids.shell], [ids.viewer, ids.viewer2]]);
+  await expect.poll(() => page.evaluate(() => window.shojiLayout().shown)).toEqual([[ids.agent], [ids.viewer], [ids.viewer2], [ids.shell]]);
   await expect.poll(() => inViewer(ids.viewer2, `document.getElementById("status")?.textContent`), { timeout: 15_000 }).toBe("live");
   await expectOnBody(ids.viewer);
   await expectOnBody(ids.viewer2);

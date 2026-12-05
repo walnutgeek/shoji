@@ -1,5 +1,5 @@
-// Agent status in the built client: what an agent reports (OSC 7501) shows on its tile, in the
-// strip, and per space in the sidebar (most urgent wins), live from hc's events; `done` means a turn
+// Agent status in the built client: what an agent reports (OSC 7501) shows on its tile, at its
+// name on a spine while its column is folded, and per space in the sidebar (most urgent wins), live from hc's events; `done` means a turn
 // ended while you weren't looking, and reads idle once you look. The agent is a stand-in that
 // reports whatever state the test types into it (from its own line to the box, not the window).
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
@@ -8,7 +8,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv, spaces, tile, inStrip } from "./app";
+import { launchApp, minimums, row, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv, spaces, tile, spineName } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -79,18 +79,22 @@ async function focusWindow(): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.hasFocus()), { message: "the window never got the focus" }).toBe(true);
 }
 
-test("an agent's status shows on its tile, in the strip and on its space, and follows it live", async () => {
+test("an agent's status shows on its tile, on its spine and on its space, and follows it live", async () => {
   const alpha = await createSpace(page, join(root, "alpha"), { agent: "claude" });
   const agent = alpha.tiles[0]!.id;
   await expect(onTile(agent)).toHaveAttribute("data-status", "idle");
-  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "idle");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "idle");
 
   await report(agent, "working");
   await expect(onTile(agent)).toHaveAttribute("data-status", "working");
   await expect(onTile(agent)).toHaveText("working");
-  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "working");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "working");
+  // Folded, its name on the spine carries the status dot.
+  await tile(page, agent).getByTestId("fold").click();
+  await expect(spineName(page, agent)).toHaveAttribute("data-status", "working");
+  await expect(spineName(page, agent).locator(".sdot")).toBeVisible();
+  await spineName(page, agent).click();
+  await expect(tile(page, agent)).toBeVisible();
 
   // A plain shell says nothing, and the space follows its agents.
   await tile(page, agent).locator(".term").click();
@@ -99,7 +103,6 @@ test("an agent's status shows on its tile, in the strip and on its space, and fo
   const shell = (await spaceOf("alpha")).tiles[1]!.id;
   await expect(tile(page, shell)).toBeVisible();
   await expect(onTile(shell)).toHaveAttribute("data-status", "");
-  await expect(inStrip(page, shell)).toHaveAttribute("data-status", "");
 
   await report(agent, "blocked", "approve Bash: rm x");
   await expect(onTile(agent)).toHaveAttribute("data-status", "blocked");
@@ -118,7 +121,6 @@ test("a space shows its most urgent agent: blocked over working; and status keep
   await prefix(page, "a");
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(3);
   const second = (await spaceOf("alpha")).tiles.find((t) => t.type === "agent" && t.id !== agent)!.id;
-  await expect(inStrip(page, second)).toHaveAttribute("data-status", "idle");
   await report(second, "blocked", "approve Edit");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "blocked");
   await report(second, "working");
@@ -147,11 +149,9 @@ test("done means it finished while you weren't looking: it shows until you focus
   await page.locator("[data-testid=space]", { hasText: "alpha" }).click();
   await tile(page, second).locator(".term").click();
   await expect(onTile(agent)).toHaveAttribute("data-status", "done");
-  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "done");
   // Focusing the tile is looking at it.
   await tile(page, agent).locator(".term").click();
   await expect(onTile(agent)).toHaveAttribute("data-status", "idle");
-  await expect(inStrip(page, agent)).toHaveAttribute("data-status", "idle");
   await expect(dotOf("alpha")).toHaveAttribute("data-status", "working"); // the second agent
 
   // A turn that ends while you watch the tile was seen: idle, not done.

@@ -1,7 +1,8 @@
 // Agent-started tiles and the unplaced list in the built client. The space's agent is a stand-in
 // that runs each line the test types into it (from the test's own line to the box, so the window's
-// focus is left alone) as a shell command, the way an agent's tool runs `hc run`. Rule 6: its tile
-// opens next to it if it fits, else folded with a badge, folding nothing; rule 7: focus stays.
+// focus is left alone) as a shell command, the way an agent's tool runs `hc run`. Its tile is a new
+// column right of the agent's: shown if it fits, else auto-folded with a badge, folding nothing;
+// focus stays.
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -9,7 +10,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, inStrip } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, spineOf, spineName } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -76,13 +77,13 @@ let agent: string;
 let shell: string;
 let child: string;
 
-test("an `hc run` from the agent tile opens a tile next to it, visible since it fits; focus stays on your shell", async () => {
+test("an `hc run` from the agent tile opens a column right of it, shown since it fits; focus stays on your shell", async () => {
   const alpha = await newSpace(join(root, "alpha"));
   agent = alpha.tiles[0]!.id;
   await page.getByTestId("add-shell").click();
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(2);
   shell = (await spaceOf("alpha")).tiles[1]!.id;
-  await expect.poll(layout).toMatchObject({ columns: [[agent], [shell]], focus: shell });
+  await expect.poll(layout).toMatchObject({ shown: [[agent], [shell]], focus: shell });
   await expect.poll(keyboardIn).toBe(shell);
 
   await agentRuns(agent, `'${hcPath}' run --bg -- sh -c 'echo dev-server-up; exec sleep 600'`);
@@ -90,27 +91,31 @@ test("an `hc run` from the agent tile opens a tile next to it, visible since it 
   child = (await spaceOf("alpha")).tiles[1]!.id;
   expect((await spaceOf("alpha")).tiles[1]).toMatchObject({ parent: agent, type: "shell", pinned: false });
   // In the row and on screen right after its agent; nothing folded, focus and keyboard untouched.
-  await expect.poll(layout).toMatchObject({ columns: [[agent], [child], [shell]], folded: [], badged: [], focus: shell });
+  await expect.poll(layout).toMatchObject({ row: [[agent], [child], [shell]], shown: [[agent], [child], [shell]], folded: [], autoFolded: [], badged: [], focus: shell });
   await expect(tile(page, child)).toBeVisible();
   await expect.poll(() => screenOf(page, tile(page, child))).toContain("dev-server-up");
-  await expect(inStrip(page, child)).toHaveAttribute("data-state", "visible");
-  await expect(inStrip(page, child)).toHaveAttribute("data-parent", agent);
-  await expect(inStrip(page, child)).toContainText("↳");
   await expect(tile(page, child).locator("header")).toContainText("from ");
   expect(await keyboardIn()).toBe(shell);
-  // Never used by you: it counts as never used, so it auto-folds before anything you touched.
-  expect((await layout()).used[child]).toBe(0);
+  // Never used by you: agent activity is never use.
+  expect((await layout()).used[child]).toBeUndefined();
 });
 
-test("one that doesn't fit lands folded with a badge: no other tile folds, focus doesn't move", async () => {
+test("one that doesn't fit lands auto-folded with a badge: no other column folds, focus doesn't move", async () => {
+  // Exactly three columns' room, now that the terminals give the real cell (before, it was estimated).
+  const m = await minimums(page);
+  await setMainSize(app, page, row(m, 2), Math.ceil(m.height * 1.5));
   const before = await layout();
   await agentRuns(agent, `'${hcPath}' run --bg -- sleep 601`);
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(4);
   const second = (await spaceOf("alpha")).tiles.find((t) => ![agent, shell, child].includes(t.id))!.id;
-  await expect.poll(layout).toMatchObject({ columns: before.columns, folded: [second], badged: [second], focus: shell });
-  await expect(inStrip(page, second)).toHaveAttribute("data-state", "folded");
-  await expect(inStrip(page, second)).toHaveAttribute("data-badged", "true");
+  // Right of its agent's column and the sibling before it; even its spine doesn't fit, so the shown columns are squeezed.
+  await expect.poll(layout).toMatchObject({ row: [[agent], [child], [second], [shell]], shown: before.shown, autoFolded: [second], folded: [], badged: [second], focus: shell });
+  await expect(spineOf(page, second)).toHaveAttribute("data-state", "auto-folded");
+  await expect(spineName(page, second)).toHaveAttribute("data-badged", "true");
+  await expect(spineName(page, second)).toHaveAttribute("data-parent", agent);
+  await expect(spineName(page, second)).toContainText("↳");
   await expect(tile(page, second)).toBeHidden();
+  await expect(page.getByTestId("main")).toHaveAttribute("data-overflow", "true");
   // The shown space's own sidebar entry carries the badge too.
   await expect(entry("alpha").getByTestId("space-badge")).toHaveAttribute("data-badged", "true");
   expect(await keyboardIn()).toBe(shell);
@@ -130,11 +135,12 @@ test("a terminal with no parent in any space shows in the unplaced list; + adds 
   await item.getByTestId("place-terminal").click();
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(5);
   const placed = (await spaceOf("alpha")).tiles.find((t) => t.terminal === terminal)!;
-  // Yours: next to the focused shell and focused; auto-fold made room with the tile you never used.
+  // Yours: a column right of the focused shell, focused; the farthest unpinned columns auto-folded to make room.
   await expect.poll(layout).toMatchObject({ focus: placed.id });
   const l = await layout();
-  expect(l.columns.flat()).toContain(placed.id);
-  expect(l.folded).toContain(child);
+  expect(l.row.at(-1)).toEqual([placed.id]);
+  expect(l.shown.flat()).toContain(placed.id);
+  expect(l.autoFolded).toContain(child);
   await expect(tile(page, placed.id)).toBeVisible();
   await expect(page.getByTestId("unplaced")).toBeHidden();
   await expect(item).toHaveCount(0);
@@ -144,7 +150,7 @@ test("a terminal with no parent in any space shows in the unplaced list; + adds 
 test("an agent's tile in a space you aren't looking at badges that space; it lands next to its agent when you come back", async () => {
   // Clear alpha's earlier badge first (unfolding the badged tile), so the next badge is the new tile's.
   const badged = (await layout()).badged[0]!;
-  await inStrip(page, badged).click();
+  await spineName(page, badged).click();
   await expect.poll(async () => (await layout()).badged).toEqual([]);
   const before = await layout();
   await newSpace(join(root, "beta"));
@@ -159,11 +165,11 @@ test("an agent's tile in a space you aren't looking at badges that space; it lan
   const third = (await spaceOf("alpha")).tiles.find((t) => !had.includes(t.id))!;
   expect(third.parent).toBe(agent);
   await entry("alpha").click();
-  // Alpha's main area is full: it lands folded with a badge, nothing else folds, focus stays.
+  // Alpha's main area is full: it lands auto-folded with a badge, nothing else folds, focus stays.
   await expect.poll(async () => (await layout()).badged).toEqual([third.id]);
   const l = await layout();
-  expect(l.columns).toEqual(before.columns);
-  expect(l.folded).toEqual([...before.folded, third.id]);
+  expect(l.shown).toEqual(before.shown);
+  expect(l.autoFolded).toEqual([...before.autoFolded, third.id]);
   expect(l.focus).toBe(before.focus);
   await expect(flag).toHaveAttribute("data-badged", "true");
 });

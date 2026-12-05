@@ -6,7 +6,7 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit, createSpace, stopHc, appHcEnv } from "./app";
+import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit, createSpace, stopHc, appHcEnv, spineName } from "./app";
 
 const hc = findHc();
 
@@ -76,13 +76,14 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   await expect.poll(() => screen(shell)).toMatch(/^tile-42$/m);
   expect(await screen(shell)).toContain(`\n${projectDir}\n`);
 
-  // Two tiles side by side. A narrower window can fold neither (the agent is pinned, the shell
-  // focused), so both are squeezed, and the shell follows its new size.
+  // Two tiles side by side. A narrower window can't hold both: the pinned agent auto-folds (pin
+  // only makes a column fold last; the focused one never does), and the shell follows its new size.
   const id = await shell.getAttribute("data-tile-id");
   const cols = await page.evaluate((id) => window.shojiTerms[id!]!.cols, id);
   await setMainSize(app, page, Math.floor(mainSize.width * 0.8), mainSize.height);
-  await expect.poll(() => page.evaluate((id) => window.shojiTerms[id!]!.cols, id)).toBeLessThan(cols);
-  await expect(tiles().filter({ visible: true })).toHaveCount(2);
+  await expect.poll(() => page.evaluate((id) => window.shojiTerms[id!]!.cols, id)).not.toBe(cols);
+  await expect(tiles().filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByTestId("spine")).toHaveAttribute("data-state", "auto-folded");
   const size = await page.evaluate((id) => `${window.shojiTerms[id!]!.rows} ${window.shojiTerms[id!]!.cols}`, id);
   await typeInto(shell, "stty size\n");
   await expect.poll(() => screen(shell)).toContain(`\n${size}\n`);
@@ -130,11 +131,17 @@ test("a shell whose program exited stays as a tile showing the exit status", asy
 
 test("close asks first while a program other than the shell runs, then ends the terminal", async () => {
   const shell = tileOf("shell");
-  await expect(shell.locator("header > span").first()).toHaveText("shell");
+  const id = (await shell.getAttribute("data-tile-id"))!;
+  // The new shell beside it took its room (there is room for two columns): unfold it.
+  if (!(await shell.isVisible())) await spineName(page, id).click();
+  await expect(shell.getByTestId("tile-title")).toHaveText("shell");
   await typeInto(shell, "sleep 300\n");
-  // The header and strip name what runs in the shell, from hc's foreground events.
-  await expect(shell.locator("header > span").first()).toHaveText("shell · sleep");
-  await expect(page.getByTestId("strip-tile").filter({ hasText: "shell · sleep" })).toHaveCount(1);
+  // The header, and the name on its spine when folded, say what runs in the shell, from hc's foreground events.
+  await expect(shell.getByTestId("tile-title")).toHaveText("shell · sleep");
+  await shell.getByTestId("fold").click();
+  await expect(spineName(page, id)).toContainText("shell · sleep");
+  await spineName(page, id).click();
+  await expect(shell).toBeVisible();
   await shell.getByTestId("close").click();
   await expect(shell.getByTestId("confirm")).toContainText("sleep is still running");
   await shell.getByTestId("cancel-close").click();

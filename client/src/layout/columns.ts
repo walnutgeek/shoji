@@ -325,8 +325,8 @@ export function open(r: Row, s0: ClientState, screen: Screen, tile: string, colu
 
 /**
  * You fold a column (its fold control, `Ctrl+B f`): it becomes folded, also when it was
- * auto-folded. If it held the focus, focus goes to the nearest shown column, right first, and in
- * it to the tile you used last.
+ * auto-folded. If it held the focus, focus goes to the nearest shown column, right first (one the
+ * freed room brought back counts), and in it to the tile you used last.
  */
 export function fold(r: Row, s0: ClientState, screen: Screen, colId: string): ClientState {
   const i = indexOf(r, colId);
@@ -334,11 +334,19 @@ export function fold(r: Row, s0: ClientState, screen: Screen, colId: string): Cl
   const s = copy(s0);
   unspine(s, colId);
   s.folded.push(colId);
-  if (focusColumn(r, s)?.id === colId) {
-    const n = nearestShown(r, s, i);
-    s.focus = n ? lastUsedIn(s, n) : null;
-  }
-  return settle(r, s, screen);
+  return settle(r, focusColumn(r, s)?.id === colId ? refocus(r, s, screen, i) : s, screen);
+}
+
+/**
+ * Focus to the nearest shown column from position `i`, right first, and in it to the tile you used
+ * last: after the room the change freed (a fold, a close) has brought auto-folded columns back, so
+ * a neighbour coming back can take it.
+ */
+function refocus(r: Row, s: ClientState, screen: Screen, i: number): ClientState {
+  const back = settle(r, { ...s, focus: null }, screen);
+  const next = { ...s, autoFolded: s.autoFolded.filter((x) => back.autoFolded.includes(x)) };
+  const n = nearestShown(r, next, i);
+  return { ...next, focus: n ? lastUsedIn(next, n) : null };
 }
 
 /**
@@ -398,8 +406,7 @@ export function close(r: Row, s0: ClientState, screen: Screen, tile: string): La
     if (left) s.focus = left.tiles[Math.min(j, left.tiles.length - 1)]!;
     else {
       unspine(s, c.id);
-      const n = nearestShown(next, s, i);
-      s.focus = n ? lastUsedIn(s, n) : null;
+      return { columns, state: settle(next, refocus(next, s, screen, i), screen) };
     }
   }
   return { columns, state: settle(next, s, screen) };

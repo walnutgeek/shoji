@@ -8,7 +8,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { BoxSpaces } from "../src/space/spaces";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES, createSpace, prefix, stopHc, appHcEnv, anyTile, views, inStrip } from "./app";
+import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, SHOWN_TILES, createSpace, prefix, stopHc, appHcEnv, anyTile, views, spineOf, spineName, tile } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -52,57 +52,71 @@ async function added(key: string): Promise<string> {
   return (await tileIds()).find((i) => !before.has(i))!;
 }
 
-test("prefix + s makes a new shell tile next to the focused one and focuses it; prefix + c too, stacked", async () => {
-  // Room for the agent and one shell side by side, and for two tiles stacked.
+test("prefix + s makes a new shell tile as a column right of the focused one and focuses it; prefix + c too", async () => {
+  // Room for the agent and two shells side by side.
   const est = await minimums(page);
-  await zoomToFit(app, page, Math.ceil(row(est, 1) * 1.05), Math.ceil(est.height * 2.6));
+  await zoomToFit(app, page, Math.ceil(row(est, 2) * 1.05), Math.ceil(est.height * 2.6));
   await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await tileIds())[0]!;
   await expect.poll(focused).toBe(ids.agent);
   const m = await minimums(page);
-  await setMainSize(app, page, row(m, 1), Math.ceil(m.height * 2.3));
+  await setMainSize(app, page, row(m, 2), Math.ceil(m.height * 2.3));
 
   ids.s1 = await added("s");
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.s1]], focus: ids.s1 });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.s1]], focus: ids.s1 });
   await expect.poll(keyboardIn).toBe(ids.s1);
   await expect.poll(() => screen(ids.s1)).toMatch(/\S/); // the shell's prompt
   ids.s2 = await added("c");
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.s1, ids.s2]], focus: ids.s2 });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.s1], [ids.s2]], focus: ids.s2 });
   await expect.poll(keyboardIn).toBe(ids.s2);
 });
 
-test("prefix + h j k l and the arrows move focus to the neighbouring tile, keyboard included", async () => {
-  await prefix(page, "k");
+test("prefix + h j k l and the arrows move focus to the neighbouring column, keyboard included", async () => {
+  await prefix(page, "h");
   await expect.poll(focused).toBe(ids.s1);
   await expect.poll(keyboardIn).toBe(ids.s1);
-  await prefix(page, "h");
+  await prefix(page, "ArrowLeft");
   await expect.poll(focused).toBe(ids.agent);
   await expect.poll(keyboardIn).toBe(ids.agent);
-  // Back right: to the tile beside the agent you used last (s1, not s2).
-  await prefix(page, "ArrowRight");
+  await prefix(page, "l");
   await expect.poll(focused).toBe(ids.s1);
-  await prefix(page, "j");
+  await prefix(page, "ArrowRight");
   await expect.poll(focused).toBe(ids.s2);
-  // At an edge nothing moves.
-  await prefix(page, "ArrowDown");
+  // At an edge, and up or down in a column of one, nothing moves; nor does anything else.
+  await prefix(page, "j");
+  await prefix(page, "k");
   await prefix(page, "l");
   await page.waitForTimeout(200);
   expect(await focused()).toBe(ids.s2);
+  expect(await layout()).toMatchObject({ shown: [[ids.agent], [ids.s1], [ids.s2]], folded: [], autoFolded: [] });
   await expect.poll(keyboardIn).toBe(ids.s2);
 });
 
-test("prefix + f folds the focused tile, and prefix + u unfolds it again", async () => {
+test("prefix + f folds the focused tile's column, prefix + u unfolds it; focus moving onto a spine unfolds it too", async () => {
   await prefix(page, "f");
-  await expect(inStrip(page, ids.s2)).toHaveAttribute("data-state", "folded");
+  await expect(spineOf(page, ids.s2)).toHaveAttribute("data-state", "folded");
   await expect(anyTile(page, ids.s2)).toBeHidden();
-  // Focus goes to the visible tile used last.
+  // Focus goes to the nearest shown column, right first: none on the right, so s1.
   await expect.poll(focused).toBe(ids.s1);
   await expect.poll(keyboardIn).toBe(ids.s1);
   await prefix(page, "u");
-  await expect(inStrip(page, ids.s2)).toHaveAttribute("data-state", "visible");
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.s1, ids.s2]], focus: ids.s2 });
+  await expect(spineOf(page, ids.s2)).toHaveCount(0);
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.s1], [ids.s2]], folded: [], focus: ids.s2 });
   await expect.poll(keyboardIn).toBe(ids.s2);
+  await prefix(page, "u");
+  await expect(page.getByTestId("keys")).toContainText("Nothing is folded");
+
+  // Fold s1 from s1: focus goes right, to s2. Then Ctrl+B h onto its spine unfolds it.
+  await prefix(page, "h");
+  await expect.poll(focused).toBe(ids.s1);
+  await prefix(page, "f");
+  await expect.poll(layout).toMatchObject({ folded: [ids.s1], focus: ids.s2 });
+  await prefix(page, "h");
+  await expect.poll(layout).toMatchObject({ folded: [], shown: [[ids.agent], [ids.s1], [ids.s2]], focus: ids.s1 });
+  await expect.poll(keyboardIn).toBe(ids.s1);
+  await prefix(page, "l");
+  await expect.poll(focused).toBe(ids.s2);
 });
 
 test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Escape after the prefix reaches the shell", async () => {
@@ -114,11 +128,11 @@ test("prefix twice sends one literal Ctrl+B; no command key, unknown key or Esca
   await expect(page.getByTestId("keys")).toContainText("q");
   await page.keyboard.press("Control+b");
   await page.keyboard.press("Escape"); // cancels
-  // Pin the tile and unpin it again: commands, and the strip shows the shared flag.
+  // Pin the tile and unpin it again: commands, and its header shows the shared flag.
   await prefix(page, "t");
-  await expect(inStrip(page, ids.s2)).toContainText("pinned");
+  await expect(tile(page, ids.s2).getByTestId("pin")).toHaveText("pinned");
   await prefix(page, "t");
-  await expect(inStrip(page, ids.s2)).not.toContainText("pinned");
+  await expect(tile(page, ids.s2).getByTestId("pin")).toHaveText("pin");
   await page.keyboard.type("ab");
   // od shows exactly 002 (Ctrl+B), a, b: nothing else was read.
   await expect.poll(() => screen(ids.s2)).toMatch(/002\s+a\s+b\s*$/m);
@@ -180,7 +194,7 @@ test("the find bar counts matches ('2 of 3'), steps with its ↑ ↓ buttons, sa
   expect(await screen(ids.s2)).toBe(before);
 });
 
-test("prefix + v makes a viewer tile next to the focused one, which prefix + x closes at once; prefix + ? lists the keys", async () => {
+test("prefix + v makes a viewer tile as a column right of the focused one, which prefix + x closes at once; prefix + ? lists the keys", async () => {
   const n = (await tileIds()).length;
   const viewer = await added("v");
   await expect(anyTile(page, viewer)).toHaveAttribute("data-type", "viewer");
@@ -215,13 +229,15 @@ test("prefix + a makes a new agent tile; prefix + x on it asks first, and on an 
   await anyTile(page, ids.agent2).getByTestId("cancel-close").click();
   await expect(anyTile(page, ids.agent2)).toBeVisible();
 
-  // Close an idle shell by key: unfold s1 if the agent folded it, focus it, close.
-  if ((await layout()).folded.includes(ids.s1)) await inStrip(page, ids.s1).click();
+  // Close an idle shell by key: unfold s1 if the new agent's column auto-folded it, focus it, close.
+  if ((await layout()).autoFolded.includes(ids.s1)) await spineName(page, ids.s1).click();
   else await anyTile(page, ids.s1).locator(".term").click();
   await expect.poll(focused).toBe(ids.s1);
   await prefix(page, "x");
   await expect(anyTile(page, ids.s1)).toHaveCount(0);
-  await expect(inStrip(page, ids.s1)).toHaveCount(0);
+  await expect(spineName(page, ids.s1)).toHaveCount(0);
+  // Its column is gone: focus to the nearest shown column, right first.
+  await expect.poll(focused).not.toBe(ids.s1);
 });
 
 test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
@@ -249,9 +265,9 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
   await prefix(page, "1");
   await expect(bar).toContainText("keys-project");
   // The first space comes back as this client left it.
-  await expect.poll(async () => (await layout()).columns).toEqual(first.columns);
+  await expect.poll(async () => (await layout()).shown).toEqual(first.shown);
   await expect.poll(focused).toBe(first.focus);
-  for (const id of first.columns.flat()) await expect(anyTile(page, id)).toBeVisible();
+  for (const id of first.shown.flat()) await expect(anyTile(page, id)).toBeVisible();
   await prefix(page, "p"); // wraps around to the last
   await expect(bar).toContainText("other-project");
   await prefix(page, "2"); // already shown: nothing changes

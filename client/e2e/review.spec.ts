@@ -8,9 +8,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { freeLocalPort } from "../src/runtime/connect";
-import { GAP_PX, MIN_WIDTH, VIEWER_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, VIEWER_CHROME } from "../src/layout/limits";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, minimums, setMainSize, SHOWN_TILES, stopHc, zoomToFit, bunPath, spaces, tile, inStrip, views } from "./app";
+import { appHcEnv, createSpace, launchApp, minimums, setMainSize, SHOWN_TILES, stopHc, zoomToFit, bunPath, spaces, tile, spineName, views } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -26,7 +26,7 @@ let port: number;
 let gatewayHome: string;
 let root: string;
 const ids = { agent: "", viewer: "" };
-const VIEWER_MIN = MIN_WIDTH.viewer.px + VIEWER_CHROME.x;
+const VIEWER_MIN = FLOOR.viewer.value + VIEWER_CHROME.x;
 
 const launch = async () =>
   ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", {
@@ -81,7 +81,7 @@ test("a folded viewer: a plain artifact badges it; a review unfolds it, if it fi
   ids.viewer = space.tiles[1]!.id;
   const m = await minimums(page);
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height + 2));
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]] });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.viewer]] });
   // The gateway is up once the viewer's page is.
   await expect.poll(async () => (await views(app))[ids.viewer]?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
   // The client reads the box's gateway feed (a show made before that isn't heard).
@@ -89,44 +89,44 @@ test("a folded viewer: a plain artifact badges it; a review unfolds it, if it fi
 
   // You fold the viewer: focus goes back to the agent.
   await tile(page, ids.viewer).getByTestId("fold").click();
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
 
-  // A plain artifact: the viewer's strip item and the space's row get a badge; nothing moves.
+  // A plain artifact: the viewer's name on its spine and the space's row get a badge; nothing moves.
   await show("rev-one", false);
-  await expect(inStrip(page, ids.viewer)).toHaveAttribute("data-badged", "true");
+  await expect(spineName(page, ids.viewer)).toHaveAttribute("data-badged", "true");
   await expect(entry("rev-one").getByTestId("space-badge")).toHaveAttribute("data-badged", "true");
-  expect(await layout()).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
+  expect(await layout()).toMatchObject({ shown: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
 
   // Another project's review on the box: not this space's.
   await show("elsewhere", true);
   await page.waitForTimeout(500);
-  expect(await layout()).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer] });
+  expect(await layout()).toMatchObject({ shown: [[ids.agent]], folded: [ids.viewer] });
 
   // A review: the viewer is back beside the agent, unbadged; the focus and keyboard stay on the agent.
   await show("rev-one", true);
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]], folded: [], badged: [], focus: ids.agent });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.viewer]], folded: [], badged: [], focus: ids.agent });
   await expect.poll(async () => (await views(app))[ids.viewer]?.visible).toBe(true);
   await expect(entry("rev-one").getByTestId("space-badge")).toHaveAttribute("data-badged", "false");
 });
 
 test("a folded viewer with no room stays folded with a badge, and nothing else folds", async () => {
   await tile(page, ids.viewer).getByTestId("fold").click();
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer] });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent]], folded: [ids.viewer] });
   const m = await minimums(page);
   await setMainSize(app, page, Math.ceil(m.agent + 10), Math.ceil(m.height + 2));
   await show("rev-one", true);
-  await expect(inStrip(page, ids.viewer)).toHaveAttribute("data-badged", "true");
-  expect(await layout()).toMatchObject({ columns: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
+  await expect(spineName(page, ids.viewer)).toHaveAttribute("data-badged", "true");
+  expect(await layout()).toMatchObject({ shown: [[ids.agent]], folded: [ids.viewer], focus: ids.agent });
   // Unfold it yourself, with room again.
   await setMainSize(app, page, Math.ceil(m.agent + GAP_PX + VIEWER_MIN), Math.ceil(m.height + 2));
-  await inStrip(page, ids.viewer).click();
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [ids.viewer]], badged: [] });
+  await spineName(page, ids.viewer).click();
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [ids.viewer]], badged: [] });
 });
 
 test("a closed viewer: a review opens one again next to the agent, without taking focus; an artifact doesn't", async () => {
   await tile(page, ids.viewer).getByTestId("close").click();
   await expect(viewers()).toHaveCount(0);
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent]], focus: ids.agent });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent]], focus: ids.agent });
 
   await show("rev-one", false);
   await page.waitForTimeout(500);
@@ -136,7 +136,7 @@ test("a closed viewer: a review opens one again next to the agent, without takin
   await expect(viewers()).toHaveCount(1);
   const id = (await viewers().getAttribute("data-tile-id"))!;
   expect(id).not.toBe(ids.viewer);
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [id]], badged: [], focus: ids.agent });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [id]], badged: [], focus: ids.agent });
   await expect.poll(async () => (await views(app))[id]?.url, { timeout: 15_000 }).toBe(`http://127.0.0.1:${port}/?project=rev-one`);
   await expect.poll(async () => (await views(app))[id]?.visible).toBe(true);
   // One viewer in the shared row, right after the agent.
@@ -155,13 +155,13 @@ test("another space's review badges its sidebar row; showing that space then bri
   await show("rev-one", true);
   await expect(flag).toHaveAttribute("data-badged", "true");
   // Nothing happened to the shown space.
-  expect((await layout()).columns.flat()).toHaveLength(2);
+  expect((await layout()).shown.flat()).toHaveLength(2);
 
   await entry("rev-one").click();
   await expect(entry("rev-one")).toHaveAttribute("data-selected", "true");
   await expect(viewers()).toHaveCount(1);
   const id = (await viewers().getAttribute("data-tile-id"))!;
-  await expect.poll(layout).toMatchObject({ columns: [[ids.agent], [id]], focus: ids.agent });
+  await expect.poll(layout).toMatchObject({ shown: [[ids.agent], [id]], focus: ids.agent });
   await expect(flag).toHaveAttribute("data-badged", "false");
 });
 
@@ -195,5 +195,5 @@ test("a review shown while the client wasn't listening brings the viewer back on
   await expect(viewers()).toHaveCount(1);
   const id = (await viewers().getAttribute("data-tile-id"))!;
   await expect.poll(layout).toMatchObject({ focus: ids.agent });
-  expect((await layout()).columns.flat()).toContain(id);
+  expect((await layout()).shown.flat()).toContain(id);
 });

@@ -9,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, Size } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv, anyTile, spaces } from "./app";
+import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv, anyTile, spaces, SHOWN_TILES } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -99,15 +99,15 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   expect((await state()).map((s) => s.project)).toEqual(["alpha-project", "beta-project"]);
 });
 
-test("selecting a space by click or by key switches the main area and the strip, and the sidebar follows the keys", async () => {
+test("selecting a space by click or by key switches the main area, and the sidebar follows the keys", async () => {
   const alpha = await spaceOf("alpha-project");
   const beta = await spaceOf("beta-project");
-  const stripIds = () => page.getByTestId("strip-tile").evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
+  const shownIds = () => page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
 
   await entry("alpha-project").click();
   await expect(selected()).toContainText("alpha-project");
   await expect(page.getByTestId("bar")).toContainText("alpha-project");
-  await expect.poll(stripIds).toEqual(alpha.tiles.map((t) => t.id));
+  await expect.poll(shownIds).toEqual(alpha.tiles.map((t) => t.id));
   await expect(anyTile(page, alpha.tiles[0]!.id)).toBeVisible();
   await expect(anyTile(page, beta.tiles[0]!.id)).toBeHidden();
   // The keyboard goes back to the space's focused tile, so keys work right after a click.
@@ -115,10 +115,10 @@ test("selecting a space by click or by key switches the main area and the strip,
 
   await prefix(page, "n");
   await expect(selected()).toContainText("beta-project");
-  await expect.poll(stripIds).toEqual(beta.tiles.map((t) => t.id));
+  await expect.poll(shownIds).toEqual(beta.tiles.map((t) => t.id));
   await prefix(page, "1");
   await expect(selected()).toContainText("alpha-project");
-  await expect.poll(stripIds).toEqual(alpha.tiles.map((t) => t.id));
+  await expect.poll(shownIds).toEqual(alpha.tiles.map((t) => t.id));
   await expect(selected()).toHaveCount(1);
 });
 

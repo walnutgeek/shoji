@@ -359,6 +359,27 @@ describe("your actions", () => {
     expect(l2.state.focus).toBe("a");
   });
 
+  test("closing the focused column: an auto-folded neighbour the freed room brings back takes the focus", () => {
+    const r = row([shell("a"), shell("b"), shell("c"), shell("d")]);
+    const sc = room(2, 2);
+    const s = settle(r, state({ focus: "d" }), sc);
+    expect(s.autoFolded).toEqual(["ca", "cb"]);
+    const l = close(r, s, sc, "d");
+    expect(l.state).toMatchObject({ autoFolded: ["ca"], focus: "c" });
+    const r2 = row([shell("a"), shell("b"), shell("c")]);
+    const s2 = settle(r2, state({ focus: "c" }), room(1, 2));
+    expect(s2.autoFolded).toEqual(["ca", "cb"]);
+    expect(close(r2, s2, room(1, 2), "c").state).toMatchObject({ autoFolded: ["ca"], focus: "b" });
+  });
+
+  test("folding the focused column: a neighbour the freed room brings back takes the focus", () => {
+    const r = row([shell("a"), shell("b"), shell("c")]);
+    const sc = room(2, 1);
+    const s = settle(r, state({ focus: "c" }), sc);
+    expect(s.autoFolded).toEqual(["ca"]);
+    expect(fold(r, s, sc, "cc")).toMatchObject({ folded: ["cc"], autoFolded: [], focus: "b" });
+  });
+
   test("closing an unfocused tile keeps the focus; room freed brings auto-folded columns back", () => {
     const r = five();
     const sc = room(3, 2);

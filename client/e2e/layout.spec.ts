@@ -74,8 +74,8 @@ test("columns are at least their floor in real cells: 80 columns, the agent too"
   await expect(page.getByTestId("main")).toHaveAttribute("data-overflow", "false");
   await expect.poll(() => cols(ids.agent)).toBeGreaterThanOrEqual(80);
   await expect.poll(() => cols(ids.s1)).toBeGreaterThanOrEqual(80);
-  expect(await cols(ids.agent)).toBeLessThanOrEqual(82);
-  expect(await cols(ids.s1)).toBeLessThanOrEqual(82);
+  await expect.poll(() => cols(ids.agent)).toBeLessThanOrEqual(82);
+  await expect.poll(() => cols(ids.s1)).toBeLessThanOrEqual(82);
   // The new tile is a column right of the focused one, focused; the columns are in the shared doc.
   await expect.poll(layout).toMatchObject({ row: [[ids.agent], [ids.s1]], focus: ids.s1 });
   await expect.poll(async () => JSON.stringify((await docOf()).value)).toContain(`"tiles":["${ids.s1}"]`);
@@ -166,6 +166,7 @@ test("this client's state is kept by column id in its own config file, the colum
   const file = join(dir, "config", "local.json");
   const saved = () => Object.values(JSON.parse(readFileSync(file, "utf8")).spaces as Record<string, { folded: string[]; focus: string; seen: string[] }>)[0]!;
   await expect.poll(() => existsSync(file) && saved().focus).toBe(ids.s1);
+  await expect.poll(() => saved().folded).toHaveLength(1);
   const columns = (await layout()).state!;
   expect(saved().folded).toEqual(columns.folded);
   expect(saved().folded).toHaveLength(1);
@@ -208,6 +209,15 @@ test("migration: an old saved layout and a doc without columns; this client writ
   const second = await launch("2");
   try {
     await expect.poll(() => second.page.evaluate(() => window.shojiLayout())).toMatchObject({ row: [[ids.agent], [ids.s1, ids.s3], [ids.s2]], folded: [] });
+    // Its new shell, right of its focused agent, arrives here unfocused, without a badge; with no
+    // room it lands auto-folded and folds nothing.
+    const before = await layout();
+    await second.page.getByTestId("add-shell").click();
+    await expect.poll(async () => (await layout()).row.length).toBe(4);
+    const l = await layout();
+    const added = l.row[1]![0]!;
+    expect(l).toMatchObject({ focus: ids.s1, badged: [], folded: [ids.s2], shown: before.shown, autoFolded: [...before.autoFolded, added] });
+    await expect(spineOf(page, added)).toHaveAttribute("data-state", "auto-folded");
   } finally {
     await second.app.close();
   }
