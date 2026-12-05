@@ -29,7 +29,7 @@ import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
-import { inspect } from "../layout/inspect";
+import { inspect, tileFacts } from "../layout/inspect";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
@@ -41,7 +41,7 @@ import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileVi
 import { takeCopies } from "./clipboard";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
-import { Inspector, tileFacts } from "./inspector";
+import { Inspector } from "./inspector";
 import { AgentPicker } from "./picker";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
@@ -70,7 +70,7 @@ interface TileParts {
   agent: HTMLElement;
   /**
    * The column controls at the start of the header, shown only while the tile is its column's top
-   * tile (`columnControls`): the grip and the fold control; the info button joins them (ticket 06).
+   * tile (`columnControls`): the grip, the fold control and the info button.
    */
   controls: HTMLElement;
   /** Marks the tile badged in its header (it is also marked on its spine, while folded). */

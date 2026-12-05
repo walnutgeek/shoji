@@ -441,7 +441,7 @@ function convertLimits(r: Row, c: Column, before: boolean, cell: Cell): void {
 // ── Widths and heights ──
 
 /**
- * A drag of a column's right edge, from width `from` to `to` px (focused or not). `min0`/`max0`
+ * A drag of a column's right edge, from width `from` to `to` px (focused or not). `startMin`/`startMax`
  * are the limits the column had when the drag began, so the drag can be replayed on every move.
  * - Wider sets the minimum, and raises the maximum if it was lower. It stops where another column
  *   would have to auto-fold: a drag never folds anything.
@@ -449,7 +449,7 @@ function convertLimits(r: Row, c: Column, before: boolean, cell: Cell): void {
  * - Back where it began: the limits it began with.
  * Limits are stored in cells when the column has a terminal, else in px.
  */
-export function dragEdge(r: Row, s: ClientState, screen: Screen, colId: string, drag: { from: number; to: number; min0: Width | null; max0: Width | null }): Layout {
+export function dragEdge(r: Row, s: ClientState, screen: Screen, colId: string, drag: { from: number; to: number; startMin: Width | null; startMax: Width | null }): Layout {
   const columns = copyColumns(r.columns);
   const c = columns.find((x) => x.id === colId);
   if (!c || isSpine(s, colId)) return { columns: r.columns, state: settle(r, s, screen) };
@@ -458,20 +458,20 @@ export function dragEdge(r: Row, s: ClientState, screen: Screen, colId: string, 
   const floor = floorPx(r, c, cell);
   // What the rest of the row needs: without this column's minimum as it stands mid-drag.
   const others = need(r, s, cell) - minPx(r, r.columns.find((x) => x.id === colId)!, cell);
-  const { min0, max0 } = drag;
-  c.min = min0;
-  c.max = max0;
+  const { startMin, startMax } = drag;
+  c.min = startMin;
+  c.max = startMax;
   if (drag.to > drag.from) {
     const room = screen.width + s.slack - others;
     const to = Math.min(Math.max(floor, drag.to), room);
     if (to > drag.from) {
       c.min = toWidth(to, terminal, cell, Math.floor);
-      if (max0 && widthPx(max0, cell) < to) c.max = c.min;
+      if (startMax && widthPx(startMax, cell) < to) c.max = c.min;
     }
   } else if (drag.to < drag.from) {
     const to = Math.max(floor, drag.to);
     c.max = toWidth(to, terminal, cell, Math.round);
-    if (min0 && widthPx(min0, cell) > to) c.min = toWidth(to, terminal, cell, Math.floor);
+    if (startMin && widthPx(startMin, cell) > to) c.min = toWidth(to, terminal, cell, Math.floor);
   }
   return { columns, state: settle({ ...r, columns }, s, screen) };
 }

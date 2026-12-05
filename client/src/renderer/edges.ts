@@ -24,6 +24,7 @@ export interface EdgesHost {
   report(e: Error): void;
 }
 
+/** The edge and divider handles of the shown space, and the drags on them: one per window. */
 export class Edges {
   private els = new Map<string, HTMLElement>();
   /** The columns shown in place of the shared ones: during a drag, and until its write is in. */
@@ -38,9 +39,9 @@ export class Edges {
   }
 
   /** Puts a handle on each edge and divider of the arranged row; removes the rest. */
-  render(g: Arrangement): void {
+  render(arranged: Arrangement): void {
     const keep = new Set<string>();
-    for (const h of handles(g)) {
+    for (const h of handles(arranged)) {
       const key = h.kind === "edge" ? `edge:${h.column}` : `divider:${h.column}:${h.j}`;
       keep.add(key);
       let e = this.els.get(key);

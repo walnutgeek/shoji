@@ -238,7 +238,7 @@ export function addTile(doc: ShojiDoc, spaceId: string, tile: NewTile, after?: s
   });
 }
 
-/** Pins or unpins a tile (pinned tiles are never folded automatically). */
+/** Pins or unpins a tile (a column with a pinned tile auto-folds last). */
 export function setPinned(doc: ShojiDoc, spaceId: string, tileId: string, pinned: boolean): ShojiDoc {
   return mapSpace(doc, spaceId, (s) =>
     s.tiles.some((t) => t.id === tileId && t.pinned !== pinned) ? { ...s, tiles: s.tiles.map((t) => (t.id === tileId ? { ...t, pinned } : t)) } : s,

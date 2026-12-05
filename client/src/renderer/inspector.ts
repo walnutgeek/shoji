@@ -3,9 +3,7 @@
 // outside closes it; it is drawn again on every layout (`refresh`, from main.ts's `apply`), so it
 // stays live while open. What it says is `layout/inspect.ts`; this only draws it. It opens and
 // closes through `popup` (popups.ts), so a viewer tile under it shows its snapshot.
-import type { Inspection, TileFacts } from "../layout/inspect";
-import type { SpaceView } from "../shared/api";
-import { spineLabel } from "../space/label";
+import type { Inspection } from "../layout/inspect";
 import { onEscape } from "./overlay";
 import { popup } from "./popups";
 import { el } from "./sidebar";
@@ -17,21 +15,13 @@ export interface InspectorDeps {
   reset: (column: string) => void;
 }
 
-/** What the doc knows about the space's tiles beyond the row: address, and the tile that started each. */
-export function tileFacts(space: SpaceView): (tile: string) => TileFacts {
-  return (id) => {
-    const t = space.tiles.find((x) => x.id === id);
-    const parent = t?.parent ?? null;
-    const p = parent ? space.tiles.find((x) => x.id === parent) : undefined;
-    return { address: t?.address ?? null, parent, parentName: p ? spineLabel(p) : null };
-  };
-}
-
+/** The column inspector popover: one per window, opened on a column and drawn again on every layout. */
 export class Inspector {
   readonly el: HTMLElement;
   /** The column shown, and where the popover was asked for. */
   private at: { column: string; x: number; y: number } | null = null;
-  private sig = "";
+  /** What is drawn now (the inspection as JSON): only a change draws it again. */
+  private drawn = "";
 
   constructor(private deps: InspectorDeps) {
     this.el = el("div", { class: "inspector", "data-testid": "inspector", role: "dialog" });
@@ -81,14 +71,14 @@ export class Inspector {
   /** Opens the popover on a column, near the pointer. */
   open(column: string, x: number, y: number): void {
     this.at = { column, x, y };
-    this.sig = "";
+    this.drawn = "";
     this.refresh();
   }
 
   close(): void {
     if (!this.at) return;
     this.at = null;
-    this.sig = "";
+    this.drawn = "";
     this.el.hidden = true;
     this.el.replaceChildren();
     popup(this.el, false);
@@ -99,9 +89,9 @@ export class Inspector {
     if (!this.at) return;
     const m = this.deps.model(this.at.column);
     if (!m) return this.close();
-    const sig = JSON.stringify(m);
-    if (sig !== this.sig) {
-      this.sig = sig;
+    const json = JSON.stringify(m);
+    if (json !== this.drawn) {
+      this.drawn = json;
       this.draw(m);
     }
     const wasHidden = this.el.hidden;

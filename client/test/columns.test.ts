@@ -481,7 +481,7 @@ describe("columns you didn't make", () => {
 describe("dragging a column's right edge", () => {
   const r = row([shell("a"), shell("b"), viewer("v")]);
   const cols = (n: number) => n * cell.width + TERMINAL_CHROME.x;
-  const start = (c: Column) => ({ min0: c.min, max0: c.max });
+  const start = (c: Column) => ({ startMin: c.min, startMax: c.max });
 
   test("wider sets the minimum, in cells for a terminal column", () => {
     const sc = screen([T, T, V], 400);
@@ -492,13 +492,13 @@ describe("dragging a column's right edge", () => {
 
   test("wider raises the maximum if it was lower", () => {
     const r2 = { ...r, columns: [col("ca", ["a"], { max: { value: 90, unit: "cells" } }), ...r.columns.slice(1)] };
-    const l = dragEdge(r2, state(), screen([T, T, V], 400), "ca", { from: cols(90), to: cols(100), min0: null, max0: { value: 90, unit: "cells" } });
+    const l = dragEdge(r2, state(), screen([T, T, V], 400), "ca", { from: cols(90), to: cols(100), startMin: null, startMax: { value: 90, unit: "cells" } });
     expect(l.columns[0]).toMatchObject({ min: { value: 100, unit: "cells" }, max: { value: 100, unit: "cells" } });
   });
 
   test("the drag stops where another column would have to auto-fold", () => {
     const sc = screen([T, T, V], 100);
-    const l = dragEdge(r, state({ focus: "a" }), sc, "ca", { from: T, to: T + 1000, min0: null, max0: null });
+    const l = dragEdge(r, state({ focus: "a" }), sc, "ca", { from: T, to: T + 1000, startMin: null, startMax: null });
     expect(l.columns[0]!.min).toEqual({ value: 80 + Math.floor(100 / cell.width), unit: "cells" });
     expect(l.state.autoFolded).toEqual([]);
     expect(fits({ ...r, columns: l.columns }, l.state, sc)).toBe(true);
@@ -506,41 +506,41 @@ describe("dragging a column's right edge", () => {
 
   test("a drag replayed on every move: each step goes from the limits the drag began with", () => {
     const sc = screen([T, T, V], 400);
-    const step1 = dragEdge(r, state(), sc, "ca", { from: T, to: cols(100), min0: null, max0: null });
-    const step2 = dragEdge({ ...r, columns: step1.columns }, step1.state, sc, "ca", { from: T, to: T + 1000, min0: null, max0: null });
+    const step1 = dragEdge(r, state(), sc, "ca", { from: T, to: cols(100), startMin: null, startMax: null });
+    const step2 = dragEdge({ ...r, columns: step1.columns }, step1.state, sc, "ca", { from: T, to: T + 1000, startMin: null, startMax: null });
     expect(step2.columns[0]!.min).toEqual({ value: 130, unit: "cells" });
-    const step3 = dragEdge({ ...r, columns: step2.columns }, step2.state, sc, "ca", { from: T, to: cols(90), min0: null, max0: null });
+    const step3 = dragEdge({ ...r, columns: step2.columns }, step2.state, sc, "ca", { from: T, to: cols(90), startMin: null, startMax: null });
     expect(step3.columns[0]!.min).toEqual({ value: 90, unit: "cells" });
   });
 
   test("with no room at all, a wider drag changes nothing", () => {
     const sc = screen([T, T, V]);
     const r2 = { ...r, columns: [col("ca", ["a"], { max: { value: 85, unit: "cells" } }), ...r.columns.slice(1)] };
-    const l = dragEdge(r2, state(), sc, "ca", { from: T, to: T + 50, min0: null, max0: { value: 85, unit: "cells" } });
+    const l = dragEdge(r2, state(), sc, "ca", { from: T, to: T + 50, startMin: null, startMax: { value: 85, unit: "cells" } });
     expect(l.columns).toEqual(r2.columns);
   });
 
   test("narrower sets the maximum, and lowers the minimum if it was higher, never below the floor", () => {
     const r2 = { ...r, columns: [col("ca", ["a"], { min: { value: 120, unit: "cells" } }), ...r.columns.slice(1)] };
     const sc = screen([T, T, V], 2000);
-    const l = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: cols(100), min0: { value: 120, unit: "cells" }, max0: null });
+    const l = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: cols(100), startMin: { value: 120, unit: "cells" }, startMax: null });
     expect(l.columns[0]).toMatchObject({ min: { value: 100, unit: "cells" }, max: { value: 100, unit: "cells" } });
-    const l2 = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: 10, min0: { value: 120, unit: "cells" }, max0: null });
+    const l2 = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: 10, startMin: { value: 120, unit: "cells" }, startMax: null });
     expect(l2.columns[0]).toMatchObject({ min: { value: 80, unit: "cells" }, max: { value: 80, unit: "cells" } });
-    const l3 = dragEdge(r, state(), sc, "ca", { from: cols(300), to: cols(200), min0: null, max0: null });
+    const l3 = dragEdge(r, state(), sc, "ca", { from: cols(300), to: cols(200), startMin: null, startMax: null });
     expect(l3.columns[0]).toMatchObject({ min: null, max: { value: 200, unit: "cells" } });
   });
 
   test("a viewer-only column's limits are in px", () => {
     const sc = screen([T, T, V], 2000);
-    const l = dragEdge(r, state(), sc, "cv", { from: 2000, to: 900 + VIEWER_CHROME.x, min0: null, max0: null });
+    const l = dragEdge(r, state(), sc, "cv", { from: 2000, to: 900 + VIEWER_CHROME.x, startMin: null, startMax: null });
     expect(l.columns[2]).toMatchObject({ max: { value: 900, unit: "px" } });
   });
 
   test("a drag back to where it began restores the limits it began with", () => {
     const sc = screen([T, T, V], 400);
-    const l = dragEdge(r, state(), sc, "ca", { from: T, to: cols(100), min0: null, max0: null });
-    const back = dragEdge({ ...r, columns: l.columns }, l.state, sc, "ca", { from: T, to: T, min0: null, max0: null });
+    const l = dragEdge(r, state(), sc, "ca", { from: T, to: cols(100), startMin: null, startMax: null });
+    const back = dragEdge({ ...r, columns: l.columns }, l.state, sc, "ca", { from: T, to: T, startMin: null, startMax: null });
     expect(back.columns[0]).toMatchObject({ min: null, max: null });
   });
 
@@ -551,7 +551,7 @@ describe("dragging a column's right edge", () => {
 
   test("a narrower maximum gives the room to the others; nothing folds back by itself unless it fits", () => {
     const sc = screen([T, T, V], 500);
-    const l = dragEdge(r, state(), sc, "ca", { from: T + 166, to: T, min0: null, max0: null });
+    const l = dragEdge(r, state(), sc, "ca", { from: T + 166, to: T, startMin: null, startMax: null });
     const a = arrange({ ...r, columns: l.columns }, l.state, sc);
     expect(a.columns[0]!.width).toBe(T);
   });

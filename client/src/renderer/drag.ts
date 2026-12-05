@@ -7,7 +7,7 @@
 // a drag is on, a layer over the whole main area counts as a popup (`showOverlay` in overlay.ts), so
 // every viewer tile shows its snapshot until the drag ends.
 import type { Arrangement, Row, TileDrop } from "../layout/columns";
-import { columnTarget, tileTarget, type Box, type Size } from "../layout/drop";
+import { columnTarget, tileTarget, type Rect, type Size } from "../layout/drop";
 import { hideOverlay, onEscape, showOverlay } from "./overlay";
 
 /** What is dragged: a tile (by its title) or a column (by its grip or spine). */
@@ -38,6 +38,7 @@ interface Drag {
   target: { drop: TileDrop } | { index: number } | null;
 }
 
+/** Tile and column drags: one per window, fed presses by the titles, grips and spines. */
 export class Drags {
   private drag: Drag | null = null;
   private readonly layer: HTMLElement;
@@ -86,7 +87,7 @@ export class Drags {
     const at = this.host.layoutNow();
     const m = this.host.main.getBoundingClientRect();
     const p = { x: e.clientX - m.left, y: e.clientY - m.top };
-    let wire: Box | null = null;
+    let wire: Rect | null = null;
     let refused = false;
     d.target = null;
     if (at && d.what.kind === "tile") {

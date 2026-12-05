@@ -5,6 +5,8 @@
 // this client's state and the screen, so the popover (`renderer/inspector.ts`) only draws it.
 import { arrange, floorPx, foldRank, hasTerminal, isSpine, widthPx, type ClientState, type Row, type Screen, type Width } from "./columns";
 import { SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
+import type { SpaceView } from "../shared/api";
+import { spineLabel } from "../space/label";
 
 /** What the doc knows about a tile beyond the row: its terminal's address, and the tile that started it. */
 export interface TileFacts {
@@ -16,12 +18,23 @@ export interface TileFacts {
   parentName: string | null;
 }
 
+/** What the doc knows about the space's tiles beyond the row: address, and the tile that started each. */
+export function tileFacts(space: SpaceView): (tile: string) => TileFacts {
+  return (id) => {
+    const t = space.tiles.find((x) => x.id === id);
+    const parent = t?.parent ?? null;
+    const p = parent ? space.tiles.find((x) => x.id === parent) : undefined;
+    return { address: t?.address ?? null, parent, parentName: p ? spineLabel(p) : null };
+  };
+}
+
 /** A minimum or maximum, and where it comes from. */
 export interface Limit {
   value: string;
   source: "type floor" | "set by drag" | "none";
 }
 
+/** A tile of the inspected column, as the inspector shows it: each field a line of text. */
 export interface TileInspection {
   id: string;
   address: string;
@@ -32,6 +45,7 @@ export interface TileInspection {
   startedBy: string;
 }
 
+/** A column as the inspector shows it (`inspect`): each field a line of text, then its tiles. */
 export interface Inspection {
   id: string;
   /** `2 of 4`. */
@@ -62,7 +76,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
   const cell = screen.cell;
   const terminal = hasTerminal(r, c);
   const spine = isSpine(s, c.id);
-  const kinds = new Map(r.tiles.map((t) => [t.id, t]));
+  const tileById = new Map(r.tiles.map((t) => [t.id, t]));
   const cols = (px: number) => Math.floor((px - TERMINAL_CHROME.x) / cell.width);
   const show = (w: Width) => (w.unit === "cells" ? `${w.value} cols` : `${w.value} px`);
 
@@ -76,7 +90,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
 
   const total = c.heights.length === c.tiles.length && c.heights.every((h) => Number.isFinite(h) && h > 0) ? c.heights.reduce((a, b) => a + b, 0) : 0;
   const tiles = c.tiles.map((id, j): TileInspection => {
-    const t = kinds.get(id);
+    const t = tileById.get(id);
     const type = t?.type ?? "shell";
     const f = facts(id);
     const p = at.tiles[j];
@@ -97,7 +111,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
     id: c.id,
     position: `${i + 1} of ${r.columns.length}`,
     state: s.folded.includes(c.id) ? "folded" : s.autoFolded.includes(c.id) ? "auto-folded" : "shown",
-    pinned: c.tiles.some((id) => kinds.get(id)?.pinned) ? "yes: auto-folds last" : "no",
+    pinned: c.tiles.some((id) => tileById.get(id)?.pinned) ? "yes: auto-folds last" : "no",
     width: spine ? `spine (${SPINE_PX} px)` : terminal ? `${cols(at.width)} cols (${at.width} px)` : `${at.width} px`,
     min,
     max,

@@ -10,13 +10,14 @@
 import { columnOf, type Arrangement, type Row, type TileDrop } from "./columns";
 import { GAP_PX, MAX_STACK } from "./limits";
 
+/** A pointer position in main-area px. */
 export interface Point {
   x: number;
   y: number;
 }
 
 /** A rect in main-area px. */
-export interface Box {
+export interface Rect {
   x: number;
   y: number;
   width: number;
@@ -30,12 +31,12 @@ export interface Size {
 }
 
 /** Where a dragged tile would land, and the wireframe showing it; a refused one has no drop and is shown in red. */
-export type TileTarget = { drop: TileDrop; refused: false; wire: Box } | { drop: null; refused: true; wire: Box };
+export type TileTarget = { drop: TileDrop; refused: false; wire: Rect } | { drop: null; refused: true; wire: Rect };
 
 /** Where a dragged column would land: the gap `index` (0..n, counted before the move), and its wireframe. */
 export interface ColumnTarget {
   index: number;
-  wire: Box;
+  wire: Rect;
 }
 
 /** How near a gap (in px either side of its middle) the pointer counts as being in it. */
@@ -44,28 +45,28 @@ const NEAR_GAP = 7;
 const GAP_WIRE = 8;
 
 /** The middle of each gap, 0..n: the row's left end, between each two columns, its right end. */
-function gaps(g: Arrangement, size: Size): number[] {
-  return [0, ...g.columns.slice(1).map((c) => c.x - GAP_PX / 2), size.width];
+function gaps(arranged: Arrangement, size: Size): number[] {
+  return [0, ...arranged.columns.slice(1).map((c) => c.x - GAP_PX / 2), size.width];
 }
 
-function gapWire(x: number, size: Size): Box {
+function gapWire(x: number, size: Size): Rect {
   return { x: Math.min(size.width - GAP_WIRE, Math.max(0, x - GAP_WIRE / 2)), y: 0, width: GAP_WIRE, height: size.height };
 }
 
 /** Where `tile` lands when dropped at `p`; null where it lands nowhere or changes nothing. */
-export function tileTarget(r: Row, g: Arrangement, size: Size, p: Point, tile: string): TileTarget | null {
+export function tileTarget(r: Row, arranged: Arrangement, size: Size, p: Point, tile: string): TileTarget | null {
   const src = columnOf(r, tile);
   if (!src) return null;
   const si = r.columns.indexOf(src);
   const alone = src.tiles.length === 1;
-  const b = gaps(g, size);
+  const middles = gaps(arranged, size);
   // A new column at gap i, unless the tile is alone in its column right beside it.
-  const toGap = (i: number, wire: Box): TileTarget | null => (alone && (i === si || i === si + 1) ? null : { drop: { kind: "column", index: i }, refused: false, wire });
-  const near = b.findIndex((x) => Math.abs(p.x - x) <= NEAR_GAP);
-  if (near >= 0) return toGap(near, gapWire(b[near]!, size));
-  const ci = g.columns.findIndex((c) => p.x >= c.x && p.x < c.x + c.width);
+  const toGap = (i: number, wire: Rect): TileTarget | null => (alone && (i === si || i === si + 1) ? null : { drop: { kind: "column", index: i }, refused: false, wire });
+  const near = middles.findIndex((x) => Math.abs(p.x - x) <= NEAR_GAP);
+  if (near >= 0) return toGap(near, gapWire(middles[near]!, size));
+  const ci = arranged.columns.findIndex((c) => p.x >= c.x && p.x < c.x + c.width);
   if (ci < 0) return null;
-  const ac = g.columns[ci]!;
+  const ac = arranged.columns[ci]!;
   const c = r.columns[ci]!;
   if (ac.spine) return { drop: null, refused: true, wire: { x: ac.x, y: 0, width: ac.width, height: size.height } };
   const at = ac.tiles.find((t) => p.y >= t.y && p.y < t.y + t.height);
@@ -90,14 +91,14 @@ export function tileTarget(r: Row, g: Arrangement, size: Size, p: Point, tile: s
 }
 
 /** Where the column `colId` lands when dropped at `p`: the nearest gap; null at its own place. */
-export function columnTarget(r: Row, g: Arrangement, size: Size, p: Point, colId: string): ColumnTarget | null {
+export function columnTarget(r: Row, arranged: Arrangement, size: Size, p: Point, colId: string): ColumnTarget | null {
   const from = r.columns.findIndex((c) => c.id === colId);
   if (from < 0) return null;
-  const b = gaps(g, size);
+  const middles = gaps(arranged, size);
   let best = 0;
-  b.forEach((x, i) => {
-    if (Math.abs(p.x - x) < Math.abs(p.x - b[best]!)) best = i;
+  middles.forEach((x, i) => {
+    if (Math.abs(p.x - x) < Math.abs(p.x - middles[best]!)) best = i;
   });
   if (best === from || best === from + 1) return null;
-  return { index: best, wire: gapWire(b[best]!, size) };
+  return { index: best, wire: gapWire(middles[best]!, size) };
 }

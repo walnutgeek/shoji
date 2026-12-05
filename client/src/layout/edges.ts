@@ -16,11 +16,11 @@ export type Handle = { kind: "edge"; column: string; x: number } | { kind: "divi
 export type EdgeWrite = { kind: "widths"; column: string; min: number | null; max: number | null } | { kind: "heights"; column: string; heights: number[] };
 
 /** Where the handles go, for a row as `arrange` placed it. */
-export function handles(g: Arrangement): Handle[] {
+export function handles(arranged: Arrangement): Handle[] {
   const out: Handle[] = [];
-  g.columns.forEach((c, i) => {
+  arranged.columns.forEach((c, i) => {
     if (c.spine) return;
-    if (i < g.columns.length - 1) out.push({ kind: "edge", column: c.id, x: c.x + c.width });
+    if (i < arranged.columns.length - 1) out.push({ kind: "edge", column: c.id, x: c.x + c.width });
     c.tiles.slice(0, -1).forEach((t, j) => out.push({ kind: "divider", column: c.id, j, x: c.x, width: c.width, y: t.y + t.height }));
   });
   return out;
@@ -36,8 +36,8 @@ export interface Drag {
   width: number;
   /** A divider: the column's tile heights in px when the drag began. */
   heights: number[];
-  min0: Width | null;
-  max0: Width | null;
+  startMin: Width | null;
+  startMax: Width | null;
 }
 
 /** Begins a drag of `h` (null if its column is gone or a spine now). */
@@ -45,7 +45,7 @@ export function beginDrag(r: Row, s: ClientState, screen: Screen, h: Handle): Dr
   const c = r.columns.find((x) => x.id === h.column);
   const at = arrange(r, s, screen).columns.find((x) => x.id === h.column);
   if (!c || !at || at.spine) return null;
-  return { handle: h, row: r, state: s, screen, width: at.width, heights: at.tiles.map((t) => t.height), min0: c.min, max0: c.max };
+  return { handle: h, row: r, state: s, screen, width: at.width, heights: at.tiles.map((t) => t.height), startMin: c.min, startMax: c.max };
 }
 
 /**
@@ -55,7 +55,7 @@ export function beginDrag(r: Row, s: ClientState, screen: Screen, h: Handle): Dr
  */
 export function dragTo(d: Drag, delta: number): Layout {
   const h = d.handle;
-  if (h.kind === "edge") return dragEdge(d.row, d.state, d.screen, h.column, { from: d.width, to: d.width + delta, min0: d.min0, max0: d.max0 });
+  if (h.kind === "edge") return dragEdge(d.row, d.state, d.screen, h.column, { from: d.width, to: d.width + delta, startMin: d.startMin, startMax: d.startMax });
   return { columns: dragDivider(d.row, d.screen, h.column, h.j, d.heights, delta), state: d.state };
 }
 
