@@ -421,6 +421,16 @@ describe("columns you didn't make", () => {
     expect(shrunk.slack).toBe(0);
   });
 
+  test("the squeeze is only for arriving spines: a row already too wide folds as usual", () => {
+    const { r, s } = arrival(room(3), true);
+    const after = arrive(r, s, room(2, 1), ["cn"], { badge: true });
+    expect(after.autoFolded).toEqual(["cc", "cn"]);
+    expect(after.slack).toBe(SPINE_PX + GAP_PX);
+    const nothing = arrive(r, { ...after, slack: 0, seen: ["ca", "cn", "cb", "cc"] }, room(1, 2), [], { badge: false });
+    expect(nothing.slack).toBe(0);
+    expect(nothing.autoFolded).toEqual(["cc", "cn", "cb"]);
+  });
+
   test("another client's columns arrive the same way, each in turn", () => {
     const r = row([shell("a"), shell("b"), shell("x"), shell("y")]);
     const before = row([shell("a"), shell("b")]);

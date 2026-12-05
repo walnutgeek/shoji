@@ -588,20 +588,24 @@ export function moveColumn(r: Row, s: ClientState, screen: Screen, colId: string
 /**
  * Columns that are new to this client (an agent's tile, another client's column; already in
  * `r.columns`, where the doc put them): each, in turn, is shown if the row fits with it shown
- * without folding anything; otherwise it lands auto-folded (its tiles badged with `badge`, for an
- * agent's) and comes back by rule 2. Focus never moves. An arriving spine never folds anything:
- * if even the spines don't fit, the shown columns are squeezed by those px (`slack`).
+ * without folding anything; otherwise it lands auto-folded (its tiles badged when `badge` says so,
+ * for an agent's) and comes back by rule 2. Focus never moves. An arriving spine never folds
+ * anything: if even the spines don't fit, the shown columns are squeezed by those px (`slack`).
+ * Pass every new column in one call: a column not passed counts as shown.
  */
-export function arrive(r: Row, s0: ClientState, screen: Screen, columnIds: string[], opts: { badge: boolean }): ClientState {
-  const s = clean(r, s0);
-  const ids = columnIds.filter((id) => indexOf(r, id) >= 0 && !isSpine(s, id));
+export function arrive(r: Row, s0: ClientState, screen: Screen, columnIds: string[], opts: { badge: boolean | ((columnId: string) => boolean) }): ClientState {
+  const known = clean(r, s0);
+  const ids = columnIds.filter((id) => indexOf(r, id) >= 0 && !isSpine(known, id));
+  // The row without them first, by the rule as usual (a shrink in the same change folds), so the
+  // squeeze below is only ever for the arriving spines.
+  const s = copy(settle({ ...r, columns: r.columns.filter((c) => !ids.includes(c.id)) }, known, screen));
   s.autoFolded.push(...ids);
   for (const id of ids) {
     const shown = { ...s, autoFolded: s.autoFolded.filter((x) => x !== id) };
     if (fits(r, shown, screen)) s.autoFolded = shown.autoFolded;
-    else if (opts.badge) for (const t of r.columns[indexOf(r, id)]!.tiles) if (!s.badged.includes(t)) s.badged.push(t);
+    else if (typeof opts.badge === "function" ? opts.badge(id) : opts.badge) for (const t of r.columns[indexOf(r, id)]!.tiles) if (!s.badged.includes(t)) s.badged.push(t);
   }
-  if (!fits(r, s, screen)) s.slack = need(r, s, screen.cell) - screen.width;
+  if (ids.length && !fits(r, s, screen)) s.slack = need(r, s, screen.cell) - screen.width;
   return settle(r, s, screen);
 }
 

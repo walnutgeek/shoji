@@ -1,18 +1,20 @@
-// This client's layout state on disk (folds, focus, column widths, use times): one JSON file per
-// box, `<base>/<box>.json`, holding each space's `ClientLayout`. Per client by design (screen size
-// drives folding), so it never goes into the shared `shoji` doc. The base dir is injectable:
+// This client's layout state on disk (folded and auto-folded columns, focus, use times, badges):
+// one JSON file per box, `<base>/<box>.json`, holding each space's state by column id
+// (`SavedLayout`: the column engine's `ClientState`, or the old engine's layout until it is
+// migrated). Per client by design (screen size drives folding), so it never goes into the shared
+// `shoji` doc. The base dir is injectable:
 // tests and e2e runs point it at a temp dir. Beside them, `.boxes.json` holds what this client
 // remembers across its boxes (ticket 18): which boxes, collapsed ones, new-space directories.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parseLayout, type ClientLayout } from "../layout/engine";
+import { parseSaved, type SavedLayout } from "../layout/follow";
 import { parsePrefs, type ClientPrefs } from "../space/box-set";
 
 export const CLIENT_STATE_SCHEMA = 1;
 
 /** Space id → that space's layout on this client. */
-export type ClientState = Record<string, ClientLayout>;
+export type SavedLayouts = Record<string, SavedLayout>;
 
 /** `$SHOJI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/shoji`, else `~/.config/shoji`. */
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -28,7 +30,7 @@ export function clientStatePath(base: string, box: string): string {
 }
 
 /** What was saved for the box; a missing or unreadable file is nothing saved. */
-export function loadClientState(base: string, box: string): ClientState {
+export function loadClientState(base: string, box: string): SavedLayouts {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(clientStatePath(base, box), "utf8"));
@@ -37,13 +39,13 @@ export function loadClientState(base: string, box: string): ClientState {
   }
   const spaces = typeof raw === "object" && raw !== null ? (raw as { spaces?: unknown }).spaces : undefined;
   if (typeof spaces !== "object" || spaces === null || Array.isArray(spaces)) return {};
-  const out: ClientState = {};
-  for (const [id, v] of Object.entries(spaces)) if (typeof v === "object" && v !== null && !Array.isArray(v)) out[id] = parseLayout(v);
+  const out: SavedLayouts = {};
+  for (const [id, v] of Object.entries(spaces)) if (typeof v === "object" && v !== null && !Array.isArray(v)) out[id] = parseSaved(v);
   return out;
 }
 
 /** Saves the box's state, replacing the file in one step (write, then rename). */
-export function saveClientState(base: string, box: string, state: ClientState): void {
+export function saveClientState(base: string, box: string, state: SavedLayouts): void {
   mkdirSync(base, { recursive: true });
   const path = clientStatePath(base, box);
   writeFileSync(`${path}.tmp`, JSON.stringify({ schema: CLIENT_STATE_SCHEMA, spaces: state }, null, 1));

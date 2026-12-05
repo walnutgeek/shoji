@@ -1,4 +1,4 @@
-// What a tile is called in its header and in the strip, and the program a shell tile names
+// What a tile is called in its header and on a spine, and the program a shell tile names
 // there: what runs in its terminal's foreground, unless that is its own shell at the prompt.
 import type { TerminalInfo } from "../runtime/runtime";
 import type { TileType } from "./doc";
@@ -35,7 +35,7 @@ export function tileLabel(tile: LabelledTile, parentTerminal?: string | null): s
   return name(tile) + (tile.pinned ? " · pinned" : "") + (parentTerminal ? ` · from ${parentTerminal}` : "");
 }
 
-/** A tile's strip item, without the started-from arrow: `shell · fresh t4 ·pinned`. */
-export function stripLabel(tile: LabelledTile): string {
+/** A tile's name on a spine, without the started-from arrow: `shell · fresh t4 ·pinned`. */
+export function spineLabel(tile: LabelledTile): string {
   return `${name(tile)}${tile.terminal ? ` ${tile.terminal}` : ""}${tile.pinned ? " ·pinned" : ""}`;
 }

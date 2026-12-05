@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { clientStatePath, configDir, loadClientState, loadPrefs, prefsPath, saveClientState, savePrefs } from "../src/main/client-state";
-import { emptyLayout } from "../src/layout/engine";
+import { emptyState } from "../src/layout/columns";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -17,10 +17,12 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const layout = { columns: [["a"], ["b", "c"]], folded: ["d"], badged: ["d"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, widths: { a: 900 } };
+const layout = { folded: ["cd"], autoFolded: ["cc"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, badged: ["d"], slack: 0, seen: ["ca", "cb", "cc", "cd"] };
+/** What the old engine saved (before ticket 03): read as a layout to migrate, without its widths. */
+const old = { columns: [["a"], ["b", "c"]], folded: ["d"], badged: ["d"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, widths: { a: 900 } };
 
 describe("per-client layout state", () => {
-  test("folds, focus, widths and use times round-trip per space, in <base>/<box>.json", () => {
+  test("folded and auto-folded columns, focus, use times, badges and seen columns round-trip per space, in <base>/<box>.json", () => {
     const base = temp();
     saveClientState(base, "devbox", { s1: layout });
     expect(clientStatePath(base, "devbox")).toBe(join(base, "devbox.json"));
@@ -48,11 +50,20 @@ describe("per-client layout state", () => {
     saveClientState(base, "box", {});
     writeFileSync(clientStatePath(base, "box"), "{not json");
     expect(loadClientState(base, "box")).toEqual({});
-    writeFileSync(clientStatePath(base, "box"), JSON.stringify({ schema: 1, spaces: { s1: layout, s2: "junk", s3: { columns: [[1]], folded: [] } } }));
+    writeFileSync(clientStatePath(base, "box"), JSON.stringify({ schema: 1, spaces: { s1: layout, s2: "junk", s3: { folded: 3, focus: [] } } }));
     const back = loadClientState(base, "box");
     expect(back.s1).toEqual(layout);
     expect(back.s2).toBeUndefined();
-    expect(back.s3).toEqual(emptyLayout());
+    expect(back.s3).toEqual(emptyState());
+  });
+
+  test("the old engine's layout reads as one to migrate, its widths dropped, and round-trips until it is", () => {
+    const base = temp();
+    writeFileSync(join((saveClientState(base, "box", {}), base), "box.json"), JSON.stringify({ schema: 1, spaces: { s1: old } }));
+    const back = loadClientState(base, "box");
+    expect(back.s1).toEqual({ legacy: true, columns: [["a"], ["b", "c"]], folded: ["d"], badged: ["d"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 } });
+    saveClientState(base, "box", back);
+    expect(loadClientState(base, "box")).toEqual(back);
   });
 
   test("the base dir is $SHOJI_CONFIG_DIR, else $XDG_CONFIG_HOME/shoji, else ~/.config/shoji", () => {
@@ -64,9 +75,9 @@ describe("per-client layout state", () => {
   test("a save leaves no temp file behind", () => {
     const base = temp();
     saveClientState(base, "box", { s1: layout });
-    saveClientState(base, "box", { s1: emptyLayout() });
+    saveClientState(base, "box", { s1: emptyState() });
     expect(existsSync(clientStatePath(base, "box") + ".tmp")).toBe(false);
-    expect(loadClientState(base, "box")).toEqual({ s1: emptyLayout() });
+    expect(loadClientState(base, "box")).toEqual({ s1: emptyState() });
   });
 });
 

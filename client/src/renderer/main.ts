@@ -1,13 +1,20 @@
-// The window: the sidebar listing each box's spaces (`sidebar.ts`), the shown space's tiles
-// laid out by the layout engine (`src/layout/engine.ts`) in a row of columns, and the strip
-// listing every tile. Each live tile is an xterm.js (WebGL renderer) attached through the runtime
-// adapter; a finished one shows its last screen and exit status. Only the shown space's tiles and
-// those of the space used just before it stay attached (`src/space/attachment.ts`). The engine's state is this client's own (saved per box through
-// `window.shoji.layout`, never in the shared doc); only your own input events here count as use.
+// The window: the sidebar listing each box's spaces (`sidebar.ts`), and the shown space's row of
+// columns (shared in the doc) laid out by the column engine (`src/layout/columns.ts`): shown
+// columns, and spines for folded and auto-folded ones in their place. Each live tile is an
+// xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows its last
+// screen and exit status. Only the shown space's tiles and those of the space used just before it
+// stay attached (`src/space/attachment.ts`). The engine's state (folds, focus, use, badges) is this
+// client's own, by column id (saved per box through `window.shoji.layout`, never in the shared
+// doc); only your own input events here count as use. How the state follows the row, arrivals
+// included, is `src/layout/follow.ts`.
 // Shoji's own commands are Ctrl+B keys (`src/keys/keymap.ts`), handled before xterm sees them.
-// A tile an agent started (`hc run` from its terminal) is placed next to that agent by rules 6 and
-// 7: visible if it fits, else folded with a badge, never folding anything or taking focus. The
-// sidebar lists the box's unplaced terminals, which you add to the shown space from there.
+// A tile an agent started (`hc run` from its terminal) is a new column right of its agent's
+// (placed by the doc): shown if it fits, else auto-folded with a badge, never folding anything or
+// taking focus. The sidebar lists the box's unplaced terminals, which you add to the shown space
+// from there.
+// Rendering is factored per column (`renderColumn`: its tiles, and the column controls in the top
+// tile's header, `columnControls`) and per spine (`renderSpine`), for the edge, drag and inspector
+// tickets to hook into.
 // A viewer tile is a header here and, over its body, a view of its own that the main process
 // keeps on the rect this page reports (`window.shoji.viewer`): the gateway's viewer page for the
 // space's project. Keys typed in it come back through the same key map.
@@ -20,15 +27,14 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
-import { arrange, emptyLayout, fit, fold, focus, isVisible, neighbour, setWidth, sync, touch, unfold, type Cell, type ClientLayout, type LayoutTile, type Origin, type Screen } from "../layout/engine";
-import { arrived, type ShowKind } from "../layout/arrival";
-import { GAP_PX } from "../layout/limits";
+import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen } from "../layout/columns";
+import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { spaceEntry, spaceName } from "../space/doc";
 import { accountOfTile, isUnknownAgent } from "../space/agents";
-import { stripLabel, tileLabel } from "../space/label";
+import { spineLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { takeCopies } from "./clipboard";
@@ -42,8 +48,8 @@ declare global {
     shoji: ShojiApi;
     /** For the smoke test: each tile's xterm, by tile id. */
     shojiTerms: Record<string, Terminal>;
-    /** For the smoke test: this client's layout of the shown space. */
-    shojiLayout: () => ClientLayout;
+    /** For the smoke test: this client's layout of the shown space, in tiles (`tileView`), and its state by column id. */
+    shojiLayout: () => LayoutView & { state: ClientState | null };
     /** For the smoke test: the terminal font's cell, as the layout engine is given it. */
     shojiCell: () => Cell;
   }
@@ -58,6 +64,14 @@ interface TileParts {
   status: HTMLElement;
   /** The agent's status (OSC 7501), as this screen shows it. */
   agent: HTMLElement;
+  /**
+   * The column controls at the start of the header, shown only while the tile is its column's top
+   * tile (`columnControls`): the fold control now; the grip and info button join it (tickets 05, 06).
+   */
+  controls: HTMLElement;
+  /** Marks the tile badged in its header (it is also marked on its spine, while folded). */
+  badge: HTMLElement;
+  pin: HTMLElement;
 }
 
 interface TermUi extends TileParts {
@@ -86,7 +100,6 @@ type TileUi = TermUi | ViewerUi;
 const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi } = window.shoji;
 const bar = document.getElementById("bar")!;
 const main = document.getElementById("main")!;
-const strip = document.getElementById("strip")!;
 const keysHint = document.getElementById("keys")!;
 const help = document.getElementById("help")!;
 help.onclick = () => closeHelp();
@@ -104,28 +117,34 @@ let recentSpaces: string[] = [];
 /** A terminal's scrollback in a tile, and the history hc paints first when a tile attaches. */
 const SCROLLBACK = 10_000;
 
-/** The shown space and its box, this client's layout of it, and every space's saved layout, per box. */
+/** The shown space and its box, this client's state of it (null: none yet), and every space's saved layout, per box. */
 let space: SpaceView | null = null;
 let spaceBox: string | null = null;
-let layout: ClientLayout = emptyLayout();
-const saved = new Map<string, Record<string, ClientLayout>>();
+let layout: ClientState | null = null;
+/** The shown space's old saved layout (before ticket 03), migrated on its first layout. */
+let legacy: LegacyLayout | null = null;
+/** The row as last laid out for the shown space (in this session): a focused tile gone from it moves focus as a close does. */
+let lastRow: Row | null = null;
+const saved = new Map<string, Record<string, SavedLayout>>();
 /** The tile the window last put keyboard focus on, so focus is only moved when the layout's focus changes. */
 let appliedFocus: string | null = null;
 let focusingFromCode = false;
-/**
- * Who asked for tiles that aren't in the doc yet: "user" for those you create here. A tile that
- * appears without an entry is another client's ("other"), or an agent's ("agent", anchored to
- * its parent tile: see `agentTiles`). By tile id, as the shown space's layout knows tiles.
- */
-const origins: Record<string, Origin> = {};
+/** Tiles you made here that the doc doesn't have yet: their new column is focused when it comes (`follow`). By tile id. */
+const mine = new Set<string>();
+/** Viewers reopened here for a review that the doc doesn't have yet: like an agent's tile, badged if they land auto-folded. */
+const reopened = new Set<string>();
+/** Spaces (keys) whose columns this client asked to write as the shared ones (migration). */
+const adopting = new Set<string>();
 /**
  * What each tile's agent status shows here, by tile key: as reported, except that a turn that
  * ended while you weren't looking shows `done` until you look (src/space/attention.ts). Fed from
  * every state the main process pushes (hc's status events, for every space, attached or not).
  */
 const attention = new Attention();
-const anchors: Record<string, string> = {};
-window.shojiLayout = () => layout;
+window.shojiLayout = () => {
+  const r = space ? rowOf(space) : null;
+  return { ...tileView(r ?? { columns: [], tiles: [] }, layout ?? emptyState()), state: layout };
+};
 window.shojiCell = () => cell();
 
 /** A tile of the shown space's box, by its id there. */
@@ -264,7 +283,7 @@ function markReady(): void {
 }
 // Coming back to the window is looking at its focused tile again.
 window.addEventListener("focus", () => apply());
-// A smaller window auto-folds (rule 3); a bigger one leaves folded tiles folded.
+// A smaller window auto-folds the column farthest from the focused one; a bigger one brings auto-folded ones back, the last folded first.
 new ResizeObserver(() => relayout()).observe(main);
 
 /** The boxes as the sidebar and the space keys see them, in the order added: a box not reached yet lists its known spaces. */
@@ -294,7 +313,7 @@ function render(): void {
   const at = key ? splitRef(key) : null;
   const box = at ? at.box : null;
   const shown = at ? (boxes.find((b) => b.box === at.box)?.spaces.find((s) => s.id === at.id) ?? null) : null;
-  const focused = key && key === shownSpace ? layout.focus : null;
+  const focused = key && key === shownSpace ? (layout?.focus ?? null) : null;
   for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
   document.title = shown ? `Shoji — ${box} · ${spaceName(shown)}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
@@ -303,7 +322,10 @@ function render(): void {
   barFor = barKey;
   // A space shown before its box's layouts were read (known from an earlier run) takes its saved layout once they are.
   if (key !== shownSpace || (!layoutRead && at && loaded.has(at.box))) {
-    layout = (at && saved.get(at.box)?.[at.id]) || emptyLayout();
+    const was = at ? saved.get(at.box)?.[at.id] : undefined;
+    layout = was && !isLegacy(was) ? was : null;
+    legacy = was && isLegacy(was) ? was : null;
+    lastRow = null;
     layoutRead = !!at && loaded.has(at.box);
     appliedFocus = null;
   }
@@ -358,8 +380,15 @@ function showSpace(shown: SpaceView | null, kept: { box: string; space: SpaceVie
 
 // --- Layout -----------------------------------------------------------------------------------
 
-function layoutTiles(): LayoutTile[] {
-  return (space?.tiles ?? []).map((t) => ({ id: t.id, type: t.type, pinned: t.pinned }));
+/**
+ * The space's row as the engine takes it: its shared columns and tiles. A space with no columns
+ * shared yet (written before schema 3) shows the columns this client writes for it (`adopt`):
+ * from its old layout if it has one, else one column per tile.
+ */
+function rowOf(s: SpaceView): Row {
+  const tiles = s.tiles.map((t) => ({ id: t.id, type: t.type, pinned: t.pinned }));
+  const columns = !s.sharedColumns && legacy && s === space ? legacyColumns(legacy, s.tiles.map((t) => t.id)) : s.columns;
+  return { columns, tiles };
 }
 
 let measured: Cell | null = null;
@@ -417,63 +446,76 @@ boxApi.onShown((box, shown) => {
   render();
 });
 
-/** The shown space's viewer after a show there (`arrived`): back by rule 6 for a review, badged for an artifact; a closed one is opened again. */
-function viewerFor(l: ClientLayout, lt: LayoutTile[], s: Screen): ClientLayout {
+/** The shown space's viewer after a show there (`shown` in follow.ts): back for a review, badged for an artifact; a closed one is reopened. */
+function viewerFor(l: ClientState, r: Row, s: Screen): ClientState {
   const key = shownSpace;
   const what = key ? shows.get(key) : undefined;
-  if (!key || !what || !space || !spaceBox || !loaded.has(spaceBox)) return l;
+  if (!key || !what || !space || !spaceBox) return l;
   shows.delete(key);
-  const r = arrived(l, lt, s, what, Date.now());
-  if (r.open) {
-    // Placed when it is in the doc, as a tile its agent asked for, next to the agent tile.
+  const out = showArrived(r, l, s, space.tiles, what);
+  if (out.open) {
+    // A new column right of the agent's (the doc places it), arriving as an agent's tile would.
     const id = crypto.randomUUID().slice(0, 8);
-    origins[id] = "agent";
-    if (r.open.after) anchors[id] = r.open.after;
-    void api.addViewer(spaceBox, space.id, { id, after: r.open.after ?? undefined, unlessOne: true }).catch((e: Error) => {
-      delete origins[id];
-      delete anchors[id];
+    reopened.add(id);
+    void api.addViewer(spaceBox, space.id, { id, after: out.open.after ?? undefined, unlessOne: true }).catch((e: Error) => {
+      reopened.delete(id);
       report(e);
     });
   }
-  return r.layout;
+  return out.state;
 }
 
-/** Brings the layout in line with the space's tiles and the window (placing new tiles, auto-folding), then shows it. */
+/** Tiles of the space an agent started there: their columns arrive with a badge when they land auto-folded. */
+function agentTiles(s: SpaceView): Set<string> {
+  return new Set(s.tiles.filter((t) => isAgentTile(s, t)).map((t) => t.id));
+}
+
+function isAgentTile(s: SpaceView, t: TileView): boolean {
+  return t.parent !== null && s.tiles.some((x) => x.id === t.parent);
+}
+
+/**
+ * Brings this client's state in line with the shown space's row and the window (`follow`: the
+ * rule, arrivals, your new tiles, a focused tile gone), then shows it. Not before the box's saved
+ * layouts are read: an empty state would overwrite them.
+ */
 function relayout(): void {
   const s = screen();
-  if (!space || !s) return apply();
-  const lt = layoutTiles();
-  agentTiles(space, layout);
-  let next = fit(sync(layout, lt, s, Date.now(), origins, anchors), lt, s);
-  for (const t of lt) {
-    delete origins[t.id];
-    delete anchors[t.id];
+  if (!space || !spaceBox || !s || !loaded.has(spaceBox)) return apply();
+  const r = rowOf(space);
+  adopt(spaceBox, space, r);
+  if (legacy) {
+    layout = migrate(legacy, r.columns);
+    legacy = null;
   }
-  next = viewerFor(next, lt, s);
+  const agents = agentTiles(space);
+  for (const id of reopened) agents.add(id);
+  let next = follow(r, lastRow, layout, s, { mine, agents }, Date.now());
+  for (const t of r.tiles) {
+    mine.delete(t.id);
+    reopened.delete(t.id);
+  }
+  next = viewerFor(next, r, s);
+  lastRow = r;
   commit(next);
 }
 
 /**
- * Tiles an agent started that this client hasn't laid out yet: rules 6 and 7 place them next to
- * their parent tile. Only in a space this client has laid out before (while it was away, too); on
- * a first look at a space every tile is simply there already, as another client's would be.
+ * Migration (schema 3): a space with no shared columns gets this client's, once per space and
+ * run (the first client to write them wins; the doc ignores the rest). Not into a newer doc.
  */
-function agentTiles(s: SpaceView, l: ClientLayout): void {
-  if (l.columns.length === 0 && l.folded.length === 0) return;
-  for (const t of s.tiles) {
-    if (!isNewAgentTile(s, l, t) || t.id in origins) continue;
-    origins[t.id] = "agent";
-    anchors[t.id] = t.parent!;
-  }
+function adopt(box: string, s: SpaceView, r: Row): void {
+  const key = refKey(box, s.id);
+  if (s.sharedColumns || adopting.has(key) || states.get(box)?.newerDoc) return;
+  adopting.add(key);
+  void api.adoptColumns(box, s.id, r.columns).catch((e: Error) => {
+    adopting.delete(key);
+    report(e);
+  });
 }
 
-function isNewAgentTile(s: SpaceView, l: ClientLayout, t: TileView): boolean {
-  return t.parent !== null && s.tiles.some((x) => x.id === t.parent) && !isVisible(l, t.id) && !l.folded.includes(t.id);
-}
-
-/** Takes a new layout: saves it if it changed, and shows it. */
-function commit(next: ClientLayout, show = true): void {
-  // Not before the box's saved layouts are read: an empty one would overwrite them.
+/** Takes a new state: saves it if it changed, and shows it. */
+function commit(next: ClientState, show = true): void {
   if (JSON.stringify(next) !== JSON.stringify(layout) && space && spaceBox && loaded.has(spaceBox)) {
     layout = next;
     const mine = saved.get(spaceBox) ?? {};
@@ -484,44 +526,130 @@ function commit(next: ClientLayout, show = true): void {
   if (show) apply();
 }
 
-/** Places the visible tiles where the engine says, hides folded ones, redraws the strip, and moves keyboard focus if the layout's focus moved. */
+/** The spines on screen, by column id: kept across renders, so a click on one is never lost to a redraw. */
+const spines = new Map<string, HTMLElement>();
+
+/**
+ * Draws the shown space as the engine arranges it: each column (`renderColumn`) or spine
+ * (`renderSpine`) in its place; tiles not placed are hidden. Moves the keyboard if the focus moved.
+ */
 function apply(): void {
   const s = screen();
-  const lt = layoutTiles();
-  const g = s && space ? arrange(layout, lt, s) : { columns: [], overflow: false };
+  const r = space ? rowOf(space) : null;
+  const g: Arrangement = s && r && layout ? arrange(r, layout, s) : { columns: [], overflow: false };
   const placed = new Set<string>();
-  for (const col of g.columns) {
-    for (const p of col.tiles) {
-      const t = tiles.get(keyOf(p.id));
-      if (!t) continue;
-      placed.add(keyOf(p.id));
-      Object.assign(t.el.style, { display: "", left: `${col.x}px`, top: `${p.y}px`, width: `${col.width}px`, height: `${p.height}px` });
-    }
+  const shownSpines = new Set<string>();
+  g.columns.forEach((at, i) => {
+    const c = r!.columns[i]!;
+    if (at.spine) {
+      renderSpine(c, at);
+      shownSpines.add(c.id);
+    } else for (const id of renderColumn(c, at)) placed.add(id);
+  });
+  for (const [id, sp] of spines) {
+    if (shownSpines.has(id)) continue;
+    sp.remove();
+    spines.delete(id);
   }
   for (const tile of space?.tiles ?? []) {
     const t = termUi(keyOf(tile.id));
     if (t && placed.has(keyOf(tile.id))) activate(tile, t);
   }
-  const focusKey = layout.focus ? keyOf(layout.focus) : null;
+  const focus = layout?.focus ?? null;
+  const focusKey = focus ? keyOf(focus) : null;
   for (const [key, t] of tiles) {
     t.el.dataset.visible = String(placed.has(key));
-    // Whether the tile is the shown space's (visible or folded), not a kept space's hidden one.
+    // Whether the tile is the shown space's (shown or on a spine), not a kept space's hidden one.
     t.el.dataset.shown = String(t.box === spaceBox && (space?.tiles.some((x) => keyOf(x.id) === key) ?? false));
     t.el.classList.toggle("focused", focusKey === key);
+    const badged = t.box === spaceBox && !!layout?.badged.includes(splitRef(key).id);
+    t.badge.hidden = !badged;
     if (!placed.has(key)) t.el.style.display = "none";
   }
   main.dataset.overflow = String(g.overflow);
   placeViewers();
-  renderDividers(g.columns);
   // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
   if (focusKey && document.hasFocus()) attention.look(focusKey);
   renderAttention();
-  renderStrip();
-  if (layout.focus !== appliedFocus) {
-    appliedFocus = layout.focus;
+  if (focus !== appliedFocus) {
+    appliedFocus = focus;
     const t = focusKey ? tiles.get(focusKey) : undefined;
     if (t) giveKeyboard(t);
   }
+}
+
+/**
+ * A shown column: its tiles where the engine put them, and the column controls in its top tile's
+ * header only. Gives the keys of the tiles it placed.
+ */
+function renderColumn(c: Column, at: Arrangement["columns"][number]): string[] {
+  const placed: string[] = [];
+  at.tiles.forEach((p, j) => {
+    const t = tiles.get(keyOf(p.id));
+    if (!t) return;
+    placed.push(keyOf(p.id));
+    Object.assign(t.el.style, { display: "", left: `${at.x}px`, top: `${p.y}px`, width: `${at.width}px`, height: `${p.height}px` });
+    t.el.dataset.column = c.id;
+    columnControls(t, c, j === 0);
+  });
+  return placed;
+}
+
+/**
+ * The column controls in a tile's header: shown on the column's top tile only. The fold control
+ * folds the column; the grip (ticket 05) and the info button (ticket 06) go in `t.controls` too.
+ */
+function columnControls(t: TileUi, c: Column, top: boolean): void {
+  t.controls.hidden = !top;
+  t.controls.dataset.column = c.id;
+}
+
+/**
+ * A folded or auto-folded column: a spine in its place, its tiles' names written vertically in
+ * stack order, with their badges and agent status dots. Folded: solid; auto-folded: dashed and
+ * dimmed. A click on a name unfolds the column and focuses that tile; elsewhere on the spine, the
+ * tile you used last in it. Hover shows the full names.
+ */
+function renderSpine(c: Column, at: Arrangement["columns"][number]): void {
+  let sp = spines.get(c.id);
+  if (!sp) {
+    sp = el("div", { class: "spine", "data-testid": "spine", "data-column-id": c.id });
+    sp.onclick = (e) => {
+      const name = (e.target as HTMLElement).closest<HTMLElement>("[data-testid=spine-name]");
+      const col = space ? columnOf(rowOf(space), name?.dataset.tileId ?? sp!.dataset.top ?? "") : null;
+      if (!col || !layout) return;
+      userUnfold(name?.dataset.tileId ?? lastUsedIn(layout, col));
+    };
+    spines.set(c.id, sp);
+    main.append(sp);
+  }
+  const auto = !!layout?.autoFolded.includes(c.id);
+  sp.dataset.state = auto ? "auto-folded" : "folded";
+  sp.dataset.top = c.tiles[0] ?? "";
+  Object.assign(sp.style, { left: `${at.x}px`, width: `${at.width}px` });
+  const views = c.tiles.flatMap((id) => space?.tiles.find((t) => t.id === id) ?? []);
+  const names = views.map((tile) => {
+    const badged = !!layout?.badged.includes(tile.id);
+    const status = attention.of(keyOf(tile.id));
+    return { tile, badged, status, text: `${tile.parent ? "↳ " : ""}${spineLabel(tile)}` };
+  });
+  sp.title = `${auto ? "Auto-folded for lack of room: comes back by itself" : "Folded: click a name to unfold"}\n${names.map((n) => n.text + (n.status ? ` · ${statusTitle(n.tile, n.status)}` : "")).join("\n")}`;
+  const sig = JSON.stringify(names.map((n) => [n.tile.id, n.badged, n.status, n.text]));
+  if (sp.dataset.sig === sig) return;
+  sp.dataset.sig = sig;
+  sp.replaceChildren(
+    ...names.map((n) => {
+      const name = el(
+        "span",
+        { class: `name${n.badged ? " badged" : ""}`, "data-testid": "spine-name", "data-tile-id": n.tile.id, "data-badged": String(n.badged), "data-status": n.status ?? "" },
+        el("span", { class: "sdot", "data-status": n.status ?? "" }),
+        n.badged ? el("span", { class: "flag", "data-testid": "spine-badge" }, "⚑ ") : "",
+        n.text,
+      );
+      if (n.tile.parent) name.dataset.parent = n.tile.parent;
+      return name;
+    }),
+  );
 }
 
 /** While a viewer's view has the keyboard: this page's own focus is then not where you type. */
@@ -545,8 +673,8 @@ function giveKeyboard(t: TileUi): void {
 
 /**
  * Keeps each viewer tile's view over its body: shown only while the tile is visible in the shown
- * space and no popup is over it. A popup over it (`popup` in popups.ts) swaps the view for a
- * dimmed snapshot of it, taken first, and the view comes back when the popup closes.
+ * space (not on a spine) and no popup is over it. A popup over it (`popup` in popups.ts) swaps the
+ * view for a dimmed snapshot of it, taken first, and the view comes back when the popup closes.
  */
 function placeViewers(): void {
   const bodies = new Map<string, Rect>();
@@ -578,100 +706,65 @@ function placeViewers(): void {
 
 onPopups(() => placeViewers());
 
-/** Handles between columns: dragging one sets your preferred width for the column on its left. */
-function renderDividers(columns: { x: number; width: number; tiles: { id: string }[] }[]): void {
-  for (const d of main.querySelectorAll(".divider")) d.remove();
-  columns.slice(0, -1).forEach((col) => {
-    const d = el("div", { class: "divider", "data-testid": "divider" });
-    Object.assign(d.style, { left: `${col.x + col.width}px`, width: `${GAP_PX}px` });
-    const top = col.tiles[0]!.id;
-    d.onpointerdown = (e) => {
-      e.preventDefault();
-      d.setPointerCapture(e.pointerId);
-      const [x0, w0] = [e.clientX, col.width];
-      d.onpointermove = (m) => commit(setWidth(layout, top, w0 + m.clientX - x0));
-      d.onpointerup = () => {
-        d.onpointermove = null;
-        d.onpointerup = null;
-      };
-    };
-    main.append(d);
-  });
-}
+// --- Your actions: the only things that count as use ---------------------------------------------
 
-/** Every tile of the space in row order: visible ones highlighted, folded ones dimmed, badged ones marked. */
-function renderStrip(): void {
-  const items = (space?.tiles ?? []).map((tile) => {
-    const shown = isVisible(layout, tile.id);
-    const badged = layout.badged.includes(tile.id);
-    const status = attention.of(keyOf(tile.id));
-    const b = el(
-      "button",
-      {
-        class: `item ${shown ? "visible" : "folded"}${layout.focus === tile.id ? " focused" : ""}${badged ? " badged" : ""}`,
-        "data-testid": "strip-tile",
-        "data-tile-id": tile.id,
-        "data-state": shown ? "visible" : "folded",
-        "data-badged": String(badged),
-        "data-status": status ?? "",
-        title: (shown ? "Visible" : "Folded: click to unfold") + (status ? ` · ${statusTitle(tile, status)}` : ""),
-      },
-      el("span", { class: "sdot", "data-status": status ?? "" }),
-      `${tile.parent ? "↳ " : ""}${stripLabel(tile)}`,
-    );
-    if (tile.parent) b.dataset.parent = tile.parent;
-    if (badged) b.append(el("span", { class: "badge" }, " ⚑"));
-    b.onclick = () => userUnfold(tile.id);
-    return b;
-  });
-  strip.replaceChildren(...items);
-}
-
-// --- Your actions: the only things that count as use (rule 4) -----------------------------------
-
-/** Clicking a folded tile in the strip unfolds it next to the focused tile (which may auto-fold others); a visible one is focused. */
-function userUnfold(id: string): void {
+/** Runs an engine action on the shown space's row, this client's state and the window, and takes its result. */
+function act(f: (r: Row, l: ClientState, s: Screen) => ClientState, show = true): void {
   const s = screen();
-  if (!s) return;
-  appliedFocus = null; // the click took the keyboard to the strip: give it back to the focused tile
-  commit(unfold(layout, layoutTiles(), s, id, Date.now()));
+  if (!space || !layout || !s) return;
+  commit(f(rowOf(space), layout, s), show);
 }
 
-/** You fold a tile (its header's fold button, or Ctrl+B f). */
+/** A click on a name on a spine (or `Ctrl+B u`): unfolds the column and focuses that tile; if the row no longer fits, the farthest from it auto-folds. */
+function userUnfold(id: string): void {
+  appliedFocus = null; // the click took the keyboard to the spine: give it to the focused tile
+  act((r, l, s) => focus(r, l, s, id, Date.now()));
+}
+
+/** You fold a tile's column (its fold control, or Ctrl+B f): focus goes to the nearest shown column, right first. */
 function userFold(id: string): void {
-  commit(fold(layout, id));
+  act((r, l, s) => {
+    const c = columnOf(r, id);
+    return c ? fold(r, l, s, c.id) : l;
+  });
 }
 
 function userFocus(id: string): void {
-  if (layout.focus === id) return userTouch(id);
+  if (layout?.focus === id) return userTouch(id);
   appliedFocus = id; // the click or focus already put the keyboard there
-  commit(focus(layout, id, Date.now()));
+  act((r, l, s) => focus(r, l, s, id, Date.now()));
 }
 
 const lastTouch = new Map<string, number>();
-/** Typing, clicks, scrolling: noted at most once a second per tile, which is all LRU needs. */
+/** Typing, clicks, scrolling: noted at most once a second per tile, which is all "used last" needs. */
 function userTouch(id: string): void {
   const now = Date.now();
   if (now - (lastTouch.get(id) ?? 0) < 1000) return;
   lastTouch.set(id, now);
-  commit(touch(layout, id, now), false);
+  act((_r, l) => touch(l, id, now), false);
+}
+
+/** The column the focused tile is in, if any. */
+function focusedColumn(): string | undefined {
+  return space && layout?.focus ? (columnOf(rowOf(space), layout.focus)?.id ?? undefined) : undefined;
 }
 
 /**
- * A new tile of yours (the "+ shell" button, or a key): next to the focused tile (rule 2), in the
- * shared row too. An agent tile is the entry `agent`, else the space's own; a shell space has none,
- * so there it opens the agent picker. A space's own entry the box no longer lists can't start.
+ * A new tile of yours (the "+ shell" button, or a key): a new column right of the focused one,
+ * focused, in the shared row too. An agent tile is the entry `agent`, else the space's own; a shell
+ * space has none, so there it opens the agent picker. A space's own entry the box no longer lists can't start.
  */
 function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
   if (!space || !spaceBox) return hint("No space yet: create one first");
   if (type === "agent" && !agent && !spaceEntry(space)) return openAgentPicker();
   if (type === "agent" && !agent && isUnknownAgent(space, choicesOf(states, spaceBox))) return hint(`unknown agent ${space.agent}: pick another (Ctrl+B A)`);
   const id = crypto.randomUUID().slice(0, 8);
-  origins[id] = "user";
-  const opts = { id, after: layout.focus ?? undefined };
+  mine.add(id);
+  const after = focusedColumn();
+  const opts = after ? { id, afterColumn: after } : { id };
   const [box, sp] = [spaceBox, space.id];
   void (type === "agent" ? api.addAgent(box, sp, agent ? { ...opts, agent } : opts) : type === "viewer" ? api.addViewer(box, sp, opts) : api.addShell(box, sp, opts)).catch((e: Error) => {
-    delete origins[id];
+    mine.delete(id);
     report(e);
   });
 }
@@ -689,13 +782,13 @@ function renderBar(space: SpaceView | null, box: string | null): void {
 
 // --- Sidebar (`sidebar.ts`): what it asks of the window --------------------------------------------
 
-/** You add one of a box's unplaced terminals to the shown space (on that box): like a tile you made, next to the focused one, and focused. */
+/** You add one of a box's unplaced terminals to the shown space (on that box): like a tile you made, a new column right of the focused one, focused. */
 function placeTerminal(box: string, terminal: string): void {
   if (!space || spaceBox !== box) return hint(`Show a space on ${box} first`);
   const id = crypto.randomUUID().slice(0, 8);
-  origins[id] = "user";
-  void api.place(box, terminal, space.id, { id, after: layout.focus ?? undefined }).catch((e: Error) => {
-    delete origins[id];
+  mine.add(id);
+  void api.place(box, terminal, space.id, { id, after: layout?.focus ?? undefined }).catch((e: Error) => {
+    mine.delete(id);
     report(e);
   });
 }
@@ -707,21 +800,48 @@ function selectSpace(key: string): void {
   render();
 }
 
-function mount(box: string, tile: TileView): TermUi {
+/**
+ * A tile's header: the column controls first (shown on its column's top tile only: the fold
+ * control; tickets 05 and 06 add the grip and info button to `controls`), then its badge, title,
+ * agent status, `extra`, status, pin toggle and close.
+ */
+function tileHeader(box: string, tile: TileView, extra: HTMLElement[]) {
   const key = refKey(box, tile.id);
-  const label = el("span", {});
+  const label = el("span", { class: "title", "data-testid": "tile-title" });
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
+  const badge = el("span", { class: "badge", "data-testid": "tile-badge", title: "An agent wants you here" }, "⚑");
+  badge.hidden = true;
+  const button = (cls: string, title: string, text: string, onclick: () => void) => {
+    const b = el("button", { class: cls, "data-testid": cls, title }, text);
+    // Not a click on the tile: folding or closing another column leaves the focus where it is.
+    b.onpointerdown = (e) => e.stopPropagation();
+    b.onclick = () => {
+      if (box === spaceBox) onclick();
+    };
+    return b;
+  };
+  const controls = el("span", { class: "column-controls", "data-testid": "column-controls" }, button("fold", "Fold this column (Ctrl+B f)", "›‹", () => userFold(tile.id)));
+  controls.hidden = true;
+  const pin = button("pin", "Pinned: its column auto-folds last (Ctrl+B t)", "pin", () => {
+    const now = space?.tiles.find((t) => t.id === tile.id);
+    if (now) void api.setPinned(box, tile.id, !now.pinned).catch(report);
+  });
+  const close = button("close", "Close", "×", () => void closeTile(key));
+  const header = el("header", {}, controls, badge, label, agent, ...extra, status, pin, close);
+  return { key, header, label, status, agent, controls, badge, pin };
+}
+
+function mount(box: string, tile: TileView): TermUi {
   const usage = el("span", { class: "usage-badge", "data-testid": "usage-badge" });
   usage.hidden = true;
-  const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
-  const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
+  const { key, header, label, status, agent, controls, badge, pin } = tileHeader(box, tile, [usage]);
   const termEl = el("div", { class: "term" });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   // A box that's down: its tiles can't attach until it's back.
   overlay.classList.toggle("shown", links.get(box)?.link === "reconnecting");
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, usage, status, foldBtn, close), termEl);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, header, termEl);
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
@@ -753,9 +873,7 @@ function mount(box: string, tile: TileView): TermUi {
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
   new ResizeObserver(() => fit.fit()).observe(termEl);
-  close.onclick = () => void closeTile(key);
-  foldBtn.onclick = () => userFold(tile.id);
-  // Your own input is use (rule 4); terminal output never reaches these handlers.
+  // Your own input is use; terminal output never reaches these handlers.
   const mine = (f: () => void) => () => {
     if (box === spaceBox) f();
   };
@@ -767,7 +885,7 @@ function mount(box: string, tile: TileView): TermUi {
   root.addEventListener("paste", mine(() => userTouch(tile.id)), true);
   root.addEventListener("wheel", mine(() => userTouch(tile.id)), { capture: true, passive: true });
 
-  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, usage, overlay, term, fit, search, attached: false, ended: false };
+  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, controls, badge, pin, usage, overlay, term, fit, search, attached: false, ended: false };
   tiles.set(key, t);
   window.shojiTerms[tile.id] = term;
   return t;
@@ -775,24 +893,17 @@ function mount(box: string, tile: TileView): TermUi {
 
 /** A viewer tile: a header like a terminal's, and a body its view (made by the main process) covers. */
 function mountViewer(box: string, tile: TileView): ViewerUi {
-  const key = refKey(box, tile.id);
-  const label = el("span", {});
-  const status = el("span", { class: "status", "data-testid": "status" });
-  const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
-  const foldBtn = el("button", { class: "fold", "data-testid": "fold", title: "Fold" }, "–");
-  const close = el("button", { class: "close", "data-testid": "close", title: "Close" }, "×");
+  const { key, header, label, status, agent, controls, badge, pin } = tileHeader(box, tile, []);
   const body = el("div", { class: "viewer-body", "data-testid": "viewer-body" });
-  const root = el("section", { class: "tile viewer", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, el("header", {}, label, agent, status, foldBtn, close), body);
+  const root = el("section", { class: "tile viewer", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, header, body);
   root.style.display = "none"; // until the layout places it
   main.append(root);
-  close.onclick = () => void closeTile(key);
-  foldBtn.onclick = () => userFold(tile.id);
   root.addEventListener("pointerdown", () => {
     if (box === spaceBox) userFocus(tile.id);
   });
   // The body is resized by the layout, and moved with the main area: the view follows it.
   new ResizeObserver(() => placeViewers()).observe(body);
-  const t: ViewerUi = { kind: "viewer", box, key, el: root, label, status, agent, body, placed: "null", cover: null };
+  const t: ViewerUi = { kind: "viewer", box, key, el: root, label, status, agent, controls, badge, pin, body, placed: "null", cover: null };
   tiles.set(key, t);
   viewerNote(t);
   return t;
@@ -822,7 +933,7 @@ viewerApi.onKey((_key, outcome) => {
 viewerApi.onFocused((key) => {
   viewerKeyboard = true;
   const id = shownId(key);
-  if (!id || layout.focus === id) return;
+  if (!id || layout?.focus === id) return;
   userFocus(id);
 });
 viewerApi.onUsed((key) => {
@@ -832,6 +943,8 @@ viewerApi.onUsed((key) => {
 
 function update(box: string, tile: TileView, t: TileUi): void {
   const state = states.get(box);
+  t.pin.textContent = tile.pinned ? "pinned" : "pin";
+  t.pin.classList.toggle("on", tile.pinned);
   const parent = tile.parent ? state?.spaces.flatMap((s) => s.tiles).find((x) => x.id === tile.parent) : undefined;
   if (t.kind === "viewer") {
     const project = state?.spaces.find((s) => s.tiles.some((x) => x.id === tile.id))?.project;
@@ -918,7 +1031,7 @@ window.addEventListener("blur", () => {
 });
 
 let hintTimer: ReturnType<typeof setTimeout> | null = null;
-/** A short message by the strip: the prefix waiting, or what a key did not do. */
+/** A short message at the bottom: the prefix waiting, or what a key did not do. */
 function hint(text: string, ms = 2500): void {
   if (hintTimer) clearTimeout(hintTimer);
   hintTimer = null;
@@ -933,16 +1046,14 @@ function showOutcome(o: Outcome): void {
   else hint("");
 }
 
-/** Runs a key command. Each counts as your use of the tile it acts on (rule 4). */
+/** Runs a key command. Each counts as your use of the tile it acts on. */
 function runCommand(c: Command): void {
-  const id = layout.focus;
+  const id = layout?.focus ?? null;
   const t = termUi(id ? keyOf(id) : null);
   switch (c.type) {
-    case "focus": {
-      const to = id ? neighbour(layout, id, c.dir) : null;
-      if (to) commit(focus(layout, to, Date.now()));
-      return;
-    }
+    case "focus":
+      // Onto a spine unfolds it; between shown columns nothing else changes.
+      return act((r, l, s) => moveFocus(r, l, s, c.dir, Date.now()));
     case "new":
       return newTile(c.tile);
     case "pick-agent":
@@ -950,11 +1061,9 @@ function runCommand(c: Command): void {
     case "fold":
       if (id) userFold(id);
       return;
-    case "unfold": {
-      const last = layout.folded[layout.folded.length - 1];
-      if (!last) return hint("Nothing is folded");
-      return userUnfold(last);
-    }
+    case "unfold":
+      if (!layout?.folded.length) return hint("Nothing is folded by you");
+      return act((r, l, s) => unfoldLast(r, l, s, Date.now()));
     case "pin": {
       const tile = space?.tiles.find((x) => x.id === id);
       if (!tile || !spaceBox) return;
@@ -1062,7 +1171,7 @@ function openHelp(): void {
 function closeHelp(): void {
   help.hidden = true;
   popup(help, false);
-  const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+  const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
   if (t) giveKeyboard(t);
 }
 
@@ -1074,7 +1183,7 @@ const agentPicker = new AgentPicker(document.getElementById("picker")!, {
     newTile("agent", agent);
   },
   closed() {
-    const t = layout.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
     if (t) giveKeyboard(t);
   },
 });
@@ -1104,7 +1213,7 @@ async function closeTile(id: string): Promise<void> {
     // A closing tile neither reattaches nor reads its screen when its terminal ends.
     const close = () => {
       if (t.kind === "terminal") t.ended = true;
-      return tileApi.close(id);
+      return tileApi.close(id, cell());
     };
     if (!check.ask) return await close();
     const yes = el("button", { "data-testid": "confirm-close" }, `End ${check.program} and close`);
@@ -1128,7 +1237,7 @@ async function closeTile(id: string): Promise<void> {
   }
 }
 
-// --- Agent status: on each tile, in the strip, and per space and box in the sidebar --------------
+// --- Agent status: on each tile, on spines, and per space and box in the sidebar --------------
 
 /** Every indicator again, from `attention` (after a state, or after you looked at a tile). */
 function renderAttention(): void {
@@ -1151,9 +1260,10 @@ function renderTileStatus(tile: TileView, t: TileUi): void {
 }
 
 /**
- * A tile an agent started in the space is badged in its layout here, or is new since you last
- * looked at it. (A space shows the most urgent status of its tiles: every tile whose program
- * reports counts, a shell tile too, since hc clears a shell's status when its prompt is back.)
+ * A tile an agent started in the space is badged in its layout here, or is in a column new since
+ * you last looked at the space. (A space shows the most urgent status of its tiles: every tile
+ * whose program reports counts, a shell tile too, since hc clears a shell's status when its prompt
+ * is back.)
  */
 function spaceBadged(box: string, s: SpaceView): boolean {
   const isShown = refKey(box, s.id) === shownSpace;
@@ -1161,7 +1271,9 @@ function spaceBadged(box: string, s: SpaceView): boolean {
   if (!isShown && shows.has(refKey(box, s.id))) return true;
   if (!l) return false;
   if (s.tiles.some((t) => l.badged.includes(t.id))) return true;
-  return !isShown && (l.columns.length > 0 || l.folded.length > 0) && s.tiles.some((t) => isNewAgentTile(s, l, t));
+  if (isShown || isLegacy(l) || !l.seen.length) return false;
+  const agents = agentTiles(s);
+  return s.columns.some((c) => !l.seen.includes(c.id) && c.tiles.some((t) => agents.has(t)));
 }
 
 function statusTitle(tile: TileView, shown: Shown): string {

@@ -4,7 +4,8 @@
 // One window reaches several boxes (ticket 18), each with its own line, doc, gateway and layout
 // file. A space belongs to one box: space calls name the box; tile and viewer calls take the
 // tile's key, `box/tileId` (`refKey` in src/space/box-set.ts), since tile ids are per box.
-import type { ClientLayout } from "../layout/engine";
+import type { Cell, Column } from "../layout/columns";
+import type { SavedLayout } from "../layout/follow";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind, SpaceAgent } from "../space/doc";
 import type { AgentChoice } from "../space/agents";
@@ -14,7 +15,7 @@ import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 
-export type { AgentChoice, AgentKind, ClientLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
+export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -110,7 +111,12 @@ export interface SpacesApi {
    * A viewer tile (the box's gateway's viewer page for the space's project), placed like `addShell`.
    * `unlessOne`: only if the space has no viewer tile yet (one reopened for a review, ticket 22).
    */
-  addViewer(box: string, spaceId: string, opts?: { id?: string; after?: string; unlessOne?: boolean }): Promise<void>;
+  addViewer(box: string, spaceId: string, opts?: { id?: string; after?: string; afterColumn?: string; unlessOne?: boolean }): Promise<void>;
+  /**
+   * Writes the space's columns as the shared ones, when it has none yet (migration to schema 3:
+   * the first upgraded client to open a space writes its own); changes nothing once it has them.
+   */
+  adoptColumns(box: string, spaceId: string, columns: Column[]): Promise<void>;
   /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
   pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */
@@ -119,11 +125,11 @@ export interface SpacesApi {
   place(box: string, terminal: string, spaceId: string, opts?: { id?: string; after?: string }): Promise<void>;
 }
 
-/** This client's own layout of each space (folds, focus, widths, use times), kept per box on this machine, never in the shared doc. */
+/** This client's own state of each space (folded columns, focus, use times, badges), kept per box on this machine, never in the shared doc. */
 export interface LayoutApi {
   /** What was saved for this box, by space id. */
-  load(box: string): Promise<Record<string, ClientLayout>>;
-  save(box: string, spaceId: string, layout: ClientLayout): void;
+  load(box: string): Promise<Record<string, SavedLayout>>;
+  save(box: string, spaceId: string, layout: SavedLayout): void;
 }
 
 /** Terminal tiles, by tile key (`box/tileId`). */
@@ -135,8 +141,8 @@ export interface TileApi {
   read(key: string): Promise<string>;
   /** Whether closing needs a yes first (a program other than the shell runs in it). */
   closeCheck(key: string): Promise<CloseCheck>;
-  /** Ends the tile's terminal and removes the tile. */
-  close(key: string): Promise<void>;
+  /** Ends the tile's terminal and removes the tile. `cell`: this window's, to convert its column's width limits if the column changes kind. */
+  close(key: string, cell?: Cell): Promise<void>;
   onData(cb: (key: string, bytes: Uint8Array) => void): void;
   onEnd(cb: (key: string, ended: Ended) => void): void;
   /** The tile's line dropped ("reconnecting") or it was reattached ("connected"). */

@@ -36,8 +36,9 @@ import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway
 import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
 import type { BoxLink, BoxList, BoxState } from "../shared/api";
-import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type ClientState } from "./client-state";
-import { parseLayout, type ClientLayout } from "../layout/engine";
+import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type SavedLayouts } from "./client-state";
+import { parseSaved, type SavedLayout } from "../layout/follow";
+import type { Cell, Column } from "../layout/columns";
 import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
@@ -76,7 +77,7 @@ class Box {
   private spP: Promise<BoxSpaces> | null = null;
   /** The spaces once read, for what can't wait (which viewer tiles exist). */
   now: BoxSpaces | null = null;
-  private clientState: ClientState | null = null;
+  private clientState: SavedLayouts | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private stopFeed: (() => void) | null = null;
   private agents: BoxAgents | null = null;
@@ -196,12 +197,12 @@ class Box {
     this.accounts?.opened();
   }
 
-  layouts(): ClientState {
+  layouts(): SavedLayouts {
     return (this.clientState ??= loadClientState(configBase, this.name));
   }
 
-  saveLayout(spaceId: string, layout: ClientLayout): void {
-    this.layouts()[spaceId] = parseLayout(layout);
+  saveLayout(spaceId: string, layout: SavedLayout): void {
+    this.layouts()[spaceId] = parseSaved(layout);
     this.saveTimer ??= setTimeout(() => this.saveLayouts(), 250);
   }
 
@@ -449,11 +450,14 @@ ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts
 ipcMain.handle("spaces:add-agent", async (_e, box: string, spaceId: string, opts: AgentTileOpts = {}) => {
   await (await spacesOf(box)).addAgent(spaceId, opts);
 });
-ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}) => {
+ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opts: { id?: string; after?: string; afterColumn?: string; unlessOne?: boolean } = {}) => {
   await (await spacesOf(box)).addViewer(spaceId, opts);
 });
 ipcMain.handle("spaces:pin", async (_e, box: string, tileId: string, pinned: boolean) => {
   await (await spacesOf(box)).setPinned(tileId, pinned);
+});
+ipcMain.handle("spaces:adopt-columns", async (_e, box: string, spaceId: string, columns: Column[]) => {
+  await (await spacesOf(box)).adoptColumns(spaceId, columns);
 });
 ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
   await (await spacesOf(box)).placeTerminal(terminal, spaceId, opts);
@@ -461,7 +465,7 @@ ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId
 
 ipcMain.handle("layout:load", (_e, box: string) => boxOf(box).layouts());
 ipcMain.on("spaces:picker-opened", (_e, box: string) => boxes.get(box)?.pickerOpened());
-ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: ClientLayout) => boxes.get(box)?.saveLayout(spaceId, layout));
+ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: SavedLayout) => boxes.get(box)?.saveLayout(spaceId, layout));
 
 // --- Terminal tiles, by tile key -----------------------------------------------------------------
 
@@ -499,12 +503,12 @@ ipcMain.handle("tile:close-check", async (_e, key: string) => {
   const { box, id } = splitRef(key);
   return (await spacesOf(box)).closeCheck(id);
 });
-ipcMain.handle("tile:close", async (_e, key: string) => {
+ipcMain.handle("tile:close", async (_e, key: string, cell?: Cell) => {
   const a = attachments.get(key);
   attachments.delete(key);
   await a?.detach();
   const { box, id } = splitRef(key);
-  await (await spacesOf(box)).closeTile(id);
+  await (await spacesOf(box)).closeTile(id, { cell });
 });
 ipcMain.on("tile:input", (_e, key: string, data: string) => attachments.get(key)?.input(data));
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => attachments.get(key)?.resize(size));

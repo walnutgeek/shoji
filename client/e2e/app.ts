@@ -2,7 +2,7 @@
 // per-client layout is saved there, never in the real ~/.config).
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { GAP_PX, MIN_ROWS, MIN_WIDTH, TERMINAL_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "../src/layout/limits";
 import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceAgent, SpaceView } from "../src/shared/api";
 import type { Rect } from "../src/viewer/view";
@@ -108,7 +108,7 @@ export function windowInfo(app: ElectronApplication) {
   });
 }
 
-/** The window's chrome around the main area (bar, strip, margins), in CSS px. */
+/** The window's chrome around the main area (bar, margins), in CSS px. */
 function chrome(page: Page) {
   return page.getByTestId("main").evaluate((e) => ({ w: window.innerWidth - e.clientWidth, h: window.innerHeight - e.clientHeight }));
 }
@@ -191,12 +191,18 @@ export async function typeInto(page: Page, tile: Locator, text: string): Promise
   await page.keyboard.type(text);
 }
 
-/** Tile minimums in CSS px for the terminal font the window actually has (it differs between OSes). */
+/**
+ * Column floors in CSS px for the terminal font the window actually has (it differs between OSes):
+ * any terminal column (`agent` and `shell` alike: 80 cells), a viewer column; and a stacked tile's
+ * least height.
+ */
 export async function minimums(page: Page) {
   const cell = await page.evaluate(() => window.shojiCell());
+  const terminal = FLOOR.terminal.value * cell.width + TERMINAL_CHROME.x;
   return {
-    agent: MIN_WIDTH.agent.cols * cell.width + TERMINAL_CHROME.x,
-    shell: MIN_WIDTH.shell.cols * cell.width + TERMINAL_CHROME.x,
+    agent: terminal,
+    shell: terminal,
+    viewer: FLOOR.viewer.value + VIEWER_CHROME.x,
     height: MIN_ROWS * cell.height + TERMINAL_CHROME.y,
   };
 }
@@ -240,8 +246,12 @@ export function spaces(page: Page, box = "local"): Promise<SpaceView[]> {
 export const tile = (page: Page, id: string): Locator => page.locator(`${SHOWN_TILES}[data-tile-id="${id}"]`);
 /** A tile of any space still mounted (the one shown before stays mounted, hidden), by id. */
 export const anyTile = (page: Page, id: string): Locator => page.locator(`[data-testid=tile][data-tile-id="${id}"]`);
-/** A tile's item in the strip, by id. */
-export const inStrip = (page: Page, id: string): Locator => page.locator(`[data-testid=strip-tile][data-tile-id="${id}"]`);
+/** The spine holding a tile's name (its column folded or auto-folded), by tile id. */
+export const spineOf = (page: Page, id: string): Locator => page.locator("[data-testid=spine]", { has: page.locator(`[data-testid=spine-name][data-tile-id="${id}"]`) });
+/** A tile's name on its column's spine, by tile id: a click unfolds the column and focuses the tile. */
+export const spineName = (page: Page, id: string): Locator => page.locator(`[data-testid=spine-name][data-tile-id="${id}"]`);
+/** A tile's fold control (in its column's top tile header). */
+export const foldOf = (page: Page, id: string): Locator => tile(page, id).getByTestId("fold");
 /** The agent picker (Ctrl+B A). */
 export const picker = (page: Page): Locator => page.getByTestId("agent-picker");
 
@@ -286,5 +296,5 @@ export function stopHc(hc: string, ...envs: NodeJS.ProcessEnv[]): void {
   }
 }
 
-/** Room for the agent and `shells` shell columns side by side, exactly. */
-export const row = (m: { agent: number; shell: number }, shells: number) => Math.ceil(m.agent + shells * (m.shell + GAP_PX));
+/** Room for the agent and `shells` shell columns side by side, exactly, and `spines` spines. */
+export const row = (m: { agent: number; shell: number }, shells: number, spines = 0) => Math.ceil(m.agent + shells * (m.shell + GAP_PX) + spines * (SPINE_PX + GAP_PX));
