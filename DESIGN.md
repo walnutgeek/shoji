@@ -18,39 +18,39 @@ The thesis: **humans talk, agents show.** The client solves three problems, in p
 
 ```
 ┌──────────┬────────────────────────────────────────────────────┐
-│ Spaces   │  ┌────────────┬────────────┬─────────────────────┐ │
-│ ● api  ⚑ │  │ agent TUI  │ bash       │ viewer              │ │
-│ ○ infra  │  │ (pinned)   │ box-b      │ decision card r12   │ │
-│ ◐ web    │  │            ├────────────┤ [A] [B ★] [C]       │ │
-│          │  │            │ fresh      │                     │ │
-│          │  └────────────┴────────────┴─────────────────────┘ │
-│          │  strip: [agent] [bash] [fresh] [viewer] ·logs· ·app⚑· │
+│ Spaces   │  ┌────────────┬────────────┬─┬───────────────────┐ │
+│ ● api  ⚑ │  │ agent TUI  │ bash       │l│ viewer            │ │
+│ ○ infra  │  │ (pinned)   │ box-b      │o│ decision card r12 │ │
+│ ◐ web    │  │            ├────────────┤g│ [A] [B ★] [C]     │ │
+│          │  │            │ fresh      │s│                   │ │
+│          │  └────────────┴────────────┴─┴───────────────────┘ │
 └──────────┴────────────────────────────────────────────────────┘
-               ·x· = folded tile   ⚑ = badge
+               l o g s = the logs column, folded to a spine
 ```
 
 - **Sidebar**: spaces, each showing its agent status and badges.
-- **Main area**: the visible tiles of the selected space. There are no tabs.
-- **Strip**: every tile in the space. Visible tiles are highlighted, folded tiles dimmed. Clicking a folded tile unfolds it.
+- **Main area**: the selected space's row of columns. A folded column is a **spine** in its place, with its tiles' names written along it. There are no tabs.
 
 ## Layout rules
 
-The rules must be predictable: you should be able to say what will happen before you click.
+The rules must be predictable: you should be able to say what will happen before you resize, fold, unfold, add or drag. The full rules are in [.scratch/predictable-layout/spec.md](./.scratch/predictable-layout/spec.md); the decisions behind them are in [ADR 0005](./docs/adr/0005-shared-columns-per-client-folds.md).
 
-1. Tiles form a **row of columns**. A column holds at most 2–3 tiles stacked vertically. There is no arbitrary split tree.
-2. A new tile is inserted next to the focused tile.
-3. Each tile type has a **minimum width**. Agent tiles also have a **maximum width** of 120 columns: spare width goes to the other columns, and an agent column grows past 120 only when no other column can take it (an agent alone, or only agents at their cap). A column's cap is its tiles' cap, and a width you set yourself by dragging is never capped. When the visible tiles' minimums exceed the screen (a new tile, an unfold, a smaller window), the client **auto-folds** the least recently used unpinned tile, repeating until everything fits.
-4. **Only the user's own actions count as use**: focus, typing, clicks, scrolling. Agent output never counts, so a chatty agent can't keep its tiles alive.
-5. Never auto-folded: pinned tiles and the focused tile. The space's agent TUI is pinned by default.
-6. **Agents never fold anything.** A tile an agent asks for opens visible if it fits. Otherwise it opens folded, with a badge.
-7. **Agents never take keyboard focus.**
+1. **A row of columns.** A space's tiles form a row of columns. A column holds 1 to 3 tiles stacked top to bottom. There is no split tree.
+2. **Columns are shared, folds are per client.** Every client sees the same columns, in the same order, with the same widths and heights. Which columns are folded, focus, use and badges are per client, because screen size drives folding.
+3. **A column you fold stays folded** until you unfold it. It becomes a spine in its place in the row.
+4. **Nothing moves unless it must.** When the row doesn't fit, the column farthest from the focused one **auto-folds**: unpinned columns first, then pinned ones, the rightmost on a tie. The focused column never auto-folds, and the space's agent tile is pinned by default. When there is room again, auto-folded columns come back in the reverse order. So shrinking and growing the window returns to the same layout.
+5. **Fits** means every shown column at its minimum, plus spines and gaps, fits the width. A column's minimum is its floor (terminal 80 columns, viewer 640 px), or more if you dragged it wider. Height never folds anything: a short window squeezes stacked tiles.
+6. **A new tile** of yours is a new column right of the focused column, focused. Stacking happens only when you drag a tile into a column.
+7. **Widths are yours to set.** Columns share the width equally. Dragging a column's edge wider sets its minimum, and stops before anything would have to fold; narrower sets its maximum. A double-click clears both.
+8. **Agents never fold anything.** A column an agent starts appears if the row fits with it shown. Otherwise it lands auto-folded with a badge, and comes back when there is room.
+9. **Agents never take keyboard focus.**
 
 ## Spaces and machines
 
 - A space has a **home machine**, where its agent runs. Any tile may target any machine, e.g. bash on the box where a service runs. Tiles are addressed like `box/t7`.
 - Layout state is split:
-  - **Shared across clients** (stored on the home machine): which tiles exist, their order, and pin flags.
-  - **Per client**: which tiles are folded, focus, and widths, because screen size drives folding.
+  - **Shared across clients** (stored on the home machine): which tiles exist and their pin flags, and the columns: their order, their tiles, height shares and width limits.
+  - **Per client**: which columns are folded or auto-folded, focus, last use and badges, because screen size drives folding.
 - fresh and bash are ordinary terminal tiles. Over time, a `code` artifact (file plus line range, highlighted) lets agents point at code without you navigating to it.
 
 ## Viewer behaviour
@@ -58,7 +58,7 @@ The rules must be predictable: you should be able to say what will happen before
 - **A new version of the same artifact** reloads in place and keeps the scroll position.
 - **A different artifact** gets a history entry (back/forward). The viewer switches to it only if the viewer is visible and you are not focused on it; otherwise it badges.
 - **Pending reviews** are listed in the viewer's chrome until answered.
-- **A new review brings the viewer back** when it is folded or closed, as a tile the agent asked for (layout rule 6): a folded viewer unfolds next to the agent tile if it fits, and a closed one opens again there. With no room it stays or opens folded, with a badge. It never takes focus (rule 7) and never folds another tile. A new artifact without a review only badges a folded viewer's strip item and the space's sidebar row. Only a client showing the space acts. Another space gets a sidebar badge, and its viewer comes back when you show it.
+- **A new review brings the viewer back** when it is folded or closed, as a column the agent asked for (layout rule 8): a viewer you folded unfolds in its place if the row fits with it shown, and a closed one opens again as a new column right of the agent's. With no room it stays folded, or opens auto-folded, with a badge. It never takes focus (rule 9) and never folds another column. A new artifact without a review only badges a folded viewer's name on its spine and the space's sidebar row. Only a client showing the space acts. Another space gets a sidebar badge, and its viewer comes back when you show it.
 - **One viewer per space** by default. An agent may ask for more, under the same layout rules.
 - What an agent can do with a viewer: **navigate** it (show, scroll to an anchor, highlight) and **receive feedback** from it. It cannot observe your viewer. To check that its own artifact renders, it runs headless Playwright on its own box.
 - Viewers are **isolated**: separate storage and cookies, no access to your everyday browser profile.
@@ -92,7 +92,7 @@ Lifecycle:
  daily driver (macOS / Linux)                      remote box (Linux, later Darwin)
 ┌──────────────────────────────┐   one SSH conn   ┌─────────────────────────────────┐
 │ Electron client              │◀───────────────▶│ hc (herdr-core)                 │
-│  • layout engine (strip/fold)│  hc protocol     │  • terminals: claude, pi, bash  │
+│  • layout engine (columns)   │  hc protocol     │  • terminals: claude, pi, bash  │
 │  • xterm.js terminal tiles   │  over stdio      │  • status via OSC 7501          │
 │  • viewer = WebContentsView  │                  │  • doc: shared layout           │
 │    per tile, own partition   │  port-forward    │ gateway (runs as hc terminal)   │
@@ -163,7 +163,7 @@ Rejected:
 
 - How long a live artifact may sit idle before it is stopped, and where artifact directories live on the box.
 - The exact `show` CLI: flags, review ids, the format of feedback.
-- Whether agents may ever fold tiles the user hasn't touched for N minutes (deferred; layout rule 6 forbids it for now).
+- Whether agents may ever fold columns the user hasn't touched for N minutes (deferred; layout rule 8 forbids it for now).
 
 ## Out of scope for v1
 
@@ -174,8 +174,8 @@ Rejected:
 ## Build order
 
 1. **Prove the thesis** ([spec](./docs/slice-1-spec.md)). Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
-2. **Client shell** ([spec](./docs/slice-2-spec.md)). Electron with spaces, the strip, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter, plus the claude and pi status emitters and the nudge over hc. Question: can it replace herdr for a full workday?
-3. Badges, multi-viewer, moving the viewer's chrome into the strip, multiple boxes per window, and the code-at-location artifact, plus whatever made you reopen herdr during the step 2 trial.
+2. **Client shell** ([spec](./docs/slice-2-spec.md)). Electron with spaces, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter, plus the claude and pi status emitters and the nudge over hc. Question: can it replace herdr for a full workday?
+3. Badges, multi-viewer, moving the viewer's chrome out of its page, the predictable layout (columns, spines, dragging; [spec](./.scratch/predictable-layout/spec.md)), multiple boxes per window, and the code-at-location artifact, plus whatever made you reopen herdr during the step 2 trial.
 
 ## Sources
 

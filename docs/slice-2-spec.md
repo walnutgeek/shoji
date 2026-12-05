@@ -50,58 +50,61 @@ The terminal runtime is herdr-core (`hc`), behind the runtime adapter ([ADR 0001
 - **Shared state** lives in one hc doc named `shoji` on the box. It holds:
   - the spaces
   - each space's tiles: id, type, hc terminal, order, pinned flag
+  - each space's columns: id, tiles top to bottom, height shares, width limits (schema 3, from the predictable layout)
   - the unplaced list (see Agent-started tiles)
 
   Writes use `doc.set` with the version just read. On `conflict` the client re-reads, applies its change again, and retries. Every client on that box sees `doc` events and updates live.
-- **Per-client state** lives in `~/.config/shoji/<box>.json`: which tiles are folded, focus, column widths, and when you last used each tile (for LRU). Folding stays per screen, as the design says.
+- **Per-client state** lives in `~/.config/shoji/<box>.json`: which columns are folded or auto-folded, focus, when you last used each tile, and badges. Folding stays per screen, as the design says.
 - **Attachment:** only the visible space's tiles are attached. Switching spaces detaches the old ones and reattaches the new, and hc's first paint restores screen and history. Status for every space keeps arriving through events. If switching feels slow, the last-used space stays attached too.
 
 ## Tiles
 
-| Type | Runs | Minimum width |
+How tiles are laid out (columns, spines, fold and auto-fold, widths, heights, dragging) is now the predictable layout's: [spec](../.scratch/predictable-layout/spec.md), [ADR 0005](./adr/0005-shared-columns-per-client-folds.md). What follows is what each tile is.
+
+| Type | Runs | Floor (narrowest width) |
 |---|---|---|
-| agent | claude or pi | 90 cols |
+| agent | claude or pi | 80 cols |
 | shell | bash, fresh, or any command | 80 cols |
 | viewer | the step 1 viewer page for this space's project | 640 px |
 
-- A column stacks at most **3** tiles, each at least **12 rows** high. If a fourth won't fit, the column takes fewer.
+- A column stacks at most **3** tiles. A drag of the line between two of them stops at **12 rows**.
 - These numbers live in one config file (`client/src/layout/limits.ts`), so trial adjustments don't touch the rules.
 - **Terminal tiles** use xterm.js with the WebGL renderer, attached to an hc terminal. Scrollback, selection and search are xterm's own, because hc streams the program's real output.
 - **Viewer tile**:
   - A `WebContentsView` with its own session partition, loading the step 1 viewer page with `?project=<space project>` through the forwarded gateway port.
-  - The page keeps its sidebar, follow mode and history in step 2. Moving that chrome into the strip and badges is step 3.
+  - The page keeps its sidebar, follow mode and history in step 2. Moving that chrome out of the page is step 3.
   - **How** (built in ticket 12):
-    - **In the doc** a viewer tile is `{id, type: "viewer", order, pinned}`, with no terminal. Placement (`placeTerminals`) only looks at terminal tiles, so it never moves, drops or duplicates a viewer. Creating a space adds one right after the pinned agent. `Ctrl+B v` adds one next to the focused tile, and closing one asks nothing and ends nothing on the box.
+    - **In the doc** a viewer tile is `{id, type: "viewer", order, pinned}`, with no terminal. Placement (`placeTerminals`) only looks at terminal tiles, so it never moves, drops or duplicates a viewer. Creating a space adds one right after the pinned agent. `Ctrl+B v` adds one as a new column right of the focused one, and closing one asks nothing and ends nothing on the box.
     - **The page:** `?project=<p>` makes the viewer list and follow only that project's artifacts and reviews (`GET /api/artifacts?project=`, `/api/reviews?project=`). Its title becomes `SHOJI · <p>`.
     - **The view** (`client/src/main/viewers.ts`): the main process makes one per viewer tile, with an in-memory partition `shoji-viewer-<tile id>` (nothing on disk, and nothing shared with the browser or with another viewer tile). The view stays on the gateway's origin: other links open in the everyday browser. A page that fails to load, because the gateway isn't up yet or the line is down, is retried every second. Once it has loaded, the page reconnects its own feed.
-    - **Layout:** the renderer reports the rect of each viewer tile's body, or null when the tile is folded, in another space, or under the help. The view follows that rect at the window's zoom, and the page gets the same zoom, so its 640 CSS px minimum holds.
+    - **Layout:** the renderer reports the rect of each viewer tile's body, or null when its column is a spine, in another space, or under the help. The view follows that rect at the window's zoom, and the page gets the same zoom, so its 640 CSS px minimum holds.
     - **Keys:** a view's key presses go through the same key map in the main process (`before-input-event`). The prefix and the key after it are stopped there and run in the renderer; every other key reaches the page.
     - **Focus:** clicking in a view focuses its tile. A view that takes the keyboard by itself (a page loading) gives it straight back, so it never takes the keyboard from the tile you were typing in.
 - **Close** removes the tile and ends its hc terminal. If a program other than the shell is still running, it asks first.
-- **Fold** hides a tile without ending it.
+- **Fold** turns a tile's column into a spine without ending anything.
 - **A finished terminal** (its program exited) stays as a tile showing the exit status until you close it.
 - **Quitting the client** ends nothing. hc keeps every terminal running.
 
 ## Layout engine
 
-A pure TypeScript module (`client/src/layout/`) with no DOM or Electron imports. It applies the seven layout rules in [DESIGN.md](../DESIGN.md#layout-rules):
+*Replaced by the predictable layout (2026-12-04).* The first engine (LRU auto-fold, the strip, the agent's 120-column cap) is gone; see [the spec](../.scratch/predictable-layout/spec.md) for the rules now and [layout-concept-and-rules.md](../.scratch/predictable-layout/layout-concept-and-rules.md) for the old ones.
 
-1. **Row of columns.** Tiles form a row of columns, with no split tree.
-2. **New tiles** are inserted next to the focused tile.
-3. **Auto-fold.** When the visible tiles' minimum widths exceed the window, it folds the least recently used unpinned tile, and repeats until everything fits.
-4. **Only your actions count as use**: focus, typing, clicks, scrolling. Agent output never does.
-5. **Never auto-folded:** pinned tiles and the focused tile.
-6. **Agents fold nothing.** A tile an agent starts opens visible if it fits, otherwise folded with a badge.
+Pure TypeScript modules in `client/src/layout/`, with no DOM or Electron imports: `columns.ts` (the rules), `follow.ts` (what the renderer feeds it), `edges.ts` and `drop.ts` (drags), `inspect.ts` (the inspector). The rules in short, as in [DESIGN.md](../DESIGN.md#layout-rules):
+
+1. **Row of columns,** 1 to 3 tiles each. The columns are shared in the doc; folds are per client.
+2. **New tiles** of yours: a new column right of the focused one, focused.
+3. **Auto-fold.** While the row doesn't fit, the column farthest from the focused one becomes a spine, unpinned before pinned, the rightmost on a tie. With room again they come back, last folded first.
+4. **A column you fold** stays a spine until you unfold it.
+5. **Never auto-folded:** the focused column. Pinned columns go last.
+6. **Agents fold nothing.** A column an agent starts appears if the row fits with it; otherwise it lands auto-folded with a badge.
 7. **Agents never take focus.**
-
-**Strip:** every tile in the space, visible ones highlighted, folded ones dimmed, badged ones marked. Clicking a folded tile unfolds it, which may auto-fold others under rule 3.
 
 **Keys** use the `Ctrl+B` prefix, the same as herdr and tmux, followed by one key (`Ctrl+B` twice sends a literal `Ctrl+B`):
 - move focus
 - new agent tile
 - new shell tile
 - new viewer tile
-- fold or unfold
+- fold the focused column, unfold the one folded last
 - pin
 - close
 - next or previous space
@@ -111,13 +114,13 @@ Nothing in this set reaches the terminal.
 
 ## Agent-started tiles
 
-- A terminal an agent starts with `hc run` (a sub-agent, a dev server, a test watcher) has that agent as its hc `parent`. It joins the parent's space as a tile next to the parent, following rule 6.
+- A terminal an agent starts with `hc run` (a sub-agent, a dev server, a test watcher) has that agent as its hc `parent`. It joins the parent's space as a new column right of the parent's column, following rule 6.
 - Terminals with no parent in any space go into the box's **unplaced** list in the sidebar, for example ones you start from a shell outside Shoji. From there you add them to a space by hand.
 - **How** (built in ticket 10):
-  - **Placement:** every client keeps the doc in line with the box's terminals (`placeTerminals` in `client/src/space/doc.ts`), and the change is idempotent. A child goes right after its parent and the parent's earlier children. A child that runs `claude` or `pi` is an agent tile; anything else is a shell tile. Its own children follow it in.
+  - **Placement:** every client keeps the doc in line with the box's terminals (`placeTerminals` in `client/src/space/doc.ts`), and the change is idempotent. A child goes right after its parent and the parent's earlier children; with columns stored, as a new column right of the parent's. A child that runs `claude` or `pi` is an agent tile; anything else is a shell tile. Its own children follow it in.
   - **A terminal that just started** stays off the unplaced list for 3 s, because the client that ran it may be about to add it as a tile. Finished terminals leave the list. Shoji's own `shoji-gateway` is never listed.
-  - **The sidebar's Unplaced section** lists each terminal's command. Its **+** adds the terminal to the shown space as your own tile: next to the focused tile, and focused.
-  - **Badges:** an agent's tile that lands folded is badged in the strip. Its space's sidebar entry shows ⚑ while it is badged there, or when the tile arrived while you were in another space. If you folded the parent here, the child lands folded with a badge too.
+  - **The sidebar's Unplaced section** lists each terminal's command. Its **+** adds the terminal to the shown space as your own tile: a new column right of the focused one, and focused.
+  - **Badges:** an agent's tile that lands auto-folded is badged at its name on the spine. Its space's sidebar entry shows ⚑ while it is badged there, or when the tile arrived while you were in another space.
 
 ## Status
 
@@ -157,7 +160,7 @@ Status emitters move into this step from step 3, because herdr shows status toda
   - Outside an hc terminal (`HC_TERMINAL_ID` unset) the emitters do nothing, so herdr panes are unaffected.
 - `scripts/install.sh` installs both, next to the kit skill. For claude it runs `shoji install-claude-hooks` on the box, which writes the script to `~/.local/share/shoji/claude-status.sh` and merges the hooks into `$CLAUDE_CONFIG_DIR` or `~/.claude/settings.json`: beside the hooks already there (herdr's own included), replacing an earlier install of ours, so a rerun changes nothing. Settings that aren't plain JSON are left alone with a message. For pi it runs `shoji install-pi-extension`, which writes the extension to `$PI_CODING_AGENT_DIR/extensions/` or `~/.pi/agent/extensions/` beside the user's own; a rerun changes nothing.
 - **What the client shows** (`client/src/space/attention.ts`, per client like folding):
-  - **On each tile** (its header), **in the strip**, and **per space in the sidebar**: the most urgent of its tiles, in the order blocked > error > done > working > idle. `error` ranks just under blocked: it needs you, but asks nothing.
+  - **On each tile** (its header), **on spines** (a dot at the tile's name), and **per space in the sidebar**: the most urgent of its tiles, in the order blocked > error > done > working > idle. `error` ranks just under blocked: it needs you, but asks nothing.
   - **Every tile whose program reports counts** for its space, a shell tile too: only an agent reports, and hc clears a shell's status once its prompt is back.
   - **`done` means herdr's "finished while you weren't looking":** a turn that ends (working, blocked or error, then anything quieter) while you aren't looking at the tile shows `done` until you do, then `idle`. A turn that ends while you look shows `idle`. Looking is the tile having the focus in the shown space while the window has focus. A `done` already there when the window opens counts as unseen.
   - Status comes from hc's `status` events through the adapter, for every space, attached or not. Nothing is polled.
@@ -180,7 +183,7 @@ Status emitters move into this step from step 3, because herdr shows status toda
 
 ## Testing
 
-- **Layout engine:** unit tests for every layout rule and the cases between them: unfold forcing a fold, window shrink, a pinned tile that alone exceeds the window, agent tiles landing folded. Predictability is earned here, so this module gets the most tests.
+- **Layout engine:** unit tests for every layout rule and the cases between them (`client/test/columns.test.ts`, `follow`, `edges`, `drop`, `inspect`): a shrink then grow returns the same layout, your fold survives a grow, unfold forcing a fold, a pinned column folding last, an agent's spine with no room. Predictability is earned here, so this module gets the most tests.
 - **hc adapter:** tested against a real hc at the pinned version, installed in CI on Linux and macOS. The cases are connect, run, attach and first paint, input, resize, a `doc.set` conflict, `missed` resync, and a dropped connection.
 - **Electron smoke test** with Playwright's Electron support: open a space, type into a shell tile, `show card --review` from it, click a pick in the viewer tile, and check the answer.
 - The existing step 1 suites keep running.
@@ -190,7 +193,7 @@ Status emitters move into this step from step 3, because herdr shows status toda
 Each milestone is usable on its own.
 
 1. **hc adapter and one space.** Terminal tiles in a fixed row, a pinned agent tile, and layout saved in the doc. This replaces one herdr workspace and puts hc's protocol under real use before anything is built on it.
-2. **Layout engine.** Columns, the strip, fold and unfold, minimum widths, LRU auto-fold, pins, and the `Ctrl+B` keys.
+2. **Layout engine.** Columns, fold and unfold, minimum widths, auto-fold, pins, and the `Ctrl+B` keys (since replaced by the predictable layout).
 3. **Spaces sidebar, status emitters, and agent-started tiles.**
 4. **Viewer tile and nudge over hc.** With this, herdr can be closed for the trial.
 

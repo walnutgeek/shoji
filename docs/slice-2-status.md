@@ -1,12 +1,13 @@
 # Step 2 status: where we are
 
-Status: built (2026-11-25); trial 1 done (ticket 14, closed 2026-11-27); fixes 15–28 built and merged (2026-11-28); **trial 2 next (ticket 26, for you)**. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes, all in `.scratch/client-shell/issues/`:
+Status: built (2026-11-25); trial 1 done (ticket 14, closed 2026-11-27); fixes 15–28 built and merged (2026-11-28); **trial 2 next (ticket 26, for you)**. The predictable layout (manual layout) built and merged (2026-12-04), its trial is ticket 08 in `.scratch/predictable-layout/issues/`. Spec: [slice-2-spec.md](./slice-2-spec.md). Tickets with implementer notes, all in `.scratch/client-shell/issues/`:
 - `01–13`: the step 2 build.
 - `14`: trial 1 and its two grills (outcomes at the end of the file).
 - `15–18` (grill 1): `Ctrl+B` prefix, program in shell titles, stale gateway (build id), multi-box.
 - `19–25` (grill 2): OSC 52 clipboard, login-shell start, shell spaces and the `Ctrl+B A` picker, a review brings the viewer back, agent width cap, chevron/search/restore, popup snapshots.
 - `27–28` (grill 3): per-box `box.json` agent entries; claude account, plan, login end and usage in the picker.
 - `26`: trial 2's hand test plan, for you.
+- The predictable layout: spec, decisions and tickets 01–08 in `.scratch/predictable-layout/`. It replaces the fold rules trial 2 lists (ticket 26's fold-rule items are superseded by its ticket 08).
 
 Read this file first when you pick up step 2 or start step 3.
 
@@ -17,7 +18,7 @@ Read this file first when you pick up step 2 or start step 3.
 | hc pin and install | `mise.toml` `HC_VERSION` (0.1.21), `scripts/install-hc.sh` | `scripts/install.sh <box>` installs shoji, hc, the claude hooks and the pi extension |
 | hc adapter | `client/src/runtime/` (`runtime.ts` interface, `hc/` implementation, `connect.ts`) | Only `runtime/` knows hc; everything else uses the interface (ADR 0001) |
 | Spaces, shared doc, attachment | `client/src/space/` | Shared state is the hc doc `shoji`; per-client state is `~/.config/shoji/<box>.json`, plus `.boxes.json` (the box list, collapse, new-space dirs, each box's last known spaces; ticket 18) |
-| Layout engine | `client/src/layout/` | Pure TS, 7 rules from DESIGN.md; numbers in `limits.ts` |
+| Layout engine | `client/src/layout/` | Pure TS: `columns.ts` (the rules), `follow.ts`, `edges.ts`, `drop.ts`, `inspect.ts`; numbers in `limits.ts`. Rules in DESIGN.md and the predictable layout spec |
 | Keys | `client/src/keys/keymap.ts` | `Ctrl+B` then one key; `Ctrl+B ?` lists them |
 | Renderer, main process | `client/src/renderer/`, `client/src/main/` | Viewer tiles are `WebContentsView`s (`main/viewers.ts`) |
 | Status emitters | `src/hooks/claude-status.sh`, `src/claude-hooks.ts`, `src/pi/shoji-status.ts`, `src/pi-extension.ts` | OSC 7501; nothing outside an hc terminal |
@@ -88,11 +89,12 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - The viewer page is cramped at 640 px (its sidebar stacks over the card). Its layout is step 3.
 - Config for removed spaces is never pruned. Removing a space while another client edits it can race.
 - Readline's back-char (`Ctrl+B`) is the prefix now: press it twice to send it.
-- Manual layout (drag, resize) and a settings menu: step 3, each to be grilled first.
+- A settings menu: step 3, to be grilled first. Manual layout (drag, resize) is done: the predictable layout.
 - Two clients showing the same space fight over terminal sizes: hc keeps one size per terminal, so the last client to resize wins. Accepted; fine when they show different spaces.
 - `/usr/bin/herdr` 0.8.2 can shadow a newer herdr on PATH on omarchy.
 - Agent tiles start through the box's login shell (`$SHELL -lic 'exec …'`, ticket 20), so claude and pi need only be on the PATH a login shell sets. For bash, a login shell reads `.bashrc` only through `.bash_profile` or `.profile`, so the start script reads `.bashrc` itself when the program isn't found yet (once either way). Shell tiles are login shells too (`$SHELL -l -i`; bash only when a profile exists to read `.bashrc` through, else plain `bash -i`), so rc output still shows once. The keys e2e flake seen with `$SHELL -l` did not come back headless (10/10 keys, 5/5 full runs); it was with the display on and other windows open, not OSC 3008.
 - A box's doc is schema 2 only while a space's agent is neither `claude` nor `pi` (a shell space, ticket 21, or another agent entry, ticket 27); older clients can't write it then. Removing the last such space drops it back to 1. A client from now on that finds a newer schema says so under that box in the sidebar; older ones fail silently on writes. A schema 2 client from before ticket 27 shows a space of an entry it doesn't know as a shell space.
+- **Schema 3** (the predictable layout): a box's doc goes to 3 the first time a client from now on writes a space's columns, which it does on opening any space. It never goes back down. Older clients from ticket 21 on show the "saved by a newer Shoji" notice and can't write; ones from before 21 fail silently on writes. Update every machine together.
 
 - A plain artifact (no review) shown while a box's gateway feed is down is missed (it would only badge). A review still pending at client start reopens a closed viewer once per run (the seen list isn't saved).
 - Two agent entries with the same command can't be told apart by argv, so a re-placed tile's usage badge follows its space's entry.
@@ -103,7 +105,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 - macOS: whether two `CLAUDE_CONFIG_DIR` logins stay separate in the Keychain is unchecked (ticket 26 has the check).
 
 **Step 3 backlog (each to be grilled first)**
-- Manual layout: drag a tile into another column or stack, resize column boundaries.
+- ~~Manual layout: drag a tile into another column or stack, resize column boundaries.~~ Done: the predictable layout (2026-12-04).
 - A settings menu (client side; box side is `box.json`, ticket 27).
 - Whatever trial 2 (ticket 26) turns up.
 
@@ -116,7 +118,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 **Code quality (judgement calls from the review)**
 - Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client). The client's env rule is now one, `isHcVar` in `runtime/runtime.ts` (review of 27/28); the root's are still apart.
 - e2e helpers: `prefix`, `createSpace` and the hc stop are in `e2e/app.ts` now; `spaceOf` is still per spec (each reads its own box).
-- `client/src/renderer/main.ts` (~1170 lines; the sidebar moved to `sidebar.ts` in ticket 18, the agent bits to `agent-ui.ts` and the picker to `picker.ts` in 27/28) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
+- `client/src/renderer/main.ts` (~1400 lines; the sidebar moved to `sidebar.ts` in ticket 18, the agent bits to `agent-ui.ts` and the picker to `picker.ts` in 27/28, edges, drags and the inspector to `edges.ts`, `drag.ts` and `inspector.ts` in the predictable layout) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
 - `client/src/main/index.ts` knows hc details (path, `server stop`) that belong behind the adapter.
 - Two Linux CI flakes: the root viewer test's Chromium launch, and the window sizing in `e2e/agents.spec.ts`.
 
@@ -124,7 +126,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 
 - **During the trial:** follow ticket 26 (ticket 14 is closed). Write down every time you reopen herdr, and why; that list becomes step 3 (DESIGN.md build order).
 - **This box (omarchy, `local`)** has a `~/.config/shoji/box.json` (2026-11-28): entries `claude`, `claude-ultra` (`CLAUDE_CONFIG_DIR=~/.claude-ultra`) and `pi`. Run `scripts/install.sh local` so `~/.claude-ultra` gets the status hooks too (not done yet).
-- **Install on every machine before** making a shell space or a non-default agent entry: older clients stop saving a schema 2 doc.
+- **Install on every machine before** making a shell space or a non-default agent entry: older clients stop saving a schema 2 doc. The same for opening any space with the predictable layout: it writes schema 3.
 - **Run e2e headless:** `cd client && env -u DISPLAY -u WAYLAND_DISPLAY bun run test:e2e` (63 pass at `5312905`). With the display on (Hyprland, 1.5x), other Electron windows cause random sizing and focus failures, and two specs fail on scaling.
 - **How the last rounds were built:** a grill per batch of trial notes (rounds of numbered questions with a recommendation each), tickets written from the outcome, then one subagent per ticket in its own git worktree, merged one by one, then a two-axis review (standards, spec) and one fix pass. Worktree agents may start from an older commit: tell them to `git merge --ff-only main` first.
 - **Safety rules for agents working here** (they held through all 13 tickets):

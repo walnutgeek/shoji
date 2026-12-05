@@ -25,7 +25,7 @@ One rectangular item in a space's main area, such as a terminal or a viewer.
 _Avoid_: Pane, window, split, tab
 
 **Column**:
-One or more tiles stacked top to bottom in a space's main area; a space's tiles form a row of columns.
+One to three tiles stacked top to bottom in a space's main area; a space's tiles form a row of columns. Columns are shared by every client; whether one is folded is per client.
 _Avoid_: Stack, group, split
 
 **Folded**:
@@ -33,7 +33,7 @@ The state of a column that you have reduced to a spine in its place in the row; 
 _Avoid_: Minimized, parked, hidden, closed, collapsed
 
 **Unfold**:
-To bring a folded column back to full size in its place in the row.
+To bring a folded or auto-folded column back to full size in its place in the row.
 _Avoid_: Restore, expand, maximize
 
 **Spine**:
@@ -41,7 +41,7 @@ The thin vertical bar a folded or auto-folded column becomes, with its tiles' na
 _Avoid_: Strip, tab, rail
 
 **Pinned**:
-The property of a tile whose column is auto-folded last.
+The property of a tile whose column is auto-folded last; a column counts as pinned if any of its tiles is.
 _Avoid_: Sticky, locked
 
 **Auto-fold**:
@@ -53,7 +53,7 @@ The state of a column reduced to a spine for lack of room; unlike a folded colum
 _Avoid_: Squeezed out, hidden
 
 **Badge**:
-A marker on a tile's name on a spine or on a space in the sidebar saying an agent wants attention there.
+A marker on a tile (its name on a spine, or its header) or on a space in the sidebar saying an agent wants attention there.
 _Avoid_: Notification, alert
 
 ## Agent communication

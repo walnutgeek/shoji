@@ -1,4 +1,6 @@
-# Layout: concepts and rules (current state)
+# Layout: concepts and rules (old behaviour)
+
+> **Old behaviour.** This describes the first layout engine, as built through ticket 28 and replaced on 2026-12-04 by the predictable layout ([spec.md](spec.md), tickets 01–06, ADR 0005). Kept for the record of why it changed.
 
 The layout as built through ticket 28. Sources: `DESIGN.md` (Layout rules), `GLOSSARY.md`, `docs/slice-2-spec.md`, ticket 05 (`.scratch/client-shell/issues/05-layout-engine.md`), `client/src/layout/` (`engine.ts`, `arrival.ts`, `limits.ts`), and `relayout()` in `client/src/renderer/main.ts`.
 

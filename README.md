@@ -26,6 +26,33 @@ SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local
 
 One window reaches several boxes. Add one with **+ box** at the bottom of the sidebar (an ssh host, or `local`); the × on a box's header forgets it on this client and touches nothing on the box. Each box has its own header, spaces, unplaced list, gateway and connection, and a box that's down never blocks the others. The list, collapsed boxes and each box's last new-space directory are remembered in `~/.config/shoji/.boxes.json`; `SHOJI_BOX` overrides the list without changing it.
 
+### Layout
+
+A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The columns, their widths and their heights are shared by every client on the box; which columns are folded, and focus, are each client's own. The rules are in [DESIGN.md](DESIGN.md#layout-rules) and, in full, [the predictable layout spec](.scratch/predictable-layout/spec.md).
+
+- **Spines.** A folded column is a 24 px **spine** in its place, with its tiles' names written down it, their badges and the agent's status dot. A solid spine is one you folded: it stays until you unfold it. A dashed, dimmed one was **auto-folded** for lack of room: it comes back by itself when there is room. Click a name to unfold the column at that tile. Hover shows the full names.
+- **Auto-fold.** When the row doesn't fit, the column farthest from the focused one folds first (unpinned before pinned, the rightmost on a tie). The focused column never does. Grow the window and they come back, so shrinking and growing returns to the same layout. Moving focus between shown columns changes nothing.
+- **Column controls** start the top tile's header: a grip (drag the column), fold, and ⓘ (the inspector). Each tile's header keeps its title, pin and close.
+- **Dragging:**
+  - A tile by its title. A wireframe shows where it lands: the left or right third of another tile makes a new column on that side, the top or bottom third stacks it there, the centre swaps the two, the gap between columns makes a new column there. A spine or a column of 3 refuses, in red.
+  - A column by its grip or its spine, to a gap between two columns. A spine stays folded.
+  - A column's right edge: wider sets its minimum and stops before anything would have to fold; narrower sets its maximum. A double-click clears both. The last column has no edge.
+  - The line between stacked tiles sets their heights, down to 12 rows.
+  - Escape cancels any drag. A drop is written once, and other clients follow it.
+- **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from, where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
+- **Keys** (`Ctrl+B ?` lists them all):
+
+  | Key | Does |
+  |---|---|
+  | `Ctrl+B h/j/k/l`, arrows | move focus; onto a spine unfolds it |
+  | `Ctrl+B a`, `s`, `v` | new agent, shell or viewer tile, as a column right of the focused one |
+  | `Ctrl+B f` | fold the focused tile's column |
+  | `Ctrl+B u` | unfold the column you folded last |
+  | `Ctrl+B t` | pin or unpin the focused tile (its column auto-folds last) |
+  | `Ctrl+B x` | close the focused tile |
+
+- **Schema 3.** Opening a space writes its columns into the box's doc, which raises it to schema 3. Clients from before then show "saved by a newer Shoji" and can't write. Update every machine.
+
 ### The agents a box offers: `~/.config/shoji/box.json`
 
 Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the box itself (edit it in a shell tile). Every client reads it over the box's connection, when it connects and every 5 s after, so a change shows up in the new space form and the `Ctrl+B A` picker within seconds.
