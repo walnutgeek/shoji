@@ -24,28 +24,36 @@ _Avoid_: Host, server
 One rectangular item in a space's main area, such as a terminal or a viewer.
 _Avoid_: Pane, window, split, tab
 
-**Strip**:
-The bar that lists every tile in a space, visible and folded alike.
-_Avoid_: Tab bar, pane bar, dock, taskbar
+**Column**:
+One or more tiles stacked top to bottom in a space's main area; a space's tiles form a row of columns.
+_Avoid_: Stack, group, split
 
 **Folded**:
-The state of a tile that is hidden from the main area but still alive and listed in the strip.
-_Avoid_: Minimized, parked, hidden, closed
+The state of a column that you have reduced to a spine in its place in the row; its tiles are still alive.
+_Avoid_: Minimized, parked, hidden, closed, collapsed
 
 **Unfold**:
-To bring a folded tile back into the main area, which triggers a relayout.
+To bring a folded column back to full size in its place in the row.
 _Avoid_: Restore, expand, maximize
 
+**Spine**:
+The thin vertical bar a folded or auto-folded column becomes, with its tiles' names written along it.
+_Avoid_: Strip, tab, rail
+
 **Pinned**:
-The property of a tile that is never folded automatically.
+The property of a tile whose column is auto-folded last.
 _Avoid_: Sticky, locked
 
 **Auto-fold**:
-Folding of the least recently used unpinned tile when visible tiles no longer fit.
+Reducing a column to a spine because the columns no longer fit, starting with the one farthest from the focused column.
 _Avoid_: Eviction, auto-minimize
 
+**Auto-folded**:
+The state of a column reduced to a spine for lack of room; unlike a folded column, it comes back by itself when there is room.
+_Avoid_: Squeezed out, hidden
+
 **Badge**:
-A marker on a tile in the strip or on a space in the sidebar saying an agent wants attention there.
+A marker on a tile's name on a spine or on a space in the sidebar saying an agent wants attention there.
 _Avoid_: Notification, alert
 
 ## Agent communication
