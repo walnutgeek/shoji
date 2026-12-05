@@ -134,7 +134,7 @@ export class Edges {
     this.save(drag.space, drag.columns, w);
   }
 
-  /** Clears a column's width limits (a double-click on its edge), written to the doc. */
+  /** Clears a column's width limits (a double-click on its edge, or the inspector's reset), shown now and written to the doc. */
   reset(column: string): void {
     const space = this.host.space();
     const r = this.host.row();

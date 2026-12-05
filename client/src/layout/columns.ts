@@ -36,6 +36,11 @@ export interface Width {
   unit: WidthUnit;
 }
 
+/** Whether two width limits (or their absence) are the same. */
+export function sameWidth(a: Width | null, b: Width | null): boolean {
+  return a === b || (a !== null && b !== null && a.value === b.value && a.unit === b.unit);
+}
+
 /** A column of a space's row, as shared in the doc (`space/doc.ts` stores, parses and mends it). */
 export interface Column {
   id: string;

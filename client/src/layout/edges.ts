@@ -2,7 +2,7 @@
 // line between stacked tiles sets their height shares. Pure, on top of `columns.ts`: where the
 // handles go, a drag replayed from where it began on every move (the layout follows it live on this
 // client), and the one doc write it ends in. `renderer/edges.ts` draws the handles and runs drags.
-import { arrange, dragDivider, dragEdge, resetWidths, type Arrangement, type ClientState, type Column, type Layout, type Row, type Screen, type Width } from "./columns";
+import { arrange, dragDivider, dragEdge, resetWidths, sameWidth, type Arrangement, type ClientState, type Column, type Layout, type Row, type Screen, type Width } from "./columns";
 import { GAP_PX } from "./limits";
 
 /**
@@ -79,10 +79,6 @@ export function reset(r: Row, s: ClientState, screen: Screen, column: string): {
 /** A handle's hit area in px within the main area: the gap, and a little either side of it. */
 export function hitArea(h: Handle, pad = 2): { left: number; top: number; width: number; height: number | null } {
   return h.kind === "edge" ? { left: h.x - pad, top: 0, width: GAP_PX + 2 * pad, height: null } : { left: h.x, top: h.y - pad, width: h.width, height: GAP_PX + 2 * pad };
-}
-
-function sameWidth(a: Width | null, b: Width | null): boolean {
-  return a === b || (a !== null && b !== null && a.value === b.value && a.unit === b.unit);
 }
 
 function sameNumbers(a: number[], b: number[]): boolean {

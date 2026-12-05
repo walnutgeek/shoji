@@ -539,9 +539,8 @@ const inspector = new Inspector({
     const s = screen();
     return space && layout && s ? inspect(rowOf(space), layout, s, column, tileFacts(space)) : null;
   },
-  reset: (column) => {
-    if (space && spaceBox) void api.clearWidthLimits(spaceBox, space.id, column).catch(report);
-  },
+  // As a double-click on the column's edge: shown here at once, then written.
+  reset: (column) => edges.reset(column),
 });
 
 /** The handles on column edges and between stacked tiles (ticket 04): drags followed live here, written to the doc once. */

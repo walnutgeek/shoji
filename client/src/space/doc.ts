@@ -17,7 +17,7 @@
 // what a newer one wrote.
 
 import { MAX_STACK, TERMINAL_CHROME, VIEWER_CHROME } from "../layout/limits";
-import type { Cell as LayoutCell, Column, TileDrop, Width, WidthUnit } from "../layout/columns";
+import { sameWidth, type Cell as LayoutCell, type Column, type TileDrop, type Width, type WidthUnit } from "../layout/columns";
 
 // One column type for the doc and the layout engine: the doc stores the engine's `Column` as it is.
 export type { Column, TileDrop, Width, WidthUnit };
@@ -572,7 +572,7 @@ export function setWidthLimits(doc: ShojiDoc, spaceId: string, columnId: string,
     const unit = columnUnit(s, c);
     const limit = (v: number | null | undefined, old: Width | null) => (v === undefined ? old : v === null ? null : { value: v, unit });
     const next = { ...c, min: limit(limits.min, c.min), max: limit(limits.max, c.max) };
-    if (sameLimit(next.min, c.min) && sameLimit(next.max, c.max)) return null;
+    if (sameWidth(next.min, c.min) && sameWidth(next.max, c.max)) return null;
     return columns.map((x) => (x === c ? next : x));
   });
 }
@@ -585,10 +585,6 @@ export function clearWidthLimits(doc: ShojiDoc, spaceId: string, columnId: strin
 /** What the column's width limits are counted in: cells when it has a terminal, px when it holds only viewers. */
 export function columnUnit(space: Pick<Space, "tiles">, column: Pick<Column, "tiles">): WidthUnit {
   return space.tiles.some((t) => column.tiles.includes(t.id) && isTerminalTile(t)) ? "cells" : "px";
-}
-
-function sameLimit(a: Width | null, b: Width | null): boolean {
-  return a === b || (a !== null && b !== null && a.value === b.value && a.unit === b.unit);
 }
 
 /**
