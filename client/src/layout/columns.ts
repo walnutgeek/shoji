@@ -77,6 +77,11 @@ export interface ClientState {
    * here (an agent's, another client's): it arrives by `arrive`. `follow.ts` keeps it.
    */
   seen: string[];
+  /**
+   * Tiles this client has laid out. An agent's tile not here is new, and its column arrives with a
+   * badge; one that is here only moved (another client's rearrangement), so it arrives without.
+   */
+  seenTiles: string[];
 }
 
 /** A terminal character cell, in px. */
@@ -99,7 +104,7 @@ export interface Layout {
 }
 
 export function emptyState(): ClientState {
-  return { folded: [], autoFolded: [], focus: null, used: {}, badged: [], slack: 0, seen: [] };
+  return { folded: [], autoFolded: [], focus: null, used: {}, badged: [], slack: 0, seen: [], seenTiles: [] };
 }
 
 /** Reads saved per-client state: malformed fields read as empty. Run `settle` on it before use, which drops what is gone. */
@@ -116,6 +121,7 @@ export function parse(v: unknown): ClientState {
     badged: strings(r.badged),
     slack: typeof r.slack === "number" && Number.isFinite(r.slack) && r.slack > 0 ? r.slack : 0,
     seen: strings(r.seen),
+    seenTiles: strings(r.seenTiles),
   };
 }
 
@@ -254,6 +260,7 @@ function clean(r: Row, s: ClientState): ClientState {
     badged: s.badged.filter((id) => tiles.has(id)),
     slack: s.slack,
     seen: s.seen.filter((id) => cols.has(id)),
+    seenTiles: s.seenTiles.filter((id) => tiles.has(id)),
   };
   const fc = focusColumn(r, next);
   if (!next.focus || (fc && isSpine(next, fc.id))) {
@@ -293,7 +300,7 @@ function use(s: ClientState, tile: string, now: number): void {
 }
 
 function copy(s: ClientState): ClientState {
-  return { ...s, folded: [...s.folded], autoFolded: [...s.autoFolded], used: { ...s.used }, badged: [...s.badged], seen: [...s.seen] };
+  return { ...s, folded: [...s.folded], autoFolded: [...s.autoFolded], used: { ...s.used }, badged: [...s.badged], seen: [...s.seen], seenTiles: [...s.seenTiles] };
 }
 
 function copyColumns(columns: Column[]): Column[] {

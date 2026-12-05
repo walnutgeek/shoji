@@ -1373,8 +1373,8 @@ function renderTileStatus(tile: TileView, t: TileUi): void {
 }
 
 /**
- * A tile an agent started in the space is badged in its layout here, or is in a column new since
- * you last looked at the space. (A space shows the most urgent status of its tiles: every tile
+ * A tile an agent started in the space is badged in its layout here, or is new since you last
+ * looked at the space, in a column new since then too (one only moved by another client is not). (A space shows the most urgent status of its tiles: every tile
  * whose program reports counts, a shell tile too, since hc clears a shell's status when its prompt
  * is back.)
  */
@@ -1386,7 +1386,7 @@ function spaceBadged(box: string, s: SpaceView): boolean {
   if (s.tiles.some((t) => l.badged.includes(t.id))) return true;
   if (isShown || isLegacy(l) || !l.seen.length) return false;
   const agents = agentTiles(s);
-  return s.columns.some((c) => !l.seen.includes(c.id) && c.tiles.some((t) => agents.has(t)));
+  return s.columns.some((c) => !l.seen.includes(c.id) && c.tiles.some((t) => agents.has(t) && !l.seenTiles.includes(t)));
 }
 
 function statusTitle(tile: TileView, shown: Shown): string {

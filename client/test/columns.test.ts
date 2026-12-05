@@ -684,7 +684,7 @@ describe("the inspector's fold rank", () => {
 
 describe("saved state", () => {
   test("parse keeps what is well formed and drops the rest", () => {
-    expect(parse({ folded: ["c1", 2], autoFolded: ["c2"], focus: "t1", used: { t1: 5, t2: "x" }, badged: ["t3"], slack: 7, seen: ["c1", 3] })).toEqual({
+    expect(parse({ folded: ["c1", 2], autoFolded: ["c2"], focus: "t1", used: { t1: 5, t2: "x" }, badged: ["t3"], slack: 7, seen: ["c1", 3], seenTiles: ["t1", 4] })).toEqual({
       folded: ["c1"],
       autoFolded: ["c2"],
       focus: "t1",
@@ -692,6 +692,7 @@ describe("saved state", () => {
       badged: ["t3"],
       slack: 7,
       seen: ["c1"],
+      seenTiles: ["t1"],
     });
     expect(parse(null)).toEqual(emptyState());
     expect(parse([])).toEqual(emptyState());
@@ -700,8 +701,8 @@ describe("saved state", () => {
 
   test("settle drops columns and tiles that are gone; a lost focus goes to a shown column", () => {
     const r = row([shell("a"), shell("b")]);
-    const s = settle(r, state({ folded: ["cx", "cb"], autoFolded: ["cy"], focus: "z", used: { a: 1, z: 2 }, badged: ["z", "b"] }), room(2, 0, 1000));
-    expect(s).toEqual({ folded: ["cb"], autoFolded: [], focus: "a", used: { a: 1 }, badged: ["b"], slack: 0, seen: [] });
+    const s = settle(r, state({ folded: ["cx", "cb"], autoFolded: ["cy"], focus: "z", used: { a: 1, z: 2 }, badged: ["z", "b"], seenTiles: ["z", "a"] }), room(2, 0, 1000));
+    expect(s).toEqual({ folded: ["cb"], autoFolded: [], focus: "a", used: { a: 1 }, badged: ["b"], slack: 0, seen: [], seenTiles: ["a"] });
   });
 
   test("another client moved the focused tile into a column folded here: focus to the nearest shown column", () => {

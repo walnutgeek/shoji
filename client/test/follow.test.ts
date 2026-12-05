@@ -54,6 +54,21 @@ describe("follow", () => {
     expect(s).toMatchObject({ autoFolded: ["co"], badged: [], slack: 0 });
   });
 
+  test("an agent's tile another client dragged out to a new column with no room: auto-folded without a badge", () => {
+    const before = row([agent("g"), shell("c"), shell("a")], [col("cg", ["g"]), col("cca", ["c", "a"])]);
+    const s0 = { ...follow(before, null, null, screen([T, T])), focus: "a" };
+    const r = row([agent("g"), shell("c"), shell("a")], [col("cg", ["g"]), col("cc", ["c"]), col("cca", ["a"])]);
+    const s = follow(r, before, s0, screen([T, T]), { agents: new Set(["c"]) });
+    expect(s).toMatchObject({ focus: "a", autoFolded: ["cc"], badged: [] });
+  });
+
+  test("the same from saved state, with no row from this session", () => {
+    const before = row([agent("g"), shell("c"), shell("a")], [col("cg", ["g"]), col("cca", ["c", "a"])]);
+    const s0 = { ...follow(before, null, null, screen([T, T])), focus: "a" };
+    const r = row([agent("g"), shell("c"), shell("a")], [col("cg", ["g"]), col("cc", ["c"]), col("cca", ["a"])]);
+    expect(follow(r, null, s0, screen([T, T]), { agents: new Set(["c"]) }).badged).toEqual([]);
+  });
+
   test("a column holding a tile you just made is focused, and the farthest auto-folds for it", () => {
     const before = row([agent("g", true), shell("a"), shell("b")]);
     const s0 = { ...follow(before, null, null, screen([T, T, T])), focus: "a" };
@@ -157,6 +172,6 @@ describe("the old engine's saved layout", () => {
   test("migrate: a column is folded if all its tiles were, in fold order; seen if all were known", () => {
     const l = parseSaved(old) as LegacyLayout;
     const columns = [col("x", ["g"]), col("y", ["a", "b"]), col("z", ["c"]), col("w", ["d"]), col("n", ["e"]), col("m", ["c", "a"])];
-    expect(migrate(l, columns)).toEqual({ ...emptyState(), folded: ["w", "z"], focus: "a", used: { a: 3 }, badged: ["c"], seen: ["x", "y", "z", "w", "m"] });
+    expect(migrate(l, columns)).toEqual({ ...emptyState(), folded: ["w", "z"], focus: "a", used: { a: 3 }, badged: ["c"], seen: ["x", "y", "z", "w", "m"], seenTiles: ["g", "a", "b", "c", "d", "c", "a"] });
   });
 });

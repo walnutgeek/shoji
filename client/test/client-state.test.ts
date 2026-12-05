@@ -17,7 +17,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const layout = { folded: ["cd"], autoFolded: ["cc"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, badged: ["d"], slack: 0, seen: ["ca", "cb", "cc", "cd"] };
+const layout = { folded: ["cd"], autoFolded: ["cc"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, badged: ["d"], slack: 0, seen: ["ca", "cb", "cc", "cd"], seenTiles: ["a", "b", "c", "d"] };
 /** What the old engine saved (before ticket 03): read as a layout to migrate, without its widths. */
 const old = { columns: [["a"], ["b", "c"]], folded: ["d"], badged: ["d"], focus: "b", used: { a: 1, b: 2, c: 0, d: 3 }, widths: { a: 900 } };
 

@@ -2,8 +2,8 @@
 // renderer feeds the column engine (`columns.ts`) when the doc, the window or an agent changes
 // something. Pure, like the engine.
 // - `follow`: after any change to the row, this client's state for it. Columns it hasn't laid out
-//   yet ("Columns you didn't make") arrive by the engine's `arrive`: an agent's tile with a badge,
-//   another client's without one; a column holding a tile you just made here is focused instead.
+//   yet ("Columns you didn't make") arrive by the engine's `arrive`: an agent's new tile with a
+//   badge, another client's column or rearrangement without one; a column holding a tile you just made here is focused instead.
 //   A focused tile that is gone moves focus as a close does.
 // - `shown`: something new was shown for the space: a review brings its viewer back.
 // - The old engine's saved layout (before the columns were shared), and its migration.
@@ -13,7 +13,7 @@ import { arrive, close, columnOf, emptyState, focus, initial, isSpine, parse, re
 export interface Hints {
   /** Tiles you just made here (a new tile, an unplaced terminal you added): their new column is focused. */
   mine?: ReadonlySet<string>;
-  /** Tiles an agent started, or reopened for a review: their column gets a badge if it lands auto-folded. */
+  /** Tiles an agent started, or reopened for a review: their column gets a badge if it lands auto-folded, when the tile is new to this client. */
   agents?: ReadonlySet<string>;
 }
 
@@ -24,7 +24,8 @@ export interface Hints {
  * a close does (the tile below, else above, else the nearest shown column, right first).
  */
 export function follow(row: Row, prev: Row | null, s0: ClientState | null, screen: Screen, hints: Hints = {}, now = 0): ClientState {
-  if (!s0) return { ...initial(row, screen), seen: row.columns.map((c) => c.id) };
+  const laidOut = (s: ClientState): ClientState => ({ ...s, seen: row.columns.map((c) => c.id), seenTiles: row.columns.flatMap((c) => c.tiles) });
+  if (!s0) return laidOut(initial(row, screen));
   let s = s0;
   const tiles = new Set(row.columns.flatMap((c) => c.tiles));
   if (prev && s.focus && !tiles.has(s.focus) && columnOf(prev, s.focus)) s = close(prev, s, screen, s.focus).state;
@@ -32,14 +33,17 @@ export function follow(row: Row, prev: Row | null, s0: ClientState | null, scree
   const fresh = row.columns.filter((c) => !seen.has(c.id));
   const mine = fresh.flatMap((c) => c.tiles.filter((t) => hints.mine?.has(t)).slice(0, 1));
   const others = fresh.filter((c) => !c.tiles.some((t) => hints.mine?.has(t)));
-  const byAgent = (c: Column) => c.tiles.some((t) => hints.agents?.has(t));
+  // Only a tile new to this client: an agent's tile that just moved to a new column (another
+  // client's rearrangement) arrives without a badge.
+  const known = new Set(s.seenTiles);
+  const byAgent = (c: Column) => c.tiles.some((t) => hints.agents?.has(t) && !known.has(t));
   const agents = new Set(others.filter(byAgent).map((c) => c.id));
   // Your own first, in the row without the arriving ones (which never take room from yours), then those.
   const arriving = new Set(others.map((c) => c.id));
   const withoutArriving = { ...row, columns: row.columns.filter((c) => !arriving.has(c.id)) };
   for (const t of mine) s = focus(withoutArriving, s, screen, t, now);
   s = arrive(row, s, screen, others.map((c) => c.id), { badge: (id) => agents.has(id) });
-  return settle(row, { ...s, seen: row.columns.map((c) => c.id) }, screen);
+  return settle(row, laidOut(s), screen);
 }
 
 /** You used a tile without moving focus (typing, scrolling): its last use is `now`. */
@@ -165,7 +169,7 @@ export function legacyColumns(l: LegacyLayout, rowTiles: string[]): Column[] {
 /**
  * This client's state from its old layout, for the shared columns: a column is folded if all its
  * tiles were (in the order they folded), and seen if all its tiles were known; focus, use and
- * badges carry over. Run `follow` on it next.
+ * badges carry over; every known tile is seen. Run `follow` on it next.
  */
 export function migrate(l: LegacyLayout, columns: Column[]): ClientState {
   const known = new Set([...l.columns.flat(), ...l.folded]);
@@ -174,5 +178,5 @@ export function migrate(l: LegacyLayout, columns: Column[]): ClientState {
     .filter((c) => c.tiles.every((t) => l.folded.includes(t)))
     .sort((a, b) => foldedAt(a) - foldedAt(b))
     .map((c) => c.id);
-  return { ...emptyState(), folded, focus: l.focus, used: { ...l.used }, badged: [...l.badged], seen: columns.filter((c) => c.tiles.every((t) => known.has(t))).map((c) => c.id) };
+  return { ...emptyState(), folded, focus: l.focus, used: { ...l.used }, badged: [...l.badged], seen: columns.filter((c) => c.tiles.every((t) => known.has(t))).map((c) => c.id), seenTiles: columns.flatMap((c) => c.tiles).filter((t) => known.has(t)) };
 }
