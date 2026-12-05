@@ -7,7 +7,46 @@
 import { randomUUID } from "node:crypto";
 import type { BoxRuntime, ProgramStatus, Size, TerminalAddress, TerminalInfo } from "../runtime/runtime";
 import { DocConflict } from "../runtime/runtime";
-import { addSpace, addTile, AGENT_KINDS, DOC_NAME, emptyDoc, findSpace, isNewerDoc, isTerminalTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, spaceEntry, spaceName, type AgentKind, type SpaceAgent, type BoxTerminal, type ShojiDoc, type Space, type TerminalTile, type Tile, type TileType } from "./doc";
+import {
+  addSpace,
+  addTile,
+  addTileColumn,
+  adoptColumns,
+  AGENT_KINDS,
+  clearWidthLimits,
+  DOC_NAME,
+  emptyDoc,
+  findSpace,
+  isNewerDoc,
+  isTerminalTile,
+  moveColumn,
+  moveTile,
+  parseDoc,
+  placeTerminals,
+  placeUnplaced,
+  removeSpace,
+  removeTile,
+  renameSpace,
+  SCHEMA,
+  setHeights,
+  setPinned,
+  setWidthLimits,
+  spaceColumns,
+  spaceEntry,
+  spaceName,
+  type AgentKind,
+  type BoxTerminal,
+  type Cell,
+  type Column,
+  type NewTile,
+  type ShojiDoc,
+  type Space,
+  type SpaceAgent,
+  type TerminalTile,
+  type Tile,
+  type TileDrop,
+  type TileType,
+} from "./doc";
 import { kindOfArgv, type AgentStart } from "./agents";
 import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
@@ -53,9 +92,13 @@ export interface UnplacedView {
   agentStatus: ProgramStatus | null;
 }
 
-export interface SpaceView extends Omit<Space, "tiles"> {
+export interface SpaceView extends Omit<Space, "tiles" | "columns"> {
   /** In row order. */
   tiles: TileView[];
+  /** The space's columns, left to right: as shared, or one per tile while none are (`spaceColumns`). */
+  columns: Column[];
+  /** Whether the columns are stored in the doc; false until a client adopts them (`adoptColumns`). */
+  sharedColumns: boolean;
 }
 
 export interface SpacesOptions {
@@ -77,8 +120,12 @@ export interface SpacesOptions {
   viewer?: boolean;
 }
 
-/** Where a new tile goes and its size: `id` for the new tile, `after` the tile it follows. */
-export type TileOpts = { size?: Size; id?: string; after?: string };
+/**
+ * Where a new tile goes and its size: `id` for the new tile, `after` the tile it follows (with
+ * columns stored: a new column right of that tile's), or `afterColumn` the column it goes right of,
+ * as a column of its own (this writes the space's columns).
+ */
+export type TileOpts = { size?: Size; id?: string; after?: string; afterColumn?: string };
 /** A new agent tile's: `agent`, an entry name, when it isn't the space's own (the picker's choice). */
 export type AgentTileOpts = TileOpts & { agent?: string };
 
@@ -182,7 +229,7 @@ export class BoxSpaces {
   /** Every space on the box, tiles in row order with their terminals' status. */
   spaces(): SpaceView[] {
     const byTerminal = this.tilesByTerminal();
-    return this.doc.spaces.map((s) => ({ ...s, tiles: s.tiles.map((t) => this.view(t, byTerminal)) }));
+    return this.doc.spaces.map((s) => ({ ...s, tiles: s.tiles.map((t) => this.view(t, byTerminal)), columns: spaceColumns(s), sharedColumns: s.columns !== undefined }));
   }
 
   /** The box's unplaced list, oldest first: terminals in no space and with no parent in one. */
@@ -293,13 +340,13 @@ export class BoxSpaces {
    * A viewer tile (the gateway's viewer page for the space's project), placed like `addShell`.
    * Nothing runs on the box for it: the client shows the page.
    */
-  async addViewer(spaceId: string, opts: { id?: string; after?: string; unlessOne?: boolean } = {}): Promise<TileView> {
+  async addViewer(spaceId: string, opts: { id?: string; after?: string; afterColumn?: string; unlessOne?: boolean } = {}): Promise<TileView> {
     if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
     const id = opts.id ?? this.newId();
     // `unlessOne` (a viewer reopened for a review, ticket 22): checked against the doc each write
     // is made on, so clients reopening it at once add one between them, and get that one back.
     const doc = await this.update((d) =>
-      opts.unlessOne && findSpace(d, spaceId)?.tiles.some((t) => t.type === "viewer") ? d : addTile(d, spaceId, { id, type: "viewer", pinned: false }, opts.after),
+      opts.unlessOne && findSpace(d, spaceId)?.tiles.some((t) => t.type === "viewer") ? d : placeTile(d, spaceId, { id, type: "viewer", pinned: false }, opts),
     );
     const tiles = findSpace(doc, spaceId)?.tiles;
     const tile = tiles?.find((x) => x.id === id) ?? (opts.unlessOne ? tiles?.find((x) => x.type === "viewer") : undefined);
@@ -351,7 +398,7 @@ export class BoxSpaces {
     this.learn(t);
     const id = opts.id ?? this.newId();
     const other = type === "agent" && entry !== spaceEntry(space) ? { entry: entry! } : {};
-    const doc = await this.update((d) => addTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false, ...other }, opts.after)).catch(async (e) => {
+    const doc = await this.update((d) => placeTile(d, spaceId, { id, type, terminal: this.relative(t.address), pinned: false, ...other }, opts)).catch(async (e) => {
       await this.end(t.address);
       throw e;
     });
@@ -379,14 +426,67 @@ export class BoxSpaces {
     return { ask: true, program: program ?? t.foreground?.name ?? tile.type };
   }
 
-  /** Ends the tile's terminal (a viewer tile has none) and removes the tile. Doesn't ask: see `closeCheck`. */
-  async closeTile(tileId: string): Promise<void> {
+  /**
+   * Ends the tile's terminal (a viewer tile has none) and removes the tile, and from its column. Doesn't
+   * ask: see `closeCheck`. `cell`: this client's cell size, to convert its column's width limits
+   * if the column is left with only viewers.
+   */
+  async closeTile(tileId: string, opts: { cell?: Cell } = {}): Promise<void> {
     const tile = this.tile(tileId);
     if (isTerminalTile(tile)) await this.end(this.address(tile));
     await this.update((doc) => {
       const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
-      return s ? removeTile(doc, s.id, tileId) : doc;
+      return s ? removeTile(doc, s.id, tileId, opts.cell) : doc;
     });
+  }
+
+  /**
+   * The first upgraded client to open a space writes its columns as the shared ones (schema 3);
+   * once a space has them, this changes nothing (the first writer wins).
+   */
+  async adoptColumns(spaceId: string, columns: Column[]): Promise<void> {
+    if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
+    await this.update((doc) => adoptColumns(doc, spaceId, columns));
+  }
+
+  /**
+   * Moves a tile (a drag): into a new column, into a stack, or swapped with another (`TileDrop`),
+   * for every client. `cell`: this client's cell size, to convert the width limits of a column that
+   * gains or loses its only terminal.
+   */
+  async moveTile(tileId: string, drop: TileDrop, opts: { cell?: Cell } = {}): Promise<void> {
+    this.tile(tileId);
+    await this.update((doc) => {
+      const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
+      return s ? moveTile(doc, s.id, tileId, drop, opts.cell) : doc;
+    });
+  }
+
+  /** Moves a column to `index`, a place between columns counted before the move, for every client. */
+  async moveColumn(spaceId: string, columnId: string, index: number): Promise<void> {
+    this.column(spaceId, columnId);
+    await this.update((doc) => moveColumn(doc, spaceId, columnId, index));
+  }
+
+  /** Sets the height shares of a column's tiles, top to bottom, for every client. */
+  async setHeights(spaceId: string, columnId: string, heights: number[]): Promise<void> {
+    this.column(spaceId, columnId);
+    await this.update((doc) => setHeights(doc, spaceId, columnId, heights));
+  }
+
+  /**
+   * Sets a column's width minimum and/or maximum in its unit (cells with a terminal, px with only
+   * viewers: `columnUnit`), for every client; null clears one, a field not given is kept.
+   */
+  async setWidthLimits(spaceId: string, columnId: string, limits: { min?: number | null; max?: number | null }): Promise<void> {
+    this.column(spaceId, columnId);
+    await this.update((doc) => setWidthLimits(doc, spaceId, columnId, limits));
+  }
+
+  /** Clears a column's width minimum and maximum, for every client. */
+  async clearWidthLimits(spaceId: string, columnId: string): Promise<void> {
+    this.column(spaceId, columnId);
+    await this.update((doc) => clearWidthLimits(doc, spaceId, columnId));
   }
 
   /** Stops following the box. Ends nothing on it. */
@@ -516,6 +616,14 @@ export class BoxSpaces {
     throw new Error(`no tile ${tileId}`);
   }
 
+  private column(spaceId: string, columnId: string): Column {
+    const space = findSpace(this.doc, spaceId);
+    if (!space) throw new Error(`no space ${spaceId}`);
+    const column = spaceColumns(space).find((c) => c.id === columnId);
+    if (!column) throw new Error(`no column ${columnId}`);
+    return column;
+  }
+
   private spaceView(spaceId: string): SpaceView {
     const s = this.spaces().find((x) => x.id === spaceId);
     if (!s) throw new Error(`no space ${spaceId}`);
@@ -543,6 +651,11 @@ export class BoxSpaces {
     const prefix = `${this.rt.box}/`;
     return address.startsWith(prefix) ? address.slice(prefix.length) : address;
   }
+}
+
+/** A new tile where `TileOpts` says: a column of its own right of `afterColumn`, else after the tile `after`. */
+function placeTile(doc: ShojiDoc, spaceId: string, tile: NewTile, opts: { after?: string; afterColumn?: string }): ShojiDoc {
+  return opts.afterColumn !== undefined ? addTileColumn(doc, spaceId, tile, opts.afterColumn) : addTile(doc, spaceId, tile, opts.after);
 }
 
 function statusOf(t: TerminalInfo | undefined): TileStatus {

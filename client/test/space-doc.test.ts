@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, emptyDoc, isNewerDoc, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setPinned, BASE_AGENTS, spaceEntry, spaceName, type BoxTerminal, type ShojiDoc, type TerminalTile } from "../src/space/doc";
+import { addSpace, addTile, addTileColumn, adoptColumns, clearWidthLimits, columnUnit, emptyDoc, isNewerDoc, moveColumn, moveTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setHeights, setPinned, setWidthLimits, BASE_AGENTS, spaceColumns, spaceEntry, spaceName, type BoxTerminal, type Column, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -257,7 +257,6 @@ describe("shell spaces (ticket 21)", () => {
     expect(agents.schema).toBe(1);
     const shell = addSpace(agents, { ...space, id: "s2", agent: "shell", tiles: [] });
     expect(shell.schema).toBe(2);
-    expect(SCHEMA).toBe(2);
     // Removing another space keeps it at 2.
     expect(removeSpace(shell, "s1").schema).toBe(2);
   });
@@ -276,8 +275,8 @@ describe("shell spaces (ticket 21)", () => {
   });
 
   test("a doc of a schema newer than this client's is never lowered, and reads as newer", () => {
-    const doc = parseDoc({ schema: 3, spaces: [{ ...space, id: "s2", agent: "shell", tiles: [] }], unplaced: [] });
-    expect(removeSpace(doc, "s2").schema).toBe(3);
+    const doc = parseDoc({ schema: 4, spaces: [{ ...space, id: "s2", agent: "shell", tiles: [] }], unplaced: [] });
+    expect(removeSpace(doc, "s2").schema).toBe(4);
     expect(isNewerDoc(doc)).toBe(true);
     expect(isNewerDoc(parseDoc({ schema: 2, spaces: [] }))).toBe(false);
     expect(isNewerDoc(emptyDoc())).toBe(false);
@@ -308,5 +307,302 @@ describe("a space's agent is an entry name (ticket 27)", () => {
     // A shell space left keeps it at 2.
     const both = addSpace(doc, { ...space, id: "s3", agent: "shell", tiles: [] });
     expect(removeSpace(both, "s2").schema).toBe(2);
+  });
+});
+
+describe("columns (schema 3, predictable layout ticket 02)", () => {
+  /** Space s1: agent a (t1), viewer v, shell b (t2), shell c (t3), in that row order; no columns stored. */
+  function four(): ShojiDoc {
+    let doc = addSpace(emptyDoc(), { ...space, tiles: [] });
+    doc = addTile(doc, "s1", { id: "a", type: "agent", terminal: "t1", pinned: true });
+    doc = addTile(doc, "s1", { id: "v", type: "viewer", pinned: false });
+    doc = addTile(doc, "s1", { id: "b", type: "shell", terminal: "t2", pinned: false });
+    return addTile(doc, "s1", { id: "c", type: "shell", terminal: "t3", pinned: false });
+  }
+  const col = (id: string, tiles: string[], more: Partial<Column> = {}): Column => ({ id, tiles, heights: tiles.map(() => 1 / tiles.length), min: null, max: null, ...more });
+  const s1 = (doc: ShojiDoc) => doc.spaces[0]!;
+  const shape = (doc: ShojiDoc) => spaceColumns(s1(doc)).map((c) => c.tiles);
+  const rowOrder = (doc: ShojiDoc) => s1(doc).tiles.map((t) => [t.id, t.order]);
+  /** four() with columns stored: [a] [v] [b, c]. */
+  const stacked = () => adoptColumns(four(), "s1", [col("ca", ["a"]), col("cv", ["v"]), col("cbc", ["b", "c"])]);
+  const raw3 = (columns: unknown) => {
+    const raw = JSON.parse(JSON.stringify(four()));
+    raw.schema = 3;
+    raw.spaces[0].columns = columns;
+    return raw;
+  };
+
+  describe("reading", () => {
+    test("a space without columns reads as one column per tile in row order, in memory only", () => {
+      const doc = four();
+      expect(spaceColumns(s1(doc))).toEqual([col("c-a", ["a"]), col("c-v", ["v"]), col("c-b", ["b"]), col("c-c", ["c"])]);
+      expect(s1(doc)).not.toHaveProperty("columns");
+      expect(JSON.parse(JSON.stringify(doc)).spaces[0]).not.toHaveProperty("columns");
+      expect(doc.schema).toBe(1);
+    });
+
+    test("stored columns round-trip through JSON, and the tiles' order follows them", () => {
+      const doc = stacked();
+      expect(s1(doc).columns).toEqual([col("ca", ["a"]), col("cv", ["v"]), col("cbc", ["b", "c"])]);
+      expect(parseDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+      const moved = adoptColumns(four(), "s1", [col("cbc", ["c", "b"]), col("ca", ["a", "v"])]);
+      expect(rowOrder(moved)).toEqual([["c", 0], ["b", 1], ["a", 2], ["v", 3]]);
+    });
+
+    test("unknown tiles are dropped, a tile in two columns stays in the first, a tile in none gets its own column at the end", () => {
+      const doc = parseDoc(
+        raw3([
+          { id: "x", tiles: ["ghost", "b"], heights: [0.5, 0.5], min: null, max: null },
+          { id: "y", tiles: ["a", "b", "v"], heights: [0.2, 0.3, 0.5], min: null, max: null },
+          { id: "z", tiles: ["ghost"], heights: [1], min: null, max: null },
+        ]),
+      );
+      expect(s1(doc).columns).toEqual([
+        { id: "x", tiles: ["b"], heights: [0.5], min: null, max: null },
+        { id: "y", tiles: ["a", "v"], heights: [0.2, 0.5], min: null, max: null },
+        col("c-c", ["c"]),
+      ]);
+      expect(rowOrder(doc)).toEqual([["b", 0], ["a", 1], ["v", 2], ["c", 3]]);
+    });
+
+    test("malformed columns, heights and limits are mended, not fatal; a column's unknown fields are kept", () => {
+      const doc = parseDoc(
+        raw3([
+          "junk",
+          { id: 7, tiles: ["a"] },
+          { id: "y", tiles: ["a", 5, "v"], heights: [1], min: { value: 100, unit: "cells" }, max: { value: -3, unit: "px" }, colour: "red" },
+          { id: "y", tiles: ["b"], heights: [1], min: null, max: null },
+          { id: "w", tiles: ["c", "b"], heights: [0, 2], min: { value: 900, unit: "furlongs" }, max: null },
+        ]),
+      );
+      expect(s1(doc).columns).toEqual([
+        { id: "y", tiles: ["a", "v"], heights: [0.5, 0.5], min: { value: 100, unit: "cells" }, max: null, colour: "red" },
+        col("w", ["c", "b"]),
+      ]);
+    });
+
+    test("a column holds at most 3 tiles: the rest get their own columns", () => {
+      expect(shape(parseDoc(raw3([{ id: "x", tiles: ["a", "v", "b", "c"], heights: [1, 1, 1, 1], min: null, max: null }])))).toEqual([["a", "v", "b"], ["c"]]);
+    });
+
+    test("columns that aren't a list read as none stored", () => {
+      expect(s1(parseDoc(raw3("nope")))).not.toHaveProperty("columns");
+    });
+  });
+
+  describe("schema", () => {
+    test("this client knows schema 3; a doc is raised to 3 when a space's columns are first written, and never lowered", () => {
+      expect(SCHEMA).toBe(3);
+      expect(four().schema).toBe(1);
+      const doc = stacked();
+      expect(doc.schema).toBe(3);
+      const shell = adoptColumns(addSpace(emptyDoc(), { ...space, agent: "shell", tiles: [{ id: "a", type: "shell", terminal: "t1", order: 0, pinned: true }] }), "s1", [col("c", ["a"])]);
+      expect(shell.schema).toBe(3);
+      // Removing the last shell space, or every space, never lowers it.
+      expect(removeSpace(shell, "s1").schema).toBe(3);
+      expect(removeSpace(doc, "s1").schema).toBe(3);
+    });
+
+    test("a schema 2 client refuses to write a schema 3 doc, and this client one of schema 4", () => {
+      const doc = stacked();
+      expect(isNewerDoc(doc, 2)).toBe(true);
+      expect(isNewerDoc(doc)).toBe(false);
+      expect(isNewerDoc({ schema: 4 })).toBe(true);
+    });
+  });
+
+  describe("adopting", () => {
+    test("the first client to write its columns makes them the shared ones; later ones change nothing", () => {
+      const doc = stacked();
+      expect(adoptColumns(doc, "s1", [col("other", ["a", "v", "b"]), col("o2", ["c"])])).toBe(doc);
+      expect(adoptColumns(doc, "nope", [])).toBe(doc);
+    });
+
+    test("what it adopts is mended like what it reads", () => {
+      const doc = adoptColumns(four(), "s1", [col("x", ["a", "ghost"]), col("y", ["a", "v"])]);
+      expect(shape(doc)).toEqual([["a"], ["v"], ["b"], ["c"]]);
+      expect(s1(doc).columns!.map((c) => c.id)).toEqual(["x", "y", "c-b", "c-c"]);
+    });
+  });
+
+  /** A cell 10 px wide: 100 cells (+ the terminal's 20 px chrome) is a viewer of 1018 px (+ its 2 px). */
+  const cell = { width: 10 };
+  const cells = (value: number) => ({ value, unit: "cells" as const });
+  const px = (value: number) => ({ value, unit: "px" as const });
+  const ids = (doc: ShojiDoc) => spaceColumns(s1(doc)).map((c) => c.id);
+  const column = (doc: ShojiDoc, id: string) => spaceColumns(s1(doc)).find((c) => c.id === id)!;
+
+  describe("tile changes keep the columns right", () => {
+    test("a new tile is a new column right of the column of the tile it follows, or at the end", () => {
+      let doc = addTile(stacked(), "s1", { id: "n", type: "shell", terminal: "t4", pinned: false }, "a");
+      expect(shape(doc)).toEqual([["a"], ["n"], ["v"], ["b", "c"]]);
+      expect(column(doc, "c-n")).toEqual(col("c-n", ["n"]));
+      expect(rowOrder(doc)).toEqual([["a", 0], ["n", 1], ["v", 2], ["b", 3], ["c", 4]]);
+      doc = addTile(doc, "s1", { id: "m", type: "viewer", pinned: false }, "b");
+      expect(shape(doc)).toEqual([["a"], ["n"], ["v"], ["b", "c"], ["m"]]);
+      doc = addTile(doc, "s1", { id: "o", type: "viewer", pinned: false }, "gone");
+      expect(shape(doc).at(-1)).toEqual(["o"]);
+      expect(parseDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+    });
+
+    test("a new tile for a given column: right of it, writing the columns", () => {
+      const doc = addTileColumn(four(), "s1", { id: "n", type: "shell", terminal: "t4", pinned: false }, "c-v");
+      expect(s1(doc).columns!.map((c) => c.tiles)).toEqual([["a"], ["v"], ["n"], ["b"], ["c"]]);
+      expect(doc.schema).toBe(3);
+      expect(shape(addTileColumn(doc, "s1", { id: "m", type: "viewer", pinned: false }))).toEqual([["a"], ["v"], ["n"], ["b"], ["c"], ["m"]]);
+      expect(shape(addTileColumn(doc, "s1", { id: "m", type: "viewer", pinned: false }, "gone")).at(-1)).toEqual(["m"]);
+      expect(addTileColumn(doc, "nope", { id: "m", type: "viewer", pinned: false })).toBe(doc);
+    });
+
+    test("removing a tile: its share of the height goes to the others in proportion; an empty column is removed", () => {
+      const three = adoptColumns(four(), "s1", [col("x", ["a", "v", "b"], { heights: [0.5, 0.3, 0.2] }), col("y", ["c"])]);
+      const doc = removeTile(three, "s1", "v");
+      expect(column(doc, "x").tiles).toEqual(["a", "b"]);
+      expect(column(doc, "x").heights[0]).toBeCloseTo(0.5 / 0.7);
+      expect(column(doc, "x").heights[1]).toBeCloseTo(0.2 / 0.7);
+      expect(ids(removeTile(doc, "s1", "c"))).toEqual(["x"]);
+      expect(rowOrder(removeTile(doc, "s1", "a"))).toEqual([["b", 0], ["c", 1]]);
+      // No columns stored: none are written.
+      expect(s1(removeTile(four(), "s1", "v"))).not.toHaveProperty("columns");
+    });
+
+    test("removing a column's last terminal converts its limits to px with the cell size given; without one they keep their unit", () => {
+      const doc = adoptColumns(four(), "s1", [col("x", ["a", "v"], { min: cells(100), max: cells(120) }), col("y", ["b"]), col("z", ["c"])]);
+      expect(column(removeTile(doc, "s1", "a", cell), "x")).toMatchObject({ min: px(1018), max: px(1218) });
+      expect(column(removeTile(doc, "s1", "a"), "x")).toMatchObject({ min: cells(100), max: cells(120) });
+      // The column still has a terminal: nothing to convert.
+      expect(column(removeTile(doc, "s1", "v", cell), "x")).toMatchObject({ min: cells(100) });
+    });
+
+    test("an agent-started terminal becomes a new column right of its parent's column; an unplaced one added by hand, right of the given tile's", () => {
+      let n = 0;
+      const newId = () => `n${++n}`;
+      const known: BoxTerminal[] = ["t1", "t2", "t3"].map((terminal) => ({ terminal, parent: null, live: true, agent: false }));
+      const doc = placeTerminals(stacked(), [...known, { terminal: "t5", parent: "t1", live: true, agent: true }, { terminal: "t6", parent: "t3", live: true, agent: false }], newId);
+      expect(shape(doc)).toEqual([["a"], ["n1"], ["v"], ["b", "c"], ["n2"]]);
+      expect(placeTerminals(doc, [...known, { terminal: "t5", parent: "t1", live: true, agent: true }, { terminal: "t6", parent: "t3", live: true, agent: false }], newId)).toBe(doc);
+      const hand = placeUnplaced({ ...stacked(), unplaced: ["t9"] }, "t9", "s1", { id: "h", type: "shell" }, "v");
+      expect(shape(hand)).toEqual([["a"], ["v"], ["h"], ["b", "c"]]);
+    });
+  });
+
+  describe("moving tiles", () => {
+    test("into a new column, at a place between columns counted before the move", () => {
+      const doc = moveTile(stacked(), "s1", "c", { kind: "column", index: 0 });
+      expect(shape(doc)).toEqual([["c"], ["a"], ["v"], ["b"]]);
+      expect(column(doc, "cbc").heights).toEqual([1]);
+      expect(column(doc, "c-c")).toEqual(col("c-c", ["c"]));
+      expect(rowOrder(doc)).toEqual([["c", 0], ["a", 1], ["v", 2], ["b", 3]]);
+      // A tile alone in its column: a new column (new id, no limits) where it is dropped.
+      const end = moveTile(adoptColumns(four(), "s1", [col("ca", ["a"], { min: cells(100) }), col("cv", ["v"]), col("cbc", ["b", "c"])]), "s1", "a", { kind: "column", index: 3 });
+      expect(shape(end)).toEqual([["v"], ["b", "c"], ["a"]]);
+      expect(column(end, "c-a")).toEqual(col("c-a", ["a"]));
+    });
+
+    test("a tile alone in its column dropped beside itself changes nothing", () => {
+      const doc = stacked();
+      expect(moveTile(doc, "s1", "a", { kind: "column", index: 0 })).toBe(doc);
+      expect(moveTile(doc, "s1", "a", { kind: "column", index: 1 })).toBe(doc);
+    });
+
+    test("into a stack: an equal height share, the others scaled down; a column of 3 refuses", () => {
+      const doc = moveTile(stacked(), "s1", "a", { kind: "stack", column: "cbc", index: 1 });
+      expect(shape(doc)).toEqual([["v"], ["b", "a", "c"]]);
+      expect(column(doc, "cbc").heights.map((h) => h.toFixed(3))).toEqual(["0.333", "0.333", "0.333"]);
+      expect(moveTile(doc, "s1", "v", { kind: "stack", column: "cbc", index: 0 })).toBe(doc);
+      expect(moveTile(doc, "s1", "v", { kind: "stack", column: "gone", index: 0 })).toBe(doc);
+    });
+
+    test("within its own stack: the tile takes its height share along", () => {
+      const doc = setHeights(stacked(), "s1", "cbc", [0.7, 0.3]);
+      const moved = moveTile(doc, "s1", "c", { kind: "stack", column: "cbc", index: 0 });
+      expect(column(moved, "cbc")).toMatchObject({ tiles: ["c", "b"], heights: [0.3, 0.7] });
+      expect(moveTile(doc, "s1", "b", { kind: "stack", column: "cbc", index: 1 })).toBe(doc);
+    });
+
+    test("a column that gains or loses its only terminal has its limits converted with the cell size given", () => {
+      const doc = adoptColumns(four(), "s1", [col("x", ["a", "v"], { min: cells(100) }), col("y", ["b"]), col("z", ["c"])]);
+      const withViewer = addTileColumn(doc, "s1", { id: "u", type: "viewer", pinned: false });
+      const vcol = spaceColumns(s1(withViewer)).at(-1)!.id;
+      const limited = setWidthLimits(withViewer, "s1", vcol, { max: 1018 });
+      const moved = moveTile(limited, "s1", "a", { kind: "stack", column: vcol, index: 0 }, cell);
+      expect(column(moved, "x")).toMatchObject({ tiles: ["v"], min: px(1018) });
+      expect(column(moved, vcol)).toMatchObject({ tiles: ["a", "u"], max: cells(100) });
+    });
+
+    test("swapping two tiles: each takes the other's place; the columns keep their ids and limits, converted if their kind changed", () => {
+      const doc = adoptColumns(four(), "s1", [col("ca", ["a"], { min: cells(100) }), col("cv", ["v"]), col("cbc", ["b", "c"], { heights: [0.7, 0.3] })]);
+      const swapped = moveTile(doc, "s1", "a", { kind: "swap", tile: "v" }, cell);
+      expect(spaceColumns(s1(swapped)).map((c) => [c.id, c.tiles])).toEqual([["ca", ["v"]], ["cv", ["a"]], ["cbc", ["b", "c"]]]);
+      expect(column(swapped, "ca").min).toEqual(px(1018));
+      expect(column(moveTile(doc, "s1", "c", { kind: "swap", tile: "b" }), "cbc")).toMatchObject({ tiles: ["c", "b"], heights: [0.7, 0.3] });
+      expect(moveTile(doc, "s1", "a", { kind: "swap", tile: "a" })).toBe(doc);
+      expect(moveTile(doc, "s1", "a", { kind: "swap", tile: "ghost" })).toBe(doc);
+      expect(moveTile(doc, "s1", "ghost", { kind: "column", index: 0 })).toBe(doc);
+    });
+
+    test("moving a tile in a space with no columns stored writes them, and the doc becomes schema 3", () => {
+      const doc = moveTile(four(), "s1", "c", { kind: "stack", column: "c-b", index: 1 });
+      expect(s1(doc).columns!.map((c) => c.tiles)).toEqual([["a"], ["v"], ["b", "c"]]);
+      expect(doc.schema).toBe(3);
+    });
+
+    test("changes leave the doc they were given alone", () => {
+      const before = stacked();
+      const json = JSON.stringify(before);
+      moveTile(before, "s1", "a", { kind: "stack", column: "cbc", index: 0 });
+      moveTile(before, "s1", "b", { kind: "swap", tile: "a" });
+      moveColumn(before, "s1", "cbc", 0);
+      setHeights(before, "s1", "cbc", [0.2, 0.8]);
+      setWidthLimits(before, "s1", "ca", { min: 100 });
+      removeTile(before, "s1", "b");
+      expect(JSON.stringify(before)).toBe(json);
+    });
+  });
+
+  describe("columns", () => {
+    test("moving a column to a place between columns, counted before the move", () => {
+      expect(shape(moveColumn(stacked(), "s1", "cbc", 0))).toEqual([["b", "c"], ["a"], ["v"]]);
+      expect(shape(moveColumn(stacked(), "s1", "ca", 3))).toEqual([["v"], ["b", "c"], ["a"]]);
+      expect(rowOrder(moveColumn(stacked(), "s1", "ca", 3))).toEqual([["v", 0], ["b", 1], ["c", 2], ["a", 3]]);
+      const doc = stacked();
+      expect(moveColumn(doc, "s1", "ca", 0)).toBe(doc);
+      expect(moveColumn(doc, "s1", "ca", 1)).toBe(doc);
+      expect(moveColumn(doc, "s1", "gone", 0)).toBe(doc);
+    });
+
+    test("height shares: one positive share per tile, else nothing changes", () => {
+      const doc = setHeights(stacked(), "s1", "cbc", [0.7, 0.3]);
+      expect(column(doc, "cbc").heights).toEqual([0.7, 0.3]);
+      expect(setHeights(doc, "s1", "cbc", [0.7, 0.3])).toBe(doc);
+      expect(setHeights(doc, "s1", "cbc", [1])).toBe(doc);
+      expect(setHeights(doc, "s1", "cbc", [1, 0])).toBe(doc);
+      expect(setHeights(doc, "s1", "gone", [1])).toBe(doc);
+    });
+
+    test("width limits are set in the column's unit: cells with a terminal, px with only viewers; cleared together", () => {
+      let doc = setWidthLimits(stacked(), "s1", "cv", { min: 900 });
+      expect(column(doc, "cv")).toMatchObject({ min: px(900), max: null });
+      doc = setWidthLimits(doc, "s1", "cv", { max: 1200 });
+      expect(column(doc, "cv")).toMatchObject({ min: px(900), max: px(1200) });
+      doc = setWidthLimits(doc, "s1", "cbc", { min: 100, max: 140 });
+      expect(column(doc, "cbc")).toMatchObject({ min: cells(100), max: cells(140) });
+      expect(columnUnit(s1(doc), column(doc, "cbc"))).toBe("cells");
+      expect(columnUnit(s1(doc), column(doc, "cv"))).toBe("px");
+      expect(setWidthLimits(doc, "s1", "cv", { max: 1200 })).toBe(doc);
+      expect(setWidthLimits(doc, "s1", "cv", { min: -5 })).toBe(doc);
+      doc = setWidthLimits(doc, "s1", "cv", { min: null });
+      expect(column(doc, "cv")).toMatchObject({ min: null, max: px(1200) });
+      doc = clearWidthLimits(doc, "s1", "cbc");
+      expect(column(doc, "cbc")).toMatchObject({ min: null, max: null });
+      expect(clearWidthLimits(doc, "s1", "cbc")).toBe(doc);
+      expect(parseDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
+    });
+
+    test("a column change in a space with no columns stored writes them all", () => {
+      const doc = setWidthLimits(four(), "s1", "c-v", { min: 900 });
+      expect(doc.schema).toBe(3);
+      expect(s1(doc).columns!.map((c) => [c.id, c.min])).toEqual([["c-a", null], ["c-v", px(900)], ["c-b", null], ["c-c", null]]);
+    });
   });
 });
