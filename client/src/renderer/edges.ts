@@ -5,7 +5,7 @@
 // an edge clears the column's limits.
 import { type Arrangement, type ClientState, type Column, type Row, type Screen } from "../layout/columns";
 import { beginDrag, dragTo, dragWrite, handles, hitArea, reset, type Drag, type EdgeWrite, type Handle } from "../layout/edges";
-import { popup } from "./popups";
+import { hideOverlay, onEscape, showOverlay } from "./overlay";
 import { el } from "./sidebar";
 
 export interface EdgesHost {
@@ -77,8 +77,7 @@ export class Edges {
     // shield over the main area keeps the cursor, also over a viewer's page (a native view above
     // this page, which would take the pointer): it counts as a popup, so the views step aside.
     const shield = el("div", { class: `drag-shield ${h.kind === "edge" ? "col" : "row"}`, "data-testid": "drag-shield" });
-    this.host.main.append(shield);
-    popup(shield, true);
+    showOverlay(this.host.main, shield);
     handleEl.setPointerCapture(ev.pointerId);
     handleEl.classList.add("dragging");
     this.drag = { d, space, columns: r.columns };
@@ -87,8 +86,7 @@ export class Edges {
     const done = (commit: boolean) => {
       if (listening.signal.aborted) return;
       listening.abort();
-      popup(shield, false);
-      shield.remove();
+      hideOverlay(shield);
       handleEl.classList.remove("dragging");
       const drag = this.drag;
       this.drag = null;
@@ -110,16 +108,7 @@ export class Edges {
     handleEl.addEventListener("pointercancel", () => done(false), on);
     handleEl.addEventListener("lostpointercapture", () => done(true), on);
     // Escape puts it back; it reaches no terminal.
-    window.addEventListener(
-      "keydown",
-      (k) => {
-        if (k.key !== "Escape") return;
-        k.preventDefault();
-        k.stopImmediatePropagation();
-        done(false);
-      },
-      { capture: true, signal: listening.signal },
-    );
+    onEscape(() => done(false), on);
   }
 
   /** The drag ended: written once (its columns stand in until the write is in), or put back. */

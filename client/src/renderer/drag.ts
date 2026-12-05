@@ -4,11 +4,11 @@
 // did before), a wireframe shows the result while dragging, Escape cancels, and a drop is one call
 // to the window (`DragHost`), which writes it to the doc.
 // A viewer tile's page is a native view above this page, so the wireframe can't draw over it: while
-// a drag is on, a layer over the whole main area counts as a popup (`popup` in popups.ts), so every
-// viewer tile shows its snapshot until the drag ends.
+// a drag is on, a layer over the whole main area counts as a popup (`showOverlay` in overlay.ts), so
+// every viewer tile shows its snapshot until the drag ends.
 import type { Arrangement, Row, TileDrop } from "../layout/columns";
 import { columnTarget, tileTarget, type Box, type Size } from "../layout/drop";
-import { popup } from "./popups";
+import { hideOverlay, onEscape, showOverlay } from "./overlay";
 
 /** What is dragged: a tile (by its title) or a column (by its grip or spine). */
 export type Dragged = { kind: "tile"; tile: string } | { kind: "column"; column: string };
@@ -55,17 +55,8 @@ export class Drags {
     window.addEventListener("pointerup", (e) => this.up(e));
     window.addEventListener("pointercancel", () => this.cancel());
     window.addEventListener("blur", () => this.cancel());
-    // Capture on the window, before xterm's textarea: Escape cancels and never reaches a terminal.
-    window.addEventListener(
-      "keydown",
-      (e) => {
-        if (!this.drag?.active || e.key !== "Escape") return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        this.cancel();
-      },
-      true,
-    );
+    // Escape cancels and never reaches a terminal.
+    onEscape(() => this.cancel(), { when: () => this.active });
   }
 
   /** A drag is on (past the threshold). */
@@ -88,9 +79,8 @@ export class Drags {
       if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < THRESHOLD) return;
       d.active = true;
       this.wire.hidden = true;
-      this.host.main.append(this.layer);
       document.body.classList.add("dragging");
-      popup(this.layer, true);
+      showOverlay(this.host.main, this.layer);
       this.host.started();
     }
     const at = this.host.layoutNow();
@@ -152,9 +142,8 @@ export class Drags {
   }
 
   private finish(): void {
-    this.layer.remove();
     document.body.classList.remove("dragging");
-    popup(this.layer, false);
+    hideOverlay(this.layer);
     this.host.ended();
   }
 }

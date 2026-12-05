@@ -6,6 +6,7 @@
 import type { Inspection, TileFacts } from "../layout/inspect";
 import type { SpaceView } from "../shared/api";
 import { spineLabel } from "../space/label";
+import { onEscape } from "./overlay";
 import { popup } from "./popups";
 import { el } from "./sidebar";
 
@@ -40,16 +41,7 @@ export class Inspector {
       if ((e.target as Element).closest("button")) e.preventDefault();
     });
     document.body.append(this.el);
-    window.addEventListener(
-      "keydown",
-      (e) => {
-        if (!this.at || e.key !== "Escape") return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        this.close();
-      },
-      true,
-    );
+    onEscape(() => this.close(), { when: () => !!this.at });
     window.addEventListener(
       "pointerdown",
       (e) => {
