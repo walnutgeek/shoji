@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
-import { DOC_NAME, parseDoc } from "../src/space/doc";
+import { DOC_NAME, isNewerDoc, parseDoc } from "../src/space/doc";
 import { kindOfArgv } from "../src/space/agents";
 import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
@@ -184,7 +184,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     let changes = 0;
     box.onChange(() => changes++);
     const { version } = await rt.getDoc(DOC_NAME);
-    const future = { schema: 3, spaces: [{ id: "s9", dir: project("future"), project: "future", agent: "codex", tiles: [] }], unplaced: [], more: 1 };
+    const future = { schema: 4, spaces: [{ id: "s9", dir: project("future"), project: "future", agent: "codex", tiles: [] }], unplaced: [], more: 1 };
     await rt.setDoc(DOC_NAME, future, version);
     await expect.poll(() => box.newerDoc()).toBe(true);
     expect(changes).toBeGreaterThan(0);
@@ -333,6 +333,84 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
     expect(stored.spaces[0]!.tiles.map((t) => t.type)).toEqual(["agent", "shell", "shell"]);
     expect(stored.spaces[0]!.tiles.at(-1)).toMatchObject({ id: mine.id, order: 2 });
+  });
+
+  describe("columns (predictable layout ticket 02)", () => {
+    const cell = { width: 10 };
+    const storedSpace = async (rt: BoxRuntime) => parseDoc((await rt.getDoc(DOC_NAME)).value).spaces[0]!;
+
+    test("a space reads as one column per tile until a client adopts its columns; that write makes the doc schema 3, which a schema 2 client refuses", async () => {
+      const rt = await client();
+      const box = await spaces(rt, { viewer: true });
+      const space = await box.createSpace({ dir: project("cols"), agent: "claude" });
+      const [agent, viewer] = space.tiles.map((t) => t.id);
+      expect(space.columns.map((c) => c.tiles)).toEqual([[agent], [viewer]]);
+      expect(space.sharedColumns).toBe(false);
+      expect(await storedSpace(rt)).not.toHaveProperty("columns");
+      expect(((await rt.getDoc(DOC_NAME)).value as { schema: number }).schema).toBe(1);
+
+      await box.adoptColumns(space.id, [{ id: "c1", tiles: [agent!, viewer!], heights: [0.5, 0.5], min: null, max: null }]);
+      expect(box.spaces()[0]).toMatchObject({ sharedColumns: true, columns: [{ id: "c1", tiles: [agent, viewer] }] });
+      const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
+      expect(stored.schema).toBe(3);
+      expect(stored.spaces[0]!.columns!.map((c) => c.id)).toEqual(["c1"]);
+      // A schema 2 client (ticket 21's rule) refuses to write it; this one doesn't.
+      expect(isNewerDoc(stored, 2)).toBe(true);
+      expect(box.newerDoc()).toBe(false);
+      // A second adoption (another client's, later) changes nothing.
+      await box.adoptColumns(space.id, [{ id: "other", tiles: [agent!], heights: [1], min: null, max: null }]);
+      expect((await storedSpace(rt)).columns!.map((c) => c.id)).toEqual(["c1"]);
+    });
+
+    test("tiles move, columns move, heights and width limits are set, and every client sees it", async () => {
+      const rt = await client();
+      const box = await spaces(rt, { viewer: true });
+      const other = await spaces();
+      const space = await box.createSpace({ dir: project("cols-move"), agent: "claude" });
+      const [agent, viewer] = space.tiles.map((t) => t.id);
+      const shell = await box.addShell(space.id, { id: "sh", afterColumn: space.columns[0]!.id });
+      const cols = () => box.spaces()[0]!.columns;
+      // A tile for a given column: a column of its own right of it.
+      expect(cols().map((c) => c.tiles)).toEqual([[agent], ["sh"], [viewer]]);
+
+      await box.moveTile(shell.id, { kind: "stack", column: cols()[0]!.id, index: 1 });
+      expect(cols().map((c) => c.tiles)).toEqual([[agent, "sh"], [viewer]]);
+      const stack = cols()[0]!.id;
+      await box.setHeights(space.id, stack, [0.7, 0.3]);
+      await box.setWidthLimits(space.id, stack, { min: 100 });
+      await box.moveColumn(space.id, stack, 2);
+      expect(cols()).toEqual([expect.objectContaining({ tiles: [viewer] }), { id: stack, tiles: [agent, "sh"], heights: [0.7, 0.3], min: { value: 100, unit: "cells" }, max: null }]);
+      expect(box.spaces()[0]!.tiles.map((t) => [t.id, t.order])).toEqual([[viewer, 0], [agent, 1], ["sh", 2]]);
+      await expect.poll(() => other.spaces()[0]?.columns).toEqual(cols());
+
+      await box.clearWidthLimits(space.id, stack);
+      expect(cols()[1]).toMatchObject({ min: null, max: null });
+      // Swapped: the stack's limits stay with the stack, converted when it loses its terminals.
+      await box.setWidthLimits(space.id, stack, { max: 120 });
+      await box.moveTile(viewer!, { kind: "stack", column: stack, index: 0 }, { cell });
+      await box.closeTile(agent!, { cell });
+      await box.closeTile("sh", { cell });
+      expect(cols()).toEqual([{ id: stack, tiles: [viewer], heights: [1], min: null, max: { value: 1218, unit: "px" } }]);
+      expect((await storedSpace(rt)).columns).toEqual(cols());
+      await expect(box.moveColumn(space.id, "gone", 0)).rejects.toThrow(/no column gone/);
+      await expect(box.moveTile("gone", { kind: "column", index: 0 })).rejects.toThrow(/no tile gone/);
+    });
+
+    test("two clients changing columns at once both land: a write that loses the race re-reads and retries", async () => {
+      const a = await spaces();
+      const b = await spaces();
+      const space = await a.createSpace({ dir: project("cols-race"), agent: "claude" });
+      const s1 = await a.addShell(space.id);
+      const s2 = await a.addShell(space.id);
+      await a.adoptColumns(space.id, a.spaces()[0]!.columns);
+      await expect.poll(() => b.spaces()[0]?.sharedColumns).toBe(true);
+      const [c0, , c2] = b.spaces()[0]!.columns.map((c) => c.id);
+      await Promise.all([a.moveTile(s1.id, { kind: "stack", column: c0!, index: 1 }), b.setWidthLimits(space.id, c2!, { min: 90 })]);
+      const rt = await client();
+      const stored = (await storedSpace(rt)).columns!;
+      expect(stored.map((c) => c.tiles)).toEqual([[space.tiles[0]!.id, s1.id], [s2.id]]);
+      expect(stored[1]).toMatchObject({ id: c2, min: { value: 90, unit: "cells" } });
+    });
   });
 
   test("two clients adding tiles at once lose none of them", async () => {
@@ -485,6 +563,16 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       const stored = parseDoc((await rt.getDoc(DOC_NAME)).value);
       expect(stored.spaces[0]!.tiles.map((t) => t.id)).toEqual([agent.id, child!.id, tilesOf(box, space.id)[2]!.id, shell.id]);
       expect(stored.unplaced).toEqual([]);
+    });
+
+    test("with columns stored, an `hc run` from an agent tile is a new column right of the agent's column", async () => {
+      const { box, space, agent, type } = await runner("cols-child", { viewer: true });
+      const viewer = space.tiles[1]!;
+      await box.adoptColumns(space.id, [{ id: "stack", tiles: [agent.id, viewer.id], heights: [0.5, 0.5], min: null, max: null }]);
+      type(`'${path}' run --bg -- sleep 602`);
+      await expect.poll(() => tilesOf(box, space.id).length).toBe(3);
+      const child = tilesOf(box, space.id).find((t) => t.id !== agent.id && t.id !== viewer.id)!;
+      expect(box.spaces()[0]!.columns.map((c) => c.tiles)).toEqual([[agent.id, viewer.id], [child.id]]);
     });
 
     test("a pi started with `hc run` is an agent tile, and reports its status on its own tile", async () => {

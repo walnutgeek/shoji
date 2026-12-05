@@ -271,7 +271,7 @@ new ResizeObserver(() => relayout()).observe(main);
 function boxesNow() {
   return boxList.boxes.map((box) => {
     const state = states.get(box) ?? null;
-    const spaces = state?.spaces ?? (boxList.known[box] ?? []).map((k): SpaceView => ({ ...k, tiles: [] }));
+    const spaces = state?.spaces ?? (boxList.known[box] ?? []).map((k): SpaceView => ({ ...k, tiles: [], columns: [], sharedColumns: false }));
     return { box, collapsed: boxList.collapsed.includes(box), state, link: links.get(box) ?? null, spaces };
   });
 }

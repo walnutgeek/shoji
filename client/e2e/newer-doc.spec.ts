@@ -42,7 +42,7 @@ test("a doc saved by a newer Shoji shows a banner under its box, and no new spac
 
   const future = join(realpathSync(dir), "future");
   let { version } = await rt.getDoc(DOC_NAME);
-  version = await rt.setDoc(DOC_NAME, { schema: 3, spaces: [{ id: "s9", dir: future, project: "future", agent: "codex", tiles: [] }], unplaced: [] }, version);
+  version = await rt.setDoc(DOC_NAME, { schema: 4, spaces: [{ id: "s9", dir: future, project: "future", agent: "codex", tiles: [] }], unplaced: [] }, version);
   await expect(banner).toBeVisible();
   await expect(banner).toHaveText("This box's spaces were saved by a newer Shoji: update this client");
   await expect(box.getByTestId("new-space-open")).toBeHidden();
