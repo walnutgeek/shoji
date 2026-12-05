@@ -107,9 +107,18 @@
       .tile header .title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       .tile header button { background: none; border: none; color: #aaa; cursor: pointer; font: inherit; padding: 0 3px; border-radius: 3px; }
       .tile header button:hover { background: #3a3a3a; color: #fff; }
-      /* The column controls, on a column's top tile only: fold now; the grip and info button come with tickets 05 and 06. */
+      /* The column controls, on a column's top tile only: the grip and fold; the info button comes with ticket 06. */
       .tile header .column-controls { display: flex; align-items: center; gap: 2px; margin-left: -4px; padding-right: 4px; border-right: 1px solid #444; }
       .tile header .column-controls[hidden], .tile header .badge[hidden] { display: none; }
+      /* Dragging (ticket 05): a tile by its title, a column by its grip or spine. The wireframe shows where it lands; red where it is refused. */
+      .tile header .title { cursor: grab; }
+      .tile header .grip { cursor: grab; color: #888; padding: 0 3px; user-select: none; }
+      .tile header .grip:hover { color: #ddd; }
+      body.dragging, body.dragging * { cursor: grabbing !important; }
+      .drag-layer { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+      .wireframe { position: absolute; box-sizing: border-box; border: 2px solid #4fa3ff; background: rgba(79, 163, 255, 0.18); border-radius: 2px; }
+      .wireframe[data-refused=true] { border-color: #f14c4c; background: rgba(241, 76, 76, 0.18); }
+      .wireframe[hidden] { display: none; }
       .tile header .badge { color: #ffcf66; }
       .tile header .pin { margin-left: auto; font-size: 11px; }
       .tile header .pin.on { color: #9cc2ff; }

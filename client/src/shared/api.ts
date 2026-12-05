@@ -4,7 +4,7 @@
 // One window reaches several boxes (ticket 18), each with its own line, doc, gateway and layout
 // file. A space belongs to one box: space calls name the box; tile and viewer calls take the
 // tile's key, `box/tileId` (`refKey` in src/space/box-set.ts), since tile ids are per box.
-import type { Cell, Column } from "../layout/columns";
+import type { Cell, Column, TileDrop } from "../layout/columns";
 import type { SavedLayout } from "../layout/follow";
 import type { AttachOptions, Ended, LinkState, Size } from "../runtime/runtime";
 import type { AgentKind, SpaceAgent } from "../space/doc";
@@ -15,7 +15,7 @@ import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 
-export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
+export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, TileDrop, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
 export interface BoxState {
@@ -119,6 +119,13 @@ export interface SpacesApi {
   adoptColumns(box: string, spaceId: string, columns: Column[]): Promise<void>;
   /** Clears a column's width minimum and maximum, for every client (the inspector's reset widths, an edge's double-click). */
   clearWidthLimits(box: string, spaceId: string, columnId: string): Promise<void>;
+  /**
+   * Moves a tile (a drag by its title): to a new column, into a stack, or swapped (`TileDrop`), for
+   * every client. `cell`: this window's, to convert the limits of a column that changes kind.
+   */
+  moveTile(box: string, tileId: string, drop: TileDrop, cell?: Cell): Promise<void>;
+  /** Moves a column (a drag by its grip or spine) to the gap `index`, counted before the move, for every client. */
+  moveColumn(box: string, spaceId: string, columnId: string, index: number): Promise<void>;
   /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
   pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */

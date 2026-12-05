@@ -14,7 +14,7 @@
 // from there.
 // Rendering is factored per column (`renderColumn`: its tiles, and the column controls in the top
 // tile's header, `columnControls`) and per spine (`renderSpine`), for the edge, drag and inspector
-// tickets to hook into.
+// tickets to hook into. A tile is dragged by its title, a column by its grip or spine (`drag.ts`).
 // A viewer tile is a header here and, over its body, a view of its own that the main process
 // keeps on the rect this page reports (`window.shoji.viewer`): the gateway's viewer page for the
 // space's project. Keys typed in it come back through the same key map.
@@ -27,13 +27,13 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
-import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen } from "../layout/columns";
+import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect } from "../layout/inspect";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
-import { spaceEntry, spaceName } from "../space/doc";
+import { columnIdFor, spaceEntry, spaceName } from "../space/doc";
 import { accountOfTile, isUnknownAgent } from "../space/agents";
 import { spineLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
@@ -44,6 +44,7 @@ import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector, tileFacts } from "./inspector";
 import { AgentPicker } from "./picker";
 import { Edges } from "./edges";
+import { Drags } from "./drag";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -69,7 +70,7 @@ interface TileParts {
   agent: HTMLElement;
   /**
    * The column controls at the start of the header, shown only while the tile is its column's top
-   * tile (`columnControls`): the fold control now; the grip and info button join it (tickets 05, 06).
+   * tile (`columnControls`): the grip and the fold control; the info button joins them (ticket 06).
    */
   controls: HTMLElement;
   /** Marks the tile badged in its header (it is also marked on its spine, while folded). */
@@ -630,7 +631,7 @@ function renderColumn(c: Column, at: Arrangement["columns"][number]): string[] {
 
 /**
  * The column controls in a tile's header: shown on the column's top tile only. The fold control
- * folds the column; the grip (ticket 05) and the info button (ticket 06) go in `t.controls` too.
+ * folds the column, the grip drags it (`drag.ts`), the info button opens the inspector (`inspector.ts`).
  */
 function columnControls(t: TileUi, c: Column, top: boolean): void {
   t.controls.hidden = !top;
@@ -647,6 +648,8 @@ function renderSpine(c: Column, at: Arrangement["columns"][number]): void {
   let sp = spines.get(c.id);
   if (!sp) {
     sp = el("div", { class: "spine", "data-testid": "spine", "data-column-id": c.id });
+    // A drag moves the column, still folded; a click without one unfolds (below).
+    sp.onpointerdown = (e) => drags.press(e, { kind: "column", column: c.id });
     sp.onclick = (e) => {
       const name = (e.target as HTMLElement).closest<HTMLElement>("[data-testid=spine-name]");
       const col = space ? columnOf(rowOf(space), name?.dataset.tileId ?? sp!.dataset.top ?? "") : null;
@@ -688,6 +691,32 @@ function renderSpine(c: Column, at: Arrangement["columns"][number]): void {
     }),
   );
 }
+
+/**
+ * Dragging a tile by its title or a column by its grip or spine (`drag.ts`). A drop is one doc
+ * write; the doc's change comes back as any other does, and the rule runs on it (`relayout`).
+ */
+const drags = new Drags({
+  main,
+  layoutNow() {
+    const s = screen();
+    if (!space || !layout || !s) return null;
+    const row = rowOf(space);
+    return { row, arrangement: arrange(row, layout, s), size: { width: s.width, height: s.height } };
+  },
+  started() {
+    // Escape cancels the drag: the keyboard comes to this page from a viewer's view (taken down for its snapshot).
+    if (!viewerKeyboard) return;
+    viewerKeyboard = false;
+    viewerApi.focus(null);
+  },
+  ended() {
+    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+    if (t) giveKeyboard(t);
+  },
+  dropTile: (tile, drop) => userMoveTile(tile, drop),
+  dropColumn: (column, index) => userMoveColumn(column, index),
+});
 
 /** While a viewer's view has the keyboard: this page's own focus is then not where you type. */
 let viewerKeyboard = false;
@@ -766,6 +795,38 @@ function userFold(id: string): void {
   });
 }
 
+/**
+ * You drop a dragged tile. A new column it makes is laid out here by the rule, as yours (not as an
+ * arrival from another client): unfolded, and if the row no longer fits, the farthest auto-folds.
+ * The focused tile stays focused.
+ */
+function userMoveTile(tile: string, drop: TileDrop): void {
+  if (!space || !spaceBox || !layout) return;
+  if (drop.kind === "column") {
+    const id = columnIdFor(rowOf(space).columns, tile);
+    if (!layout.seen.includes(id)) commit({ ...layout, seen: [...layout.seen, id] }, false);
+  }
+  void api.moveTile(spaceBox, tile, drop, cell()).catch(report);
+}
+
+/** You drop a dragged column (by its grip or spine) in the gap `index`: a spine stays a spine. */
+function userMoveColumn(column: string, index: number): void {
+  if (!space || !spaceBox) return;
+  void api.moveColumn(spaceBox, space.id, column, index).catch(report);
+}
+
+/** A click on a tile's title (a press without a drag): focuses the tile and gives it the keyboard. */
+function userFocusTitle(id: string): void {
+  if (layout?.focus === id) {
+    userTouch(id);
+    const t = tiles.get(keyOf(id));
+    if (t) giveKeyboard(t);
+    return;
+  }
+  appliedFocus = null; // the press left the keyboard where it was: give it to the newly focused tile
+  act((r, l, s) => focus(r, l, s, id, Date.now()));
+}
+
 function userFocus(id: string): void {
   if (layout?.focus === id) return userTouch(id);
   appliedFocus = id; // the click or focus already put the keyboard there
@@ -838,13 +899,22 @@ function selectSpace(key: string): void {
 }
 
 /**
- * A tile's header: the column controls first (shown on its column's top tile only: the fold
- * control; tickets 05 and 06 add the grip and info button to `controls`), then its badge, title,
- * agent status, `extra`, status, pin toggle and close.
+ * A tile's header: the column controls first (shown on its column's top tile only: the grip, the
+ * fold control and the info button), then its badge, title, agent
+ * status, `extra`, status, pin toggle and close. The title drags the tile; a click on it focuses.
  */
 function tileHeader(box: string, tile: TileView, extra: HTMLElement[]) {
   const key = refKey(box, tile.id);
-  const label = el("span", { class: "title", "data-testid": "tile-title" });
+  const label = el("span", { class: "title", "data-testid": "tile-title", title: "Drag to move this tile" });
+  // A press on the title is a drag or, without one, a click that focuses the tile.
+  label.onpointerdown = (e) => {
+    if (box !== spaceBox) return;
+    e.stopPropagation();
+    drags.press(e, { kind: "tile", tile: tile.id });
+  };
+  label.onclick = () => {
+    if (box === spaceBox) userFocusTitle(tile.id);
+  };
   const status = el("span", { class: "status", "data-testid": "status" });
   const agent = el("span", { class: "agent-status", "data-testid": "agent-status", "data-status": "" });
   const badge = el("span", { class: "badge", "data-testid": "tile-badge", title: "An agent wants you here" }, "⚑");
@@ -858,7 +928,12 @@ function tileHeader(box: string, tile: TileView, extra: HTMLElement[]) {
     };
     return b;
   };
-  const controls = el("span", { class: "column-controls", "data-testid": "column-controls" }, button("fold", "Fold this column (Ctrl+B f)", "›‹", () => userFold(tile.id)));
+  const grip = el("span", { class: "grip", "data-testid": "grip", title: "Drag to move this column" }, "⋮⋮");
+  const controls = el("span", { class: "column-controls", "data-testid": "column-controls" }, grip, button("fold", "Fold this column (Ctrl+B f)", "›‹", () => userFold(tile.id)));
+  grip.onpointerdown = (e) => {
+    e.stopPropagation();
+    if (box === spaceBox && controls.dataset.column) drags.press(e, { kind: "column", column: controls.dataset.column });
+  };
   controls.hidden = true;
   controls.append(inspector.button(() => box === spaceBox));
   const pin =button("pin", "Pinned: its column auto-folds last (Ctrl+B t)", "pin", () => {

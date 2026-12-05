@@ -267,6 +267,26 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect.poll(() => screen(page, anyTile(page, ids.shell))).toContain("back-in-shell");
 });
 
+test("while a drag is on, the viewer shows its snapshot, so the wireframe draws over it; Escape brings the view back", async () => {
+  const before = await page.evaluate(() => window.shojiLayout());
+  const body = anyTile(page, ids.viewer).getByTestId("viewer-body");
+  const from = (await anyTile(page, ids.shell).getByTestId("tile-title").boundingBox())!;
+  const over = (await body.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2, { steps: 8 });
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  await expect(body.getByTestId("viewer-snapshot")).toBeVisible();
+  // Over the viewer's centre: a swap, drawn over its snapshot.
+  await page.mouse.move(over.x + over.width / 2 + 2, over.y + over.height / 2, { steps: 2 });
+  await expect(page.getByTestId("wireframe")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expectOnBody(ids.viewer);
+  await expect(body.getByTestId("viewer-snapshot")).toHaveCount(0);
+  expect((await page.evaluate(() => window.shojiLayout())).row).toEqual(before.row);
+});
+
 test("the viewer folds and unfolds like any tile, follows a resize, and a second viewer has its own session", async () => {
   // Focus it with a click in its page, then fold it with its keys: the view is hidden.
   await clickInViewer(ids.viewer, 300, 10);

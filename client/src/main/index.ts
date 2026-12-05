@@ -38,7 +38,7 @@ import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBo
 import type { BoxLink, BoxList, BoxState } from "../shared/api";
 import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type SavedLayouts } from "./client-state";
 import { parseSaved, type SavedLayout } from "../layout/follow";
-import type { Cell, Column } from "../layout/columns";
+import type { Cell, Column, TileDrop } from "../layout/columns";
 import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
@@ -467,6 +467,12 @@ ipcMain.handle("spaces:clear-width-limits", async (_e, box: string, spaceId: str
 });
 ipcMain.handle("spaces:adopt-columns", async (_e, box: string, spaceId: string, columns: Column[]) => {
   await (await spacesOf(box)).adoptColumns(spaceId, columns);
+});
+ipcMain.handle("spaces:move-tile", async (_e, box: string, tileId: string, drop: TileDrop, cell?: Cell) => {
+  await (await spacesOf(box)).moveTile(tileId, drop, { cell });
+});
+ipcMain.handle("spaces:move-column", async (_e, box: string, spaceId: string, columnId: string, index: number) => {
+  await (await spacesOf(box)).moveColumn(spaceId, columnId, index);
 });
 ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
   await (await spacesOf(box)).placeTerminal(terminal, spaceId, opts);
