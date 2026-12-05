@@ -25,15 +25,23 @@ export interface LayoutTile {
   pinned: boolean;
 }
 
-/** A width limit: in columns of cells when its column has a terminal, in CSS px when it holds only viewers. */
-export type Width = { cols: number } | { px: number };
+/** What a width limit is counted in: columns of cells when its column has a terminal, CSS px when it holds only viewers. */
+export type WidthUnit = "cells" | "px";
+/**
+ * A column's width minimum or maximum, as set by dragging its edge: the tile's content width
+ * (chrome is added when it is converted to px). Stored in the doc as it is here.
+ */
+export interface Width {
+  value: number;
+  unit: WidthUnit;
+}
 
-/** A column, shared in the doc. */
+/** A column of a space's row, as shared in the doc (`space/doc.ts` stores, parses and mends it). */
 export interface Column {
   id: string;
   /** 1 to 3 tile ids, top to bottom. */
   tiles: string[];
-  /** Each tile's height share, in the order of `tiles`. */
+  /** Each tile's height share, in the order of `tiles`: fractions summing to 1. */
   heights: number[];
   /** The minimum you set by dragging (null: the floor). */
   min: Width | null;
@@ -64,6 +72,11 @@ export interface ClientState {
    * squeezed by those px instead. It only shrinks, and is gone as soon as there is room.
    */
   slack: number;
+  /**
+   * Columns this client has laid out. A column in the row that isn't here is one you didn't make
+   * here (an agent's, another client's): it arrives by `arrive`. `follow.ts` keeps it.
+   */
+  seen: string[];
 }
 
 /** A terminal character cell, in px. */
@@ -86,7 +99,7 @@ export interface Layout {
 }
 
 export function emptyState(): ClientState {
-  return { folded: [], autoFolded: [], focus: null, used: {}, badged: [], slack: 0 };
+  return { folded: [], autoFolded: [], focus: null, used: {}, badged: [], slack: 0, seen: [] };
 }
 
 /** Reads saved per-client state: malformed fields read as empty. Run `settle` on it before use, which drops what is gone. */
@@ -102,6 +115,7 @@ export function parse(v: unknown): ClientState {
     used,
     badged: strings(r.badged),
     slack: typeof r.slack === "number" && Number.isFinite(r.slack) && r.slack > 0 ? r.slack : 0,
+    seen: strings(r.seen),
   };
 }
 
@@ -122,12 +136,12 @@ export function hasTerminal(r: Row, c: Column): boolean {
 
 /** A width limit in px of column width (chrome included), for this cell size. */
 export function widthPx(w: Width, cell: Cell): number {
-  return "cols" in w ? w.cols * cell.width + TERMINAL_CHROME.x : w.px + VIEWER_CHROME.x;
+  return w.unit === "cells" ? w.value * cell.width + TERMINAL_CHROME.x : w.value + VIEWER_CHROME.x;
 }
 
 /** A column width in px as a limit in the column's unit: cells (rounded with `round`) when it has a terminal, else px. */
 function toWidth(px: number, terminal: boolean, cell: Cell, round: (x: number) => number): Width {
-  return terminal ? { cols: round((px - TERMINAL_CHROME.x) / cell.width) } : { px: round(px - VIEWER_CHROME.x) };
+  return terminal ? { value: round((px - TERMINAL_CHROME.x) / cell.width), unit: "cells" } : { value: round(px - VIEWER_CHROME.x), unit: "px" };
 }
 
 /** A column's floor in px: the largest of its tiles' (terminal 80 cols, viewer 640 px, plus chrome). */
@@ -239,6 +253,7 @@ function clean(r: Row, s: ClientState): ClientState {
     used: Object.fromEntries(Object.entries(s.used).filter(([id]) => tiles.has(id))),
     badged: s.badged.filter((id) => tiles.has(id)),
     slack: s.slack,
+    seen: s.seen.filter((id) => cols.has(id)),
   };
   const fc = focusColumn(r, next);
   if (!next.focus || (fc && isSpine(next, fc.id))) {
@@ -261,7 +276,7 @@ function nearestShown(r: Row, s: ClientState, i: number): Column | null {
 }
 
 /** The tile in a column you used last (the top one on a tie). */
-function lastUsedIn(s: ClientState, c: Column): string {
+export function lastUsedIn(s: ClientState, c: Column): string {
   return c.tiles.reduce((best, t) => ((s.used[t] ?? 0) > (s.used[best] ?? 0) ? t : best), c.tiles[0]!);
 }
 
@@ -278,7 +293,7 @@ function use(s: ClientState, tile: string, now: number): void {
 }
 
 function copy(s: ClientState): ClientState {
-  return { ...s, folded: [...s.folded], autoFolded: [...s.autoFolded], used: { ...s.used }, badged: [...s.badged] };
+  return { ...s, folded: [...s.folded], autoFolded: [...s.autoFolded], used: { ...s.used }, badged: [...s.badged], seen: [...s.seen] };
 }
 
 function copyColumns(columns: Column[]): Column[] {
@@ -485,8 +500,12 @@ export function dragDivider(r: Row, screen: Screen, colId: string, j: number, st
 
 // ── Moves ──
 
-/** Where a dragged tile lands: a new column at a gap (0..n, counted before the move), a stack position in a column, or another tile's place. */
-export type TileDrop = { kind: "column"; index: number } | { kind: "stack"; col: string; index: number } | { kind: "swap"; tile: string };
+/**
+ * Where a dragged tile lands: `column`, a new column at a gap (0..n: 0 is left of the first,
+ * counted before the move); `stack`, into the column `column` at `index` (0 is the top, counted
+ * before the move; a column of `MAX_STACK` other tiles refuses); `swap`, the other tile's place.
+ */
+export type TileDrop = { kind: "column"; index: number } | { kind: "stack"; column: string; index: number } | { kind: "swap"; tile: string };
 
 /**
  * You drag a tile. To a gap: a new column `newColumnId` with only its type's floor. Into a stack:
@@ -511,7 +530,7 @@ export function moveTile(r: Row, s: ClientState, screen: Screen, tile: string, t
     a.tiles[i] = to.tile;
     b.tiles[j] = tile;
   } else if (to.kind === "stack") {
-    const dst = columns.find((c) => c.id === to.col);
+    const dst = columns.find((c) => c.id === to.column);
     if (!dst) return unchanged();
     if (dst.id === src.id) {
       const j = dst.tiles.indexOf(tile);

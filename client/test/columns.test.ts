@@ -75,7 +75,7 @@ describe("when the row fits", () => {
   });
 
   test("a minimum set by drag counts when larger than the floor", () => {
-    const r = row([shell("a"), shell("b")], [col("ca", ["a"], { min: { cols: 100 } }), col("cb", ["b"], { min: { cols: 50 } })]);
+    const r = row([shell("a"), shell("b")], [col("ca", ["a"], { min: { value: 100, unit: "cells" } }), col("cb", ["b"], { min: { value: 50, unit: "cells" } })]);
     expect(need(r, state(), cell)).toBe(100 * cell.width + TERMINAL_CHROME.x + T + GAP_PX);
   });
 });
@@ -105,7 +105,7 @@ describe("the rule: auto-fold", () => {
   });
 
   test("no column is skipped: a wide far column folds even when a narrow nearer one would do", () => {
-    const r = row([shell("a"), shell("b"), viewer("v")], [col("ca", ["a"]), col("cb", ["b"]), col("cv", ["v"], { min: { px: 1000 } })]);
+    const r = row([shell("a"), shell("b"), viewer("v")], [col("ca", ["a"]), col("cb", ["b"]), col("cv", ["v"], { min: { value: 1000, unit: "px" } })]);
     // The row is 1 px short: folding cb would be enough, but cv is farther.
     const sc = screen([T, T, 1000 + VIEWER_CHROME.x], -1);
     expect(settle(r, state({ focus: "a" }), sc).autoFolded).toEqual(["cv"]);
@@ -170,19 +170,19 @@ describe("widths", () => {
   });
 
   test("a column clamped at its maximum leaves the rest to the others", () => {
-    const r = row([shell("a"), shell("b"), shell("c")], [col("ca", ["a"], { max: { cols: 100 } }), col("cb", ["b"]), col("cc", ["c"])]);
+    const r = row([shell("a"), shell("b"), shell("c")], [col("ca", ["a"], { max: { value: 100, unit: "cells" } }), col("cb", ["b"]), col("cc", ["c"])]);
     const max = 100 * cell.width + TERMINAL_CHROME.x;
     expect(widths(r, state(), screen([max, 1500, 1500]))).toEqual([max, 1500, 1500]);
   });
 
   test("a column clamped at its minimum takes it, the rest share what is left", () => {
     const min = 200 * cell.width + TERMINAL_CHROME.x;
-    const r = row([shell("a"), shell("b"), shell("c")], [col("ca", ["a"], { min: { cols: 200 } }), col("cb", ["b"]), col("cc", ["c"])]);
+    const r = row([shell("a"), shell("b"), shell("c")], [col("ca", ["a"], { min: { value: 200, unit: "cells" } }), col("cb", ["b"]), col("cc", ["c"])]);
     expect(widths(r, state(), screen([min, 800, 800]))).toEqual([min, 800, 800]);
   });
 
   test("every column at its maximum: the rest is shared equally past the maximums", () => {
-    const r = row([shell("a"), viewer("v")], [col("ca", ["a"], { max: { cols: 100 } }), col("cv", ["v"], { max: { px: 700 } })]);
+    const r = row([shell("a"), viewer("v")], [col("ca", ["a"], { max: { value: 100, unit: "cells" } }), col("cv", ["v"], { max: { value: 700, unit: "px" } })]);
     const ma = 100 * cell.width + TERMINAL_CHROME.x;
     const mv = 700 + VIEWER_CHROME.x;
     expect(widths(r, state(), screen([ma + 50, mv + 50]))).toEqual([ma + 50, mv + 50]);
@@ -469,20 +469,20 @@ describe("dragging a column's right edge", () => {
   test("wider sets the minimum, in cells for a terminal column", () => {
     const sc = screen([T, T, V], 400);
     const l = dragEdge(r, state({ focus: "b" }), sc, "ca", { from: T, to: cols(100), ...start(r.columns[0]!) });
-    expect(l.columns[0]).toMatchObject({ min: { cols: 100 }, max: null });
+    expect(l.columns[0]).toMatchObject({ min: { value: 100, unit: "cells" }, max: null });
     expect(l.state.autoFolded).toEqual([]);
   });
 
   test("wider raises the maximum if it was lower", () => {
-    const r2 = { ...r, columns: [col("ca", ["a"], { max: { cols: 90 } }), ...r.columns.slice(1)] };
-    const l = dragEdge(r2, state(), screen([T, T, V], 400), "ca", { from: cols(90), to: cols(100), min0: null, max0: { cols: 90 } });
-    expect(l.columns[0]).toMatchObject({ min: { cols: 100 }, max: { cols: 100 } });
+    const r2 = { ...r, columns: [col("ca", ["a"], { max: { value: 90, unit: "cells" } }), ...r.columns.slice(1)] };
+    const l = dragEdge(r2, state(), screen([T, T, V], 400), "ca", { from: cols(90), to: cols(100), min0: null, max0: { value: 90, unit: "cells" } });
+    expect(l.columns[0]).toMatchObject({ min: { value: 100, unit: "cells" }, max: { value: 100, unit: "cells" } });
   });
 
   test("the drag stops where another column would have to auto-fold", () => {
     const sc = screen([T, T, V], 100);
     const l = dragEdge(r, state({ focus: "a" }), sc, "ca", { from: T, to: T + 1000, min0: null, max0: null });
-    expect(l.columns[0]!.min).toEqual({ cols: 80 + Math.floor(100 / cell.width) });
+    expect(l.columns[0]!.min).toEqual({ value: 80 + Math.floor(100 / cell.width), unit: "cells" });
     expect(l.state.autoFolded).toEqual([]);
     expect(fits({ ...r, columns: l.columns }, l.state, sc)).toBe(true);
   });
@@ -491,33 +491,33 @@ describe("dragging a column's right edge", () => {
     const sc = screen([T, T, V], 400);
     const step1 = dragEdge(r, state(), sc, "ca", { from: T, to: cols(100), min0: null, max0: null });
     const step2 = dragEdge({ ...r, columns: step1.columns }, step1.state, sc, "ca", { from: T, to: T + 1000, min0: null, max0: null });
-    expect(step2.columns[0]!.min).toEqual({ cols: 130 });
+    expect(step2.columns[0]!.min).toEqual({ value: 130, unit: "cells" });
     const step3 = dragEdge({ ...r, columns: step2.columns }, step2.state, sc, "ca", { from: T, to: cols(90), min0: null, max0: null });
-    expect(step3.columns[0]!.min).toEqual({ cols: 90 });
+    expect(step3.columns[0]!.min).toEqual({ value: 90, unit: "cells" });
   });
 
   test("with no room at all, a wider drag changes nothing", () => {
     const sc = screen([T, T, V]);
-    const r2 = { ...r, columns: [col("ca", ["a"], { max: { cols: 85 } }), ...r.columns.slice(1)] };
-    const l = dragEdge(r2, state(), sc, "ca", { from: T, to: T + 50, min0: null, max0: { cols: 85 } });
+    const r2 = { ...r, columns: [col("ca", ["a"], { max: { value: 85, unit: "cells" } }), ...r.columns.slice(1)] };
+    const l = dragEdge(r2, state(), sc, "ca", { from: T, to: T + 50, min0: null, max0: { value: 85, unit: "cells" } });
     expect(l.columns).toEqual(r2.columns);
   });
 
   test("narrower sets the maximum, and lowers the minimum if it was higher, never below the floor", () => {
-    const r2 = { ...r, columns: [col("ca", ["a"], { min: { cols: 120 } }), ...r.columns.slice(1)] };
+    const r2 = { ...r, columns: [col("ca", ["a"], { min: { value: 120, unit: "cells" } }), ...r.columns.slice(1)] };
     const sc = screen([T, T, V], 2000);
-    const l = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: cols(100), min0: { cols: 120 }, max0: null });
-    expect(l.columns[0]).toMatchObject({ min: { cols: 100 }, max: { cols: 100 } });
-    const l2 = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: 10, min0: { cols: 120 }, max0: null });
-    expect(l2.columns[0]).toMatchObject({ min: { cols: 80 }, max: { cols: 80 } });
+    const l = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: cols(100), min0: { value: 120, unit: "cells" }, max0: null });
+    expect(l.columns[0]).toMatchObject({ min: { value: 100, unit: "cells" }, max: { value: 100, unit: "cells" } });
+    const l2 = dragEdge(r2, state(), sc, "ca", { from: cols(300), to: 10, min0: { value: 120, unit: "cells" }, max0: null });
+    expect(l2.columns[0]).toMatchObject({ min: { value: 80, unit: "cells" }, max: { value: 80, unit: "cells" } });
     const l3 = dragEdge(r, state(), sc, "ca", { from: cols(300), to: cols(200), min0: null, max0: null });
-    expect(l3.columns[0]).toMatchObject({ min: null, max: { cols: 200 } });
+    expect(l3.columns[0]).toMatchObject({ min: null, max: { value: 200, unit: "cells" } });
   });
 
   test("a viewer-only column's limits are in px", () => {
     const sc = screen([T, T, V], 2000);
     const l = dragEdge(r, state(), sc, "cv", { from: 2000, to: 900 + VIEWER_CHROME.x, min0: null, max0: null });
-    expect(l.columns[2]).toMatchObject({ max: { px: 900 } });
+    expect(l.columns[2]).toMatchObject({ max: { value: 900, unit: "px" } });
   });
 
   test("a drag back to where it began restores the limits it began with", () => {
@@ -528,7 +528,7 @@ describe("dragging a column's right edge", () => {
   });
 
   test("a double-click clears both", () => {
-    const r2 = { ...r, columns: [col("ca", ["a"], { min: { cols: 100 }, max: { cols: 120 } }), ...r.columns.slice(1)] };
+    const r2 = { ...r, columns: [col("ca", ["a"], { min: { value: 100, unit: "cells" }, max: { value: 120, unit: "cells" } }), ...r.columns.slice(1)] };
     expect(resetWidths(r2, state(), screen([T, T, V]), "ca").columns[0]).toMatchObject({ min: null, max: null });
   });
 
@@ -558,7 +558,7 @@ describe("dragging a line between stacked tiles", () => {
 });
 
 describe("moves", () => {
-  const r = row([agent("g"), shell("a"), shell("b"), viewer("v")], [col("cg", ["g"]), col("c1", ["a", "b"], { heights: [0.75, 0.25], min: { cols: 100 } }), col("cv", ["v"], { max: { px: 900 } })]);
+  const r = row([agent("g"), shell("a"), shell("b"), viewer("v")], [col("cg", ["g"]), col("c1", ["a", "b"], { heights: [0.75, 0.25], min: { value: 100, unit: "cells" } }), col("cv", ["v"], { max: { value: 900, unit: "px" } })]);
   const sc = screen([T, cols(100), V], 2000);
   function cols(n: number) {
     return n * cell.width + TERMINAL_CHROME.x;
@@ -568,7 +568,7 @@ describe("moves", () => {
     const l = moveTile(r, state({ focus: "b" }), sc, "b", { kind: "column", index: 0 }, "cn");
     expect(l.columns.map((c) => [c.id, c.tiles])).toEqual([["cn", ["b"]], ["cg", ["g"]], ["c1", ["a"]], ["cv", ["v"]]]);
     expect(l.columns[0]).toEqual(col("cn", ["b"]));
-    expect(l.columns[2]).toMatchObject({ heights: [1], min: { cols: 100 } });
+    expect(l.columns[2]).toMatchObject({ heights: [1], min: { value: 100, unit: "cells" } });
     expect(l.state.focus).toBe("b");
   });
 
@@ -578,40 +578,40 @@ describe("moves", () => {
   });
 
   test("into a stack: an equal share, the others scale down; limits raised to the new floor", () => {
-    const r2 = { ...r, columns: [col("cg", ["g"], { max: { cols: 60 } }), ...r.columns.slice(1)] };
-    const l = moveTile(r2, state(), sc, "v", { kind: "stack", col: "cg", index: 1 }, "cn");
+    const r2 = { ...r, columns: [col("cg", ["g"], { max: { value: 60, unit: "cells" } }), ...r.columns.slice(1)] };
+    const l = moveTile(r2, state(), sc, "v", { kind: "stack", column: "cg", index: 1 }, "cn");
     expect(l.columns.map((c) => c.id)).toEqual(["cg", "c1"]);
-    expect(l.columns[0]).toMatchObject({ tiles: ["g", "v"], heights: [0.5, 0.5], max: { cols: 80 } });
-    const l2 = moveTile(r, state(), sc, "g", { kind: "stack", col: "c1", index: 0 }, "cn");
+    expect(l.columns[0]).toMatchObject({ tiles: ["g", "v"], heights: [0.5, 0.5], max: { value: 80, unit: "cells" } });
+    const l2 = moveTile(r, state(), sc, "g", { kind: "stack", column: "c1", index: 0 }, "cn");
     expect(l2.columns[0]).toMatchObject({ tiles: ["g", "a", "b"] });
     expect(l2.columns[0]!.heights.map((h) => Math.round(h * 1000))).toEqual([333, 500, 167]);
   });
 
   test("a stack holds 3 at most: a fourth is refused", () => {
     const r2 = row([shell("a"), shell("b"), shell("c"), shell("d")], [col("c1", ["a", "b", "c"]), col("cd", ["d"])]);
-    const l = moveTile(r2, state(), sc, "d", { kind: "stack", col: "c1", index: 3 }, "cn");
+    const l = moveTile(r2, state(), sc, "d", { kind: "stack", column: "c1", index: 3 }, "cn");
     expect(l.columns).toEqual(r2.columns);
   });
 
   test("within its own stack: reordered, keeping its share", () => {
-    const l = moveTile(r, state(), sc, "a", { kind: "stack", col: "c1", index: 2 }, "cn");
+    const l = moveTile(r, state(), sc, "a", { kind: "stack", column: "c1", index: 2 }, "cn");
     expect(l.columns[1]).toMatchObject({ tiles: ["b", "a"], heights: [0.25, 0.75] });
   });
 
   test("a column changing between terminal and viewer-only has its limits converted once", () => {
-    const r2 = row([shell("a"), viewer("v")], [col("c1", ["a", "v"], { min: { cols: 100 } })]);
+    const r2 = row([shell("a"), viewer("v")], [col("c1", ["a", "v"], { min: { value: 100, unit: "cells" } })]);
     const l = moveTile(r2, state(), sc, "a", { kind: "column", index: 0 }, "cn");
-    expect(l.columns[1]).toMatchObject({ tiles: ["v"], min: { px: cols(100) - VIEWER_CHROME.x } });
-    const back = moveTile({ ...r2, columns: l.columns }, l.state, sc, "a", { kind: "stack", col: "c1", index: 0 }, "cx");
-    expect(back.columns[0]).toMatchObject({ tiles: ["a", "v"], min: { cols: 100 } });
+    expect(l.columns[1]).toMatchObject({ tiles: ["v"], min: { value: cols(100) - VIEWER_CHROME.x, unit: "px" } });
+    const back = moveTile({ ...r2, columns: l.columns }, l.state, sc, "a", { kind: "stack", column: "c1", index: 0 }, "cx");
+    expect(back.columns[0]).toMatchObject({ tiles: ["a", "v"], min: { value: 100, unit: "cells" } });
   });
 
   test("swapped: the two tiles trade places; both columns keep their limits and shares", () => {
     const l = moveTile(r, state({ focus: "v" }), sc, "v", { kind: "swap", tile: "a" }, "cn");
     expect(l.columns.map((c) => [c.tiles, c.min, c.max])).toEqual([
       [["g"], null, null],
-      [["v", "b"], { cols: 100 }, null],
-      [["a"], null, { px: 900 }],
+      [["v", "b"], { value: 100, unit: "cells" }, null],
+      [["a"], null, { value: 900, unit: "px" }],
     ]);
     expect(l.columns[1]!.heights).toEqual([0.75, 0.25]);
     expect(l.state.focus).toBe("v");
@@ -653,13 +653,14 @@ describe("the inspector's fold rank", () => {
 
 describe("saved state", () => {
   test("parse keeps what is well formed and drops the rest", () => {
-    expect(parse({ folded: ["c1", 2], autoFolded: ["c2"], focus: "t1", used: { t1: 5, t2: "x" }, badged: ["t3"], slack: 7 })).toEqual({
+    expect(parse({ folded: ["c1", 2], autoFolded: ["c2"], focus: "t1", used: { t1: 5, t2: "x" }, badged: ["t3"], slack: 7, seen: ["c1", 3] })).toEqual({
       folded: ["c1"],
       autoFolded: ["c2"],
       focus: "t1",
       used: { t1: 5 },
       badged: ["t3"],
       slack: 7,
+      seen: ["c1"],
     });
     expect(parse(null)).toEqual(emptyState());
     expect(parse([])).toEqual(emptyState());
@@ -669,7 +670,7 @@ describe("saved state", () => {
   test("settle drops columns and tiles that are gone; a lost focus goes to a shown column", () => {
     const r = row([shell("a"), shell("b")]);
     const s = settle(r, state({ folded: ["cx", "cb"], autoFolded: ["cy"], focus: "z", used: { a: 1, z: 2 }, badged: ["z", "b"] }), room(2, 0, 1000));
-    expect(s).toEqual({ folded: ["cb"], autoFolded: [], focus: "a", used: { a: 1 }, badged: ["b"], slack: 0 });
+    expect(s).toEqual({ folded: ["cb"], autoFolded: [], focus: "a", used: { a: 1 }, badged: ["b"], slack: 0, seen: [] });
   });
 
   test("another client moved the focused tile into a column folded here: focus to the nearest shown column", () => {

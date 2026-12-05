@@ -24,8 +24,8 @@ export const MAX_WIDTH = {
  * engine's, with a wider agent; it goes with that engine in ticket 03.)
  */
 export const FLOOR = {
-  terminal: { cols: 80 },
-  viewer: { px: 640 },
+  terminal: { value: 80, unit: "cells" },
+  viewer: { value: 640, unit: "px" },
 } as const;
 
 /** A folded or auto-folded column's spine, in px. */

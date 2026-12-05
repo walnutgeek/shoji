@@ -17,6 +17,10 @@
 // what a newer one wrote.
 
 import { MAX_STACK, TERMINAL_CHROME, VIEWER_CHROME } from "../layout/limits";
+import type { Cell as LayoutCell, Column, TileDrop, Width, WidthUnit } from "../layout/columns";
+
+// One column type for the doc and the layout engine: the doc stores the engine's `Column` as it is.
+export type { Column, TileDrop, Width, WidthUnit };
 
 /** The hc doc name. */
 export const DOC_NAME = "shoji";
@@ -123,34 +127,11 @@ export interface Space {
   columns?: Column[];
 }
 
-/** What a width limit is counted in: columns of cells when its column has a terminal, CSS px when it holds only viewers. */
-export type WidthUnit = "cells" | "px";
-/** A column's width minimum or maximum, as set by dragging its edge. */
-export interface WidthLimit {
-  value: number;
-  unit: WidthUnit;
-}
-
-/** One column of a space's row: 1 to `MAX_STACK` tiles stacked top to bottom. */
-export interface Column {
-  id: string;
-  /** Tile ids, top to bottom. */
-  tiles: string[];
-  /** Each tile's height share, in the order of `tiles`: positive, relative to their sum. */
-  heights: number[];
-  /** Null: none set, the floor of its tiles counts. */
-  min: WidthLimit | null;
-  /** Null: none set. */
-  max: WidthLimit | null;
-}
-
 /**
- * A client's terminal cell size in px (the renderer's `Cell`): converts a column's width limits
- * between cells and px when it changes between holding a terminal and only viewers.
+ * A client's terminal cell width in px (of the layout engine's `Cell`): converts a column's width
+ * limits between cells and px when it changes between holding a terminal and only viewers.
  */
-export interface Cell {
-  width: number;
-}
+export type Cell = Pick<LayoutCell, "width">;
 
 export interface ShojiDoc {
   schema: number;
@@ -455,7 +436,7 @@ function mendColumns(tiles: Tile[], given: readonly unknown[]): Column[] {
       ...c,
       id: c.id,
       tiles: keep.map((i) => raw[i] as string),
-      heights: heights ? keep.map((i) => heights[i]!) : equalShares(keep.length),
+      heights: heights ? normalized(keep.map((i) => heights[i]!)) : equalShares(keep.length),
       min: parseLimit(c.min),
       max: parseLimit(c.max),
     });
@@ -468,7 +449,7 @@ function isShare(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v) && v > 0;
 }
 
-function parseLimit(v: unknown): WidthLimit | null {
+function parseLimit(v: unknown): Width | null {
   return isRecord(v) && isShare(v.value) && (v.unit === "cells" || v.unit === "px") ? { ...v, value: v.value, unit: v.unit } : null;
 }
 
@@ -498,16 +479,6 @@ export function addTileColumn(doc: ShojiDoc, spaceId: string, tile: NewTile, aft
     return withNewTileColumn({ ...s, columns }, tile, at < 0 ? columns.length : at + 1);
   }));
 }
-
-/**
- * Where a dragged tile goes:
- * - `column`: a new column of its own at `index`, a place between columns (0 is left of the
- *   first), counted before the move;
- * - `stack`: into the column `column` at `index` (0 is the top), counted before the move; a column
- *   of `MAX_STACK` other tiles refuses;
- * - `swap`: the two tiles trade places.
- */
-export type TileDrop = { kind: "column"; index: number } | { kind: "stack"; column: string; index: number } | { kind: "swap"; tile: string };
 
 /**
  * Moves a tile (a drag). A tile dragged out makes a new column with no limits; a tile dropped into
@@ -566,13 +537,24 @@ export function moveColumn(doc: ShojiDoc, spaceId: string, columnId: string, ind
   });
 }
 
-/** Sets the height shares of a column's tiles (a drag of a line in the stack): one positive number per tile, else nothing changes. */
+/**
+ * Sets the height shares of a column's tiles (a drag of a line in the stack): one positive number
+ * per tile, stored as fractions summing to 1; else nothing changes.
+ */
 export function setHeights(doc: ShojiDoc, spaceId: string, columnId: string, heights: number[]): ShojiDoc {
   return changeColumns(doc, spaceId, undefined, (columns) => {
     const c = columns.find((x) => x.id === columnId);
-    if (!c || heights.length !== c.tiles.length || !heights.every(isShare) || heights.every((h, k) => h === c.heights[k])) return null;
-    return columns.map((x) => (x === c ? { ...x, heights: [...heights] } : x));
+    if (!c || heights.length !== c.tiles.length || !heights.every(isShare)) return null;
+    const next = normalized(heights);
+    if (next.every((h, k) => h === c.heights[k])) return null;
+    return columns.map((x) => (x === c ? { ...x, heights: next } : x));
   });
+}
+
+/** Shares as fractions summing to 1. */
+function normalized(heights: number[]): number[] {
+  const sum = heights.reduce((a, b) => a + b, 0);
+  return heights.map((h) => h / sum);
 }
 
 /**
@@ -588,7 +570,7 @@ export function setWidthLimits(doc: ShojiDoc, spaceId: string, columnId: string,
     const c = columns.find((x) => x.id === columnId);
     if (!c) return null;
     const unit = columnUnit(s, c);
-    const limit = (v: number | null | undefined, old: WidthLimit | null) => (v === undefined ? old : v === null ? null : { value: v, unit });
+    const limit = (v: number | null | undefined, old: Width | null) => (v === undefined ? old : v === null ? null : { value: v, unit });
     const next = { ...c, min: limit(limits.min, c.min), max: limit(limits.max, c.max) };
     if (sameLimit(next.min, c.min) && sameLimit(next.max, c.max)) return null;
     return columns.map((x) => (x === c ? next : x));
@@ -605,7 +587,7 @@ export function columnUnit(space: Pick<Space, "tiles">, column: Pick<Column, "ti
   return space.tiles.some((t) => column.tiles.includes(t.id) && isTerminalTile(t)) ? "cells" : "px";
 }
 
-function sameLimit(a: WidthLimit | null, b: WidthLimit | null): boolean {
+function sameLimit(a: Width | null, b: Width | null): boolean {
   return a === b || (a !== null && b !== null && a.value === b.value && a.unit === b.unit);
 }
 
@@ -660,7 +642,7 @@ function fitUnits(columns: Column[], tiles: Tile[], cell: Cell | undefined): Col
   });
 }
 
-function convertLimit(limit: WidthLimit | null, unit: WidthUnit, cell: Cell): WidthLimit | null {
+function convertLimit(limit: Width | null, unit: WidthUnit, cell: Cell): Width | null {
   if (!limit || limit.unit === unit) return limit;
   const value =
     unit === "px"

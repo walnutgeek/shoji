@@ -358,8 +358,8 @@ describe("columns (schema 3, predictable layout ticket 02)", () => {
         ]),
       );
       expect(s1(doc).columns).toEqual([
-        { id: "x", tiles: ["b"], heights: [0.5], min: null, max: null },
-        { id: "y", tiles: ["a", "v"], heights: [0.2, 0.5], min: null, max: null },
+        { id: "x", tiles: ["b"], heights: [1], min: null, max: null },
+        { id: "y", tiles: ["a", "v"], heights: [0.2 / 0.7, 0.5 / 0.7], min: null, max: null },
         col("c-c", ["c"]),
       ]);
       expect(rowOrder(doc)).toEqual([["b", 0], ["a", 1], ["v", 2], ["c", 3]]);
@@ -571,13 +571,14 @@ describe("columns (schema 3, predictable layout ticket 02)", () => {
       expect(moveColumn(doc, "s1", "gone", 0)).toBe(doc);
     });
 
-    test("height shares: one positive share per tile, else nothing changes", () => {
+    test("height shares: one positive share per tile, stored as fractions summing to 1; else nothing changes", () => {
       const doc = setHeights(stacked(), "s1", "cbc", [0.7, 0.3]);
       expect(column(doc, "cbc").heights).toEqual([0.7, 0.3]);
       expect(setHeights(doc, "s1", "cbc", [0.7, 0.3])).toBe(doc);
       expect(setHeights(doc, "s1", "cbc", [1])).toBe(doc);
       expect(setHeights(doc, "s1", "cbc", [1, 0])).toBe(doc);
       expect(setHeights(doc, "s1", "gone", [1])).toBe(doc);
+      expect(column(setHeights(doc, "s1", "cbc", [3, 1]), "cbc").heights).toEqual([0.75, 0.25]);
     });
 
     test("width limits are set in the column's unit: cells with a terminal, px with only viewers; cleared together", () => {
