@@ -117,12 +117,16 @@ export interface SpacesApi {
    * the first upgraded client to open a space writes its own); changes nothing once it has them.
    */
   adoptColumns(box: string, spaceId: string, columns: Column[]): Promise<void>;
-  /** Clears a column's width minimum and maximum, for every client (the inspector's reset widths). */
+  /** Clears a column's width minimum and maximum, for every client (the inspector's reset widths, an edge's double-click). */
   clearWidthLimits(box: string, spaceId: string, columnId: string): Promise<void>;
   /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
   pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */
   setPinned(box: string, tileId: string, pinned: boolean): Promise<void>;
+  /** Sets a column's height shares, top to bottom (a drag of a line between stacked tiles), in the box's shared doc. */
+  setHeights(box: string, spaceId: string, columnId: string, heights: number[]): Promise<void>;
+  /** Sets a column's width minimum and maximum in its unit (cells with a terminal, px with only viewers; null: none), in the box's shared doc. */
+  setWidthLimits(box: string, spaceId: string, columnId: string, limits: { min?: number | null; max?: number | null }): Promise<void>;
   /** Adds one of the box's unplaced terminals (`t9`) to a space there as a tile, with `id` and `after` as for `addShell`. */
   place(box: string, terminal: string, spaceId: string, opts?: { id?: string; after?: string }): Promise<void>;
 }

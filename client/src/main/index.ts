@@ -456,11 +456,17 @@ ipcMain.handle("spaces:add-viewer", async (_e, box: string, spaceId: string, opt
 ipcMain.handle("spaces:pin", async (_e, box: string, tileId: string, pinned: boolean) => {
   await (await spacesOf(box)).setPinned(tileId, pinned);
 });
-ipcMain.handle("spaces:adopt-columns", async (_e, box: string, spaceId: string, columns: Column[]) => {
-  await (await spacesOf(box)).adoptColumns(spaceId, columns);
+ipcMain.handle("spaces:set-heights", async (_e, box: string, spaceId: string, columnId: string, heights: number[]) => {
+  await (await spacesOf(box)).setHeights(spaceId, columnId, heights);
+});
+ipcMain.handle("spaces:set-width-limits", async (_e, box: string, spaceId: string, columnId: string, limits: { min?: number | null; max?: number | null }) => {
+  await (await spacesOf(box)).setWidthLimits(spaceId, columnId, limits);
 });
 ipcMain.handle("spaces:clear-width-limits", async (_e, box: string, spaceId: string, columnId: string) => {
   await (await spacesOf(box)).clearWidthLimits(spaceId, columnId);
+});
+ipcMain.handle("spaces:adopt-columns", async (_e, box: string, spaceId: string, columns: Column[]) => {
+  await (await spacesOf(box)).adoptColumns(spaceId, columns);
 });
 ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
   await (await spacesOf(box)).placeTerminal(terminal, spaceId, opts);
