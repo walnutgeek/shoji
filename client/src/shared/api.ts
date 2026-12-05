@@ -117,6 +117,8 @@ export interface SpacesApi {
    * the first upgraded client to open a space writes its own); changes nothing once it has them.
    */
   adoptColumns(box: string, spaceId: string, columns: Column[]): Promise<void>;
+  /** Clears a column's width minimum and maximum, for every client (the inspector's reset widths). */
+  clearWidthLimits(box: string, spaceId: string, columnId: string): Promise<void>;
   /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
   pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */

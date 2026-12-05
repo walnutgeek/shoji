@@ -29,6 +29,7 @@ import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
+import { inspect } from "../layout/inspect";
 import { attachedSpaces } from "../space/attachment";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
@@ -40,6 +41,7 @@ import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileVi
 import { takeCopies } from "./clipboard";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
+import { Inspector, tileFacts } from "./inspector";
 import { AgentPicker } from "./picker";
 import { el, Sidebar, statusText } from "./sidebar";
 
@@ -529,6 +531,17 @@ function commit(next: ClientState, show = true): void {
 /** The spines on screen, by column id: kept across renders, so a click on one is never lost to a redraw. */
 const spines = new Map<string, HTMLElement>();
 
+/** The column inspector (`inspector.ts`): from a column's info button or a right-click on its spine; drawn again on every `apply`. */
+const inspector = new Inspector({
+  model: (column) => {
+    const s = screen();
+    return space && layout && s ? inspect(rowOf(space), layout, s, column, tileFacts(space)) : null;
+  },
+  reset: (column) => {
+    if (space && spaceBox) void api.clearWidthLimits(spaceBox, space.id, column).catch(report);
+  },
+});
+
 /**
  * Draws the shown space as the engine arranges it: each column (`renderColumn`) or spine
  * (`renderSpine`) in its place; tiles not placed are hidden. Moves the keyboard if the focus moved.
@@ -567,6 +580,7 @@ function apply(): void {
     if (!placed.has(key)) t.el.style.display = "none";
   }
   main.dataset.overflow = String(g.overflow);
+  inspector.refresh();
   placeViewers();
   // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
   if (focusKey && document.hasFocus()) attention.look(focusKey);
@@ -619,6 +633,10 @@ function renderSpine(c: Column, at: Arrangement["columns"][number]): void {
       const col = space ? columnOf(rowOf(space), name?.dataset.tileId ?? sp!.dataset.top ?? "") : null;
       if (!col || !layout) return;
       userUnfold(name?.dataset.tileId ?? lastUsedIn(layout, col));
+    };
+    sp.oncontextmenu = (e) => {
+      e.preventDefault();
+      inspector.open(c.id, e.clientX, e.clientY);
     };
     spines.set(c.id, sp);
     main.append(sp);
@@ -823,7 +841,8 @@ function tileHeader(box: string, tile: TileView, extra: HTMLElement[]) {
   };
   const controls = el("span", { class: "column-controls", "data-testid": "column-controls" }, button("fold", "Fold this column (Ctrl+B f)", "›‹", () => userFold(tile.id)));
   controls.hidden = true;
-  const pin = button("pin", "Pinned: its column auto-folds last (Ctrl+B t)", "pin", () => {
+  controls.append(inspector.button(() => box === spaceBox));
+  const pin =button("pin", "Pinned: its column auto-folds last (Ctrl+B t)", "pin", () => {
     const now = space?.tiles.find((t) => t.id === tile.id);
     if (now) void api.setPinned(box, tile.id, !now.pinned).catch(report);
   });

@@ -459,6 +459,9 @@ ipcMain.handle("spaces:pin", async (_e, box: string, tileId: string, pinned: boo
 ipcMain.handle("spaces:adopt-columns", async (_e, box: string, spaceId: string, columns: Column[]) => {
   await (await spacesOf(box)).adoptColumns(spaceId, columns);
 });
+ipcMain.handle("spaces:clear-width-limits", async (_e, box: string, spaceId: string, columnId: string) => {
+  await (await spacesOf(box)).clearWidthLimits(spaceId, columnId);
+});
 ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}) => {
   await (await spacesOf(box)).placeTerminal(terminal, spaceId, opts);
 });
