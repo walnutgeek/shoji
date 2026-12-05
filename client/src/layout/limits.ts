@@ -18,6 +18,19 @@ export const MAX_WIDTH = {
   agent: { cols: 120 },
 } as const;
 
+/**
+ * The column engine's floors (predictable layout, `columns.ts`): any terminal 80 columns of cells,
+ * the viewer 640 px. A column's floor is the largest of its tiles'. (MIN_WIDTH above is the old
+ * engine's, with a wider agent; it goes with that engine in ticket 03.)
+ */
+export const FLOOR = {
+  terminal: { cols: 80 },
+  viewer: { px: 640 },
+} as const;
+
+/** A folded or auto-folded column's spine, in px. */
+export const SPINE_PX = 24;
+
 /** At most this many tiles stacked in one column. */
 export const MAX_STACK = 3;
 /** Each stacked terminal tile keeps at least this many rows. */
