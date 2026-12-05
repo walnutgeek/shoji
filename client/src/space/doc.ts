@@ -390,8 +390,8 @@ export function adoptColumns(doc: ShojiDoc, spaceId: string, columns: Column[]):
   return raise(mapSpace(doc, spaceId, (x) => withStoredColumns(x, mendColumns(x.tiles, columns))));
 }
 
-/** A new column's id for `tileId`, unique among `columns`: `c-<tile id>`, with `-2`, `-3`... when taken. */
-function columnIdFor(columns: Column[], tileId: string): string {
+/** A new column's id for `tileId`, unique among `columns`: `c-<tile id>`, with `-2`, `-3`... when taken. Exported so a client that drags a tile out knows the column it makes. */
+export function columnIdFor(columns: Column[], tileId: string): string {
   const taken = new Set(columns.map((c) => c.id));
   let id = `c-${tileId}`;
   for (let n = 2; taken.has(id); n++) id = `c-${tileId}-${n}`;
