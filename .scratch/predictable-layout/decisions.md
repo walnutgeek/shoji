@@ -1,6 +1,6 @@
 # Predictable layout: decisions from the grill
 
-Input: [togrill_layout-concept-and-rules.md](togrill_layout-concept-and-rules.md). Current behaviour: [layout-concept-and-rules.md](layout-concept-and-rules.md).
+Input: the earlier draft of this concept. Current behaviour: [layout-concept-and-rules.md](layout-concept-and-rules.md).
 
 ## Round 1 (2026-12-04)
 
