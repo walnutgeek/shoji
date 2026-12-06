@@ -154,10 +154,11 @@ test("a narrower drag sets the maximum and gives the room to the other columns",
   await expect.poll(async () => (await columnOf(ids.s1)).max).toEqual({ value: 80, unit: "cells" });
   expect((await docOf()).version).toBe(before.version + 1);
   // Within a device px: at a fractional zoom (a small screen's, 0.694) widths snap to device px, ~1.44 CSS px.
-  await expect.poll(async () => Math.abs((await widthOf(page, ids.s1)) - m.shell)).toBeLessThanOrEqual(1.5);
+  const px = 1.5;
+  await expect.poll(async () => Math.abs((await widthOf(page, ids.s1)) - m.shell)).toBeLessThanOrEqual(px);
   const rest = main.width - m.shell - 2 * GAP_PX;
-  expect(Math.abs((await widthOf(page, ids.agent)) - rest / 2)).toBeLessThanOrEqual(1);
-  expect(Math.abs((await widthOf(page, ids.s2)) - rest / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await widthOf(page, ids.agent)) - rest / 2)).toBeLessThanOrEqual(px);
+  expect(Math.abs((await widthOf(page, ids.s2)) - rest / 2)).toBeLessThanOrEqual(px);
 });
 
 test("a drag of the line between stacked tiles sets their height shares, neither below 12 rows", async () => {
