@@ -2,7 +2,7 @@
 // reads as itself (agent detection, the program label), and a shell tile (a login shell) reads its rc once. Both
 // with a `.bash_profile` that sources `.bashrc` (distro skeletons, omarchy) and with only a `.bashrc`.
 // The "agent" is a stand-in script named `pi`, never a real pi.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
@@ -34,11 +34,12 @@ describe.skipIf("missing" in hc).each(PROFILES)("terminals start through the box
     const home = scratch.dir;
     mkdirSync(join(home, "agents"));
     // The OS names a script's process after its interpreter on macOS (`/bin/sh` is bash there), so the
-    // script ends by exec'ing a binary named `pi`: a copy of `sleep`, which every OS then names `pi`.
+    // script ends by exec'ing a binary named `pi`: a copy of bash, which every OS then names `pi` (a
+    // multicall coreutils, as on Ubuntu, would go by that name and not know it).
     mkdirSync(join(home, "bin"));
-    copyFileSync(["/bin/sleep", "/usr/bin/sleep"].find((p) => existsSync(p))!, join(home, "bin", "pi"));
+    copyFileSync("/bin/bash", join(home, "bin", "pi"));
     chmodSync(join(home, "bin", "pi"), 0o755);
-    writeFileSync(join(home, "agents", "pi"), `#!/bin/sh\necho "fake-pi-in-$(pwd):" "$@"\nexec "$HOME/bin/pi" 100000\n`);
+    writeFileSync(join(home, "agents", "pi"), `#!/bin/sh\necho "fake-pi-in-$(pwd):" "$@"\nexec "$HOME/bin/pi" -c 'while :; do sleep 1; done'\n`);
     chmodSync(join(home, "agents", "pi"), 0o755);
     // Like omarchy's: .bashrc stops early unless interactive.
     writeFileSync(
