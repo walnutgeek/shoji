@@ -198,6 +198,8 @@ test("a second client shows the new widths and heights", async () => {
   const want = { s1: await widthOf(page, ids.s1), agent: await widthOf(page, ids.agent), s1h: await heightOf(page, ids.s1), s2h: await heightOf(page, ids.s2) };
   const second = await launch("2");
   try {
+    // Zoomed out as the first client is, where the screen is too small (CI's macOS).
+    await zoomToFit(second.app, second.page, main.width, main.height);
     await setMainSize(second.app, second.page, main.width, main.height);
     await expect.poll(() => second.page.evaluate(() => window.shojiLayout())).toMatchObject({ row: [[ids.agent], [ids.s1, ids.s2]], shown: [[ids.agent], [ids.s1, ids.s2]] });
     await expect.poll(async () => Math.abs((await widthOf(second.page, ids.s1)) - want.s1)).toBeLessThanOrEqual(PX);
