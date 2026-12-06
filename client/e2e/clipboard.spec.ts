@@ -57,12 +57,14 @@ const keyboardIn = () => page.evaluate(() => (document.activeElement?.closest("[
 
 test("a program's OSC 52 copy reaches the clipboard, with a banner naming the tile that keeps the keyboard where it was", async () => {
   const id = await shell().getAttribute("data-tile-id");
-  // `sh` runs in the foreground for a moment first, so the banner names it as the header does.
+  // `sh` runs in the foreground for a moment first, so the banner names it as the header does. The
+  // OS names it: macOS's /bin/sh runs bash.
+  const sh = process.platform === "darwin" ? "bash" : "sh";
   // "héllo wörld" is 11 characters, 13 bytes.
   await typeInto(page, shell(), `sh -c 'sleep 2; printf "\\033]52;c;%s\\007" aMOpbGxvIHfDtnJsZA=='\n`);
-  await expect(shell().locator("header")).toContainText("shell · sh");
+  await expect(shell().locator("header")).toContainText(`shell · ${sh}`);
   await expect(banner()).toBeVisible({ timeout: 10_000 });
-  await expect(banner()).toHaveText("Copied 11 characters from shell · sh");
+  await expect(banner()).toHaveText(`Copied 11 characters from shell · ${sh}`);
   const w = await written();
   expect(w.clipboard).toEqual(["héllo wörld"]);
   if (process.platform === "linux") expect(w.selection).toEqual(["héllo wörld"]);

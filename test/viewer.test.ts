@@ -20,7 +20,8 @@ beforeAll(async () => {
   gw = startGateway({ home, port: 0 });
   base = `http://127.0.0.1:${gw.port}`;
   browser = await puppeteer.launch({ executablePath: chrome!, headless: true, args: ["--no-sandbox"] });
-  page = await browser.newPage();
+  // The tab Chrome opens with: a new one can race its own frame tree ("Requesting main frame too early!").
+  page = (await browser.pages())[0] ?? (await browser.newPage());
   await page.goto(base + "/");
   await page.waitForFunction(() => document.getElementById("status")?.textContent === "live");
 }, 30_000); // a cold Chrome start on CI runners can exceed the 5 s default

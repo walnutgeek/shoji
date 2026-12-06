@@ -153,7 +153,8 @@ test("a narrower drag sets the maximum and gives the room to the other columns",
   await drag(await edgeOf(ids.s1), -1000, 0);
   await expect.poll(async () => (await columnOf(ids.s1)).max).toEqual({ value: 80, unit: "cells" });
   expect((await docOf()).version).toBe(before.version + 1);
-  await expect.poll(() => widthOf(page, ids.s1)).toBe(m.shell);
+  // Within a px: at a fractional zoom (a small screen) widths snap to device px.
+  await expect.poll(async () => Math.abs((await widthOf(page, ids.s1)) - m.shell)).toBeLessThanOrEqual(1);
   const rest = main.width - m.shell - 2 * GAP_PX;
   expect(Math.abs((await widthOf(page, ids.agent)) - rest / 2)).toBeLessThanOrEqual(1);
   expect(Math.abs((await widthOf(page, ids.s2)) - rest / 2)).toBeLessThanOrEqual(1);

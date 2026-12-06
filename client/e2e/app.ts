@@ -148,7 +148,9 @@ export async function setMainSize(app: ElectronApplication, page: Page, width: n
     ({ BrowserWindow }, want) => {
       const w = BrowserWindow.getAllWindows()[0]!;
       const z = w.webContents.getZoomFactor();
-      w.setContentSize(Math.ceil(want.w * z), Math.ceil(want.h * z));
+      // A device px over at a fractional zoom: rounding may otherwise leave the main area a CSS px short.
+      const slack = z < 1 ? 1 : 0;
+      w.setContentSize(Math.ceil(want.w * z) + slack, Math.ceil(want.h * z) + slack);
     },
     { w: width + c.w, h: height + c.h },
   );
