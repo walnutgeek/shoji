@@ -1084,11 +1084,12 @@ function activate(tile: TileView, t: TermUi): void {
     t.attached = true;
     // A tile is attached only while its xterm is new (just mounted): hc paints its history first.
     tileApi.attach(t.key, { cols: t.term.cols, rows: t.term.rows }, { history: SCROLLBACK }).then(
-      () => {
-        if (links.get(t.box)?.link !== "reconnecting") t.overlay.classList.remove("shown");
+      (attached) => {
+        // Finished or gone between the state and the attach: the next state shows it.
+        if (!attached) t.attached = false;
+        else if (links.get(t.box)?.link !== "reconnecting") t.overlay.classList.remove("shown");
       },
       () => {
-        // Finished or gone between the state and the attach: the next state shows it.
         t.attached = false;
       },
     );
@@ -1096,7 +1097,8 @@ function activate(tile: TileView, t: TermUi): void {
     t.fit.fit();
     t.ended = true;
     void tileApi.read(t.key).then(
-      (text) => t.term.write(`${text.replace(/\n/g, "\r\n")}\r\n\x1b[2m[${statusText(tile.status)}]\x1b[0m\r\n`),
+      // Gone from its box (its hc was ended): only the status is left to show.
+      (text) => t.term.write(`${text ? `${text.replace(/\n/g, "\r\n")}\r\n` : ""}\x1b[2m[${statusText(tile.status)}]\x1b[0m\r\n`),
       () => {},
     );
   }
