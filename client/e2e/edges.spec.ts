@@ -22,6 +22,8 @@ const ids = { agent: "", s1: "", s2: "" };
 /** A device px, in CSS px: at a fractional zoom (CI's macOS screen needs 0.694) sizes snap to device px, ~1.44 CSS px. */
 const PX = 1.5;
 let main = { width: 0, height: 0 };
+/** The zoom the window got to fit the main area (below 1 on a small screen). */
+let zoom = 1;
 const EXTRA = 300;
 
 const launch = (client = "") => launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, client);
@@ -75,7 +77,7 @@ test.beforeAll(async () => {
   mkdirSync(projectDir);
   ({ app, page } = await launch());
   const est = await minimums(page);
-  await zoomToFit(app, page, Math.ceil((row(est, 2) + EXTRA) * 1.05), Math.ceil(est.height * 3.5));
+  zoom = await zoomToFit(app, page, Math.ceil((row(est, 2) + EXTRA) * 1.05), Math.ceil(est.height * 3.5));
   await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await page.locator(SHOWN_TILES).getAttribute("data-tile-id")) ?? "";
@@ -198,8 +200,9 @@ test("a second client shows the new widths and heights", async () => {
   const want = { s1: await widthOf(page, ids.s1), agent: await widthOf(page, ids.agent), s1h: await heightOf(page, ids.s1), s2h: await heightOf(page, ids.s2) };
   const second = await launch("2");
   try {
-    // Zoomed out as the first client is, where the screen is too small (CI's macOS).
-    await zoomToFit(second.app, second.page, main.width, main.height);
+    // At the first client's zoom (a small screen's, CI's macOS): a cell's CSS width, and so a
+    // width in cells, depends on it.
+    await second.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom);
     await setMainSize(second.app, second.page, main.width, main.height);
     await expect.poll(() => second.page.evaluate(() => window.shojiLayout())).toMatchObject({ row: [[ids.agent], [ids.s1, ids.s2]], shown: [[ids.agent], [ids.s1, ids.s2]] });
     await expect.poll(async () => Math.abs((await widthOf(second.page, ids.s1)) - want.s1)).toBeLessThanOrEqual(PX);
