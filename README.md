@@ -13,6 +13,33 @@ shoji view <ssh-host|local>           # on your laptop: SSH tunnel + isolated Ch
 
 Agents learn the rest from the `shoji-kit` skill and `show help`.
 
+### Install with Nix
+
+The flake builds `shoji` from source for the machine it runs on (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`):
+
+```sh
+nix profile install github:walnutgeek/shoji
+```
+
+Or as a flake input, pinned by your own `flake.lock`:
+
+```nix
+inputs.shoji.url = "github:walnutgeek/shoji";
+# then: shoji.packages.${system}.shoji (also .default)
+```
+
+The package holds:
+
+| Path | |
+|---|---|
+| `bin/shoji` | the binary; its build id is the flake revision, so an upgrade replaces the running gateway on the next `show` |
+| `bin/show` | a symlink to `shoji` |
+| `share/shoji/skills/shoji-kit/SKILL.md` | the kit skill |
+| `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
+| `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
+
+The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so link those two to the package; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
+
 ## Client (step 2)
 
 The Electron client runs from the repo. Install the box first (`scripts/install.sh <box>`, which also puts hc and the status hooks there), then:
@@ -100,3 +127,5 @@ bunx tsc --noEmit
 bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,arm64}
 scripts/smoke.sh dist/shoji-linux-x64
 ```
+
+`nix develop` gives the same bun. `mise.toml` owns its version: after changing it, run `bun run scripts/bun-pin.ts --update` to fetch that release's hashes into `nix/bun.json`, or CI fails. `SHOJI_BUILD=<id> bun run scripts/build.ts` bakes in that build id instead of the commit and time (the flake passes its revision).

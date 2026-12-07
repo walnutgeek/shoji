@@ -8,7 +8,7 @@ const git = (args: string[]) => Bun.spawnSync(["git", ...args], { stderr: "ignor
 const commit = git(["rev-parse", "--short", "HEAD"]).stdout.toString().trim() || "nogit";
 const dirty = git(["status", "--porcelain"]).stdout.toString().trim() ? "-dirty" : "";
 const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
-const build = `${commit}${dirty}-${stamp}`;
+const build = process.env.SHOJI_BUILD || `${commit}${dirty}-${stamp}`;
 for (const t of targets) {
   if (!ALL.includes(t)) throw new Error(`unknown target ${t}; one of ${ALL.join(", ")}`);
   const out = `dist/shoji-${t}`;
