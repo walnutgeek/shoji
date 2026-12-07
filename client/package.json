@@ -1,5 +1,8 @@
 {
   "name": "shoji-client",
+  "productName": "Shoji",
+  "version": "0.1.0",
+  "description": "Workspace client for working alongside a farm of coding agents",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -24,7 +24,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, nativeImage, type WebContents } from "electron";
 import { HcError } from "../runtime/hc/connection";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
@@ -317,12 +317,29 @@ async function tileOf(key: string) {
   throw new Error(`no tile ${id} on ${box}`);
 }
 
+// --- App identity ---------------------------------------------------------------------------------
+
+// Run unpackaged, the app would be "Electron" (menus, About, Dock) with Electron's version.
+// package.json's productName and version name it; the About panel and icons are set here.
+// Electron loads resources/ from the repo: out/main is two levels below client/.
+const ICON = join(import.meta.dirname, "../../resources/icon.png");
+app.setName("Shoji");
+app.setAboutPanelOptions({
+  applicationName: "Shoji",
+  applicationVersion: app.getVersion(),
+  version: `Electron ${process.versions.electron}`,
+  copyright: "© 2026 Walnut Geek · MIT License",
+  website: "https://github.com/walnutgeek/shoji",
+  iconPath: ICON,
+});
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1000,
     height: 700,
     ...windowKeeper.bounds(),
     title: "Shoji",
+    icon: ICON,
     backgroundColor: "#1e1e1e",
     webPreferences: { preload: join(import.meta.dirname, "../preload/index.cjs"), sandbox: true, contextIsolation: true },
   });
@@ -555,6 +572,7 @@ ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => attachments.get(
 handleClipboard();
 
 void app.whenReady().then(() => {
+  app.dock?.setIcon(nativeImage.createFromPath(ICON));
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
