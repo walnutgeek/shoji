@@ -100,3 +100,5 @@ bunx tsc --noEmit
 bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,arm64}
 scripts/smoke.sh dist/shoji-linux-x64
 ```
+
+Pins are bumped by `.github/workflows/bump.yml`, weekly or by hand (Actions → bump → Run workflow): one PR each for `bun.lock`, `client/bun.lock`, `HC_VERSION` (the latest herdr-core release) and, once there is a `flake.nix`, `flake.lock`. A rerun updates the open PR. For CI to run on those PRs, add a repository secret `BUMP_TOKEN`: a fine-grained personal access token for this repo with Contents and Pull requests read and write. Without it the PRs still open, but CI starts only after you close and reopen one.

@@ -1,0 +1,94 @@
+# Weekly bumps of the pinned dependencies, one PR per kind, so a failing bump doesn't hold up the others:
+# bun.lock (root), client/bun.lock, HC_VERSION in mise.toml, and flake.lock once a flake.nix exists.
+# Each kind pushes to its own branch (bump/<kind>): a rerun updates the open PR instead of opening another,
+# and closes it when the pin has caught up on main. Nothing current, no PR.
+#
+# CI runs on a bump PR only if a token other than GITHUB_TOKEN opened it: GitHub doesn't start
+# workflows for PRs and pushes made with GITHUB_TOKEN. Add a repository secret BUMP_TOKEN holding a
+# fine-grained personal access token for this repo with "Contents: read and write" and
+# "Pull requests: read and write". Without it the job falls back to GITHUB_TOKEN; its PRs then say
+# that CI didn't start, and closing and reopening the PR starts it.
+name: bump
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency: bump
+jobs:
+  bump:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [bun-lock-root, bun-lock-client, hc-version, flake-lock]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash # with pipefail
+    steps:
+      - uses: actions/checkout@v4
+      # The bun version mise.toml pins, as everywhere else; bumping that is not this job's.
+      - id: bun
+        run: echo "version=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+
+      # Within the ranges in package.json; bun also raises each range's floor to what it locked.
+      - if: matrix.kind == 'bun-lock-root' || matrix.kind == 'bun-lock-client'
+        id: bun-lock
+        run: |
+          dir=$([ "$KIND" = bun-lock-client ] && echo client || echo .)
+          (cd "$dir" && bun update --lockfile-only --no-progress 2>&1) | tee "$RUNNER_TEMP/update.txt"
+          lock=$([ "$dir" = . ] && echo bun.lock || echo client/bun.lock)
+          echo "title=Bump $lock" >> "$GITHUB_OUTPUT"
+          echo "paths=$dir/package.json,$dir/bun.lock" >> "$GITHUB_OUTPUT"
+          { echo "\`bun update --lockfile-only\` in \`$dir\`, within the ranges in package.json:"; echo
+            echo '```'; grep '^\^' "$RUNNER_TEMP/update.txt" || true; echo '```'; } > "$RUNNER_TEMP/body.md"
+        env:
+          KIND: ${{ matrix.kind }}
+
+      - if: matrix.kind == 'hc-version'
+        id: hc
+        run: |
+          version=$(bun run scripts/bump-hc.ts)
+          echo "title=Bump HC_VERSION to $version" >> "$GITHUB_OUTPUT"
+          echo "paths=mise.toml" >> "$GITHUB_OUTPUT"
+          echo "herdr-core [$version](https://releases.herdr.dev/core/$version/manifest.json), the latest release." > "$RUNNER_TEMP/body.md"
+
+      # Skipped, not failed, while the repo has no flake.nix.
+      - if: matrix.kind == 'flake-lock'
+        id: flake
+        run: |
+          if [ -f flake.nix ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "no flake.nix; nothing to bump"; fi
+      - if: steps.flake.outputs.present == 'true'
+        uses: cachix/install-nix-action@v31
+      - if: steps.flake.outputs.present == 'true'
+        id: flake-lock
+        run: |
+          nix flake update 2>&1 | tee "$RUNNER_TEMP/update.txt"
+          echo "title=Bump flake.lock" >> "$GITHUB_OUTPUT"
+          echo "paths=flake.lock" >> "$GITHUB_OUTPUT"
+          { echo "\`nix flake update\`:"; echo; echo '```'; grep "Updated input" -A2 "$RUNNER_TEMP/update.txt" || true; echo '```'; } > "$RUNNER_TEMP/body.md"
+
+      - if: steps.bun-lock.outcome == 'success' || steps.hc.outcome == 'success' || steps.flake-lock.outcome == 'success'
+        id: pr
+        run: |
+          if [ -z "$HAS_TOKEN" ]; then
+            echo "::warning::No BUMP_TOKEN secret: CI won't start on a PR this run opens or updates (see the top of bump.yml)"
+            printf '\nOpened with GITHUB_TOKEN, so CI did not start: close and reopen this PR to run it.\n' >> "$RUNNER_TEMP/body.md"
+          fi
+        env:
+          HAS_TOKEN: ${{ secrets.BUMP_TOKEN }}
+      - if: steps.pr.outcome == 'success'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.BUMP_TOKEN || github.token }}
+          branch: bump/${{ matrix.kind }}
+          delete-branch: true
+          title: ${{ steps.bun-lock.outputs.title || steps.hc.outputs.title || steps.flake-lock.outputs.title }}
+          commit-message: ${{ steps.bun-lock.outputs.title || steps.hc.outputs.title || steps.flake-lock.outputs.title }}
+          body-path: ${{ runner.temp }}/body.md
+          add-paths: ${{ steps.bun-lock.outputs.paths || steps.hc.outputs.paths || steps.flake-lock.outputs.paths }}
