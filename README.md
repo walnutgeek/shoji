@@ -13,6 +13,23 @@ shoji view <ssh-host|local>           # on your laptop: SSH tunnel + isolated Ch
 
 Agents learn the rest from the `shoji-kit` skill and `show help`.
 
+### Install from a release
+
+`scripts/install.sh` builds from the checkout by default, which needs bun. `--release` downloads a prebuilt binary from [GitHub Releases](https://github.com/walnutgeek/shoji/releases) instead: it needs only bash, curl and `sha256sum` (or `shasum` on macOS), on the machine you run it from. It refuses a binary that doesn't match the release's `SHA256SUMS`, and takes the kit skill and the hc pin from the same tag. Everything else is as above.
+
+```sh
+scripts/install.sh <ssh-host|local> --release           # the latest release
+scripts/install.sh <ssh-host|local> --release v0.1.0    # exactly this one
+# without a checkout:
+curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | bash -s -- local --release
+```
+
+The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name one to install it. Assets are `shoji-<target>` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64`, plus `SHA256SUMS`, so you can also fetch one by hand and check it with `sha256sum -c --ignore-missing SHA256SUMS`. The darwin binaries are ad-hoc signed.
+
+**Upgrade:** run the same command again. Running it with the release already installed changes nothing. A newer release replaces the binary; a running gateway keeps the old one until the next `show` (or the client's supervisor) sees the new build id and replaces it. `shoji build-id` prints the installed release's tag.
+
+Releases are made by pushing a `v*` tag (`.github/workflows/release.yml`).
+
 ## Client (step 2)
 
 The Electron client runs from the repo. Install the box first (`scripts/install.sh <box>`, which also puts hc and the status hooks there), then:
@@ -100,5 +117,10 @@ bunx tsc --noEmit
 bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,arm64}
 scripts/smoke.sh dist/shoji-linux-x64
 ```
+
+| Variable | Meaning |
+|---|---|
+| `SHOJI_BUILD` | build time: the build id baked into the binary, verbatim (releases use the tag). Unset or empty: commit, `-dirty` if the tree has changes, build time |
+| `SHOJI_BUILD_ID` | run time: overrides the baked-in build id (tests run gateways of different builds from one source) |
 
 Pins are bumped by `.github/workflows/bump.yml`, weekly or by hand (Actions → bump → Run workflow): one PR each for `bun.lock`, `client/bun.lock`, `HC_VERSION` (the latest herdr-core release) and, once there is a `flake.nix`, `flake.lock`. A rerun updates the open PR. For CI to run on those PRs, add a repository secret `BUMP_TOKEN`: a fine-grained personal access token for this repo with Contents and Pull requests read and write. Without it the PRs still open, but CI starts only after you close and reopen one.
