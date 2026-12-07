@@ -3,7 +3,8 @@
 // The build id is baked in by `scripts/build.ts` (`--define SHOJI_BUILD=...`): the git commit, a
 // `-dirty` mark for uncommitted changes, and the build time, e.g. `c052275-dirty-20261125T101500Z`.
 // `scripts/install.sh` always rebuilds, so every install gets a new id (a rebuild of the same commit
-// too: a needless gateway restart is cheap, a stale gateway isn't). Run from source it is `dev`.
+// too: a needless gateway restart is cheap, a stale gateway isn't). A release binary's id is its tag
+// (`SHOJI_BUILD` set at build time). Run from source it is `dev`.
 // `SHOJI_BUILD_ID` overrides it, so tests can run gateways of different builds from one source.
 
 declare const SHOJI_BUILD: string | undefined;
