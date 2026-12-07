@@ -38,7 +38,8 @@ done
 [[ -n "$host" ]] || { usage >&2; exit 2; }
 
 fail() { echo "install: $*" >&2; exit 1; }
-run() { if [[ "$host" == local ]]; then bash -c "$1"; else ssh "$host" "$1"; fi; }
+# ssh -n: piped into bash, the rest of this script is stdin, which ssh would otherwise read.
+run() { if [[ "$host" == local ]]; then bash -c "$1"; else ssh -n "$host" "$1"; fi; }
 put() { if [[ "$host" == local ]]; then cp "$1" "${2/#\~/$HOME}"; else scp -q "$1" "$host:$2"; fi; }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 

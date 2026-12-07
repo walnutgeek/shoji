@@ -1,5 +1,5 @@
 # Weekly bumps of the pinned dependencies, one PR per kind, so a failing bump doesn't hold up the others:
-# bun.lock (root), client/bun.lock, HC_VERSION in mise.toml, and flake.lock once a flake.nix exists.
+# bun.lock (root), client/bun.lock, HC_VERSION in mise.toml, and flake.lock.
 # Each kind pushes to its own branch (bump/<kind>): a rerun updates the open PR instead of opening another,
 # and closes it when the pin has caught up on main. Nothing current, no PR.
 #
@@ -54,24 +54,20 @@ jobs:
         id: hc
         run: |
           version=$(bun run scripts/bump-hc.ts)
-          echo "title=Bump HC_VERSION to $version" >> "$GITHUB_OUTPUT"
+          # Empty when the pin is current: no diff, so the PR step closes an open bump PR, if any.
+          echo "title=Bump HC_VERSION${version:+ to $version}" >> "$GITHUB_OUTPUT"
           echo "paths=mise.toml" >> "$GITHUB_OUTPUT"
           echo "herdr-core [$version](https://releases.herdr.dev/core/$version/manifest.json), the latest release." > "$RUNNER_TEMP/body.md"
 
-      # Skipped, not failed, while the repo has no flake.nix.
       - if: matrix.kind == 'flake-lock'
-        id: flake
-        run: |
-          if [ -f flake.nix ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "no flake.nix; nothing to bump"; fi
-      - if: steps.flake.outputs.present == 'true'
         uses: cachix/install-nix-action@v31
-      - if: steps.flake.outputs.present == 'true'
+      - if: matrix.kind == 'flake-lock'
         id: flake-lock
         run: |
           nix flake update 2>&1 | tee "$RUNNER_TEMP/update.txt"
           echo "title=Bump flake.lock" >> "$GITHUB_OUTPUT"
           echo "paths=flake.lock" >> "$GITHUB_OUTPUT"
-          { echo "\`nix flake update\`:"; echo; echo '```'; grep "Updated input" -A2 "$RUNNER_TEMP/update.txt" || true; echo '```'; } > "$RUNNER_TEMP/body.md"
+          { echo "\`nix flake update\`:"; echo; echo '```'; grep -E "(Updated|Added) input" -A2 "$RUNNER_TEMP/update.txt" || true; echo '```'; } > "$RUNNER_TEMP/body.md"
 
       - if: steps.bun-lock.outcome == 'success' || steps.hc.outcome == 'success' || steps.flake-lock.outcome == 'success'
         id: pr
