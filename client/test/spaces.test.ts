@@ -80,7 +80,9 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const tile = space.tiles[0]!;
     expect(tile.address).toBe(`local/${tile.terminal}`);
     await expect.poll(() => rt.read(tile.address!)).toContain(`agent-in-${dir}`);
-    expect(box.spaces()).toEqual([space]);
+    // The tile's program follows the box: the stand-in's `exec sleep` may already show, or not yet.
+    const withoutProgram = (s: typeof space) => ({ ...s, tiles: s.tiles.map(({ program: _, ...t }) => t) });
+    expect(box.spaces().map(withoutProgram)).toEqual([withoutProgram(space)]);
   });
 
   test("the space's project is the gateway's: git top-level basename, slugified, else the directory's", async () => {

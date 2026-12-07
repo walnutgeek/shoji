@@ -24,7 +24,7 @@ beforeAll(async () => {
   page = (await browser.pages())[0] ?? (await browser.newPage());
   await page.goto(base + "/");
   await page.waitForFunction(() => document.getElementById("status")?.textContent === "live");
-}, 30_000); // a cold Chrome start on CI runners can exceed the 5 s default
+}, 60_000); // a cold Chrome start on CI runners takes 10–20 s, and once went past 30 s
 
 afterAll(async () => {
   if (!enabled) return;
