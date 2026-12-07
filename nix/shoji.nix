@@ -12,7 +12,11 @@ let
     x86_64-darwin = "darwin-x64";
     aarch64-darwin = "darwin-arm64";
   }.${stdenv.hostPlatform.system};
-  nodeModules = callPackage ./node-modules.nix { };
+  nodeModules = callPackage ./node-modules.nix {
+    name = "shoji-node-modules";
+    dir = ../.;
+    roots = lib.attrNames (lib.importJSON ../package.json).dependencies;
+  };
 in
 stdenv.mkDerivation {
   pname = "shoji";

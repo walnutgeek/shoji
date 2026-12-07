@@ -1,5 +1,5 @@
 # Weekly bumps of the pinned dependencies, one PR per kind, so a failing bump doesn't hold up the others:
-# bun.lock (root), client/bun.lock, HC_VERSION in mise.toml, and flake.lock.
+# bun.lock (root), client/bun.lock (with nix/electron.json), HC_VERSION in mise.toml, and flake.lock.
 # Each kind pushes to its own branch (bump/<kind>): a rerun updates the open PR instead of opening another,
 # and closes it when the pin has caught up on main. Nothing current, no PR.
 #
@@ -43,8 +43,14 @@ jobs:
           dir=$([ "$KIND" = bun-lock-client ] && echo client || echo .)
           (cd "$dir" && bun update --lockfile-only --no-progress 2>&1) | tee "$RUNNER_TEMP/update.txt"
           lock=$([ "$dir" = . ] && echo bun.lock || echo client/bun.lock)
+          paths=$dir/package.json,$dir/bun.lock
+          # A new Electron in client/bun.lock needs its release hashes for Shoji.app; fetched only then.
+          if [ "$dir" = client ]; then
+            bun run scripts/electron-pin.ts || bun run scripts/electron-pin.ts --update
+            paths=$paths,nix/electron.json
+          fi
           echo "title=Bump $lock" >> "$GITHUB_OUTPUT"
-          echo "paths=$dir/package.json,$dir/bun.lock" >> "$GITHUB_OUTPUT"
+          echo "paths=$paths" >> "$GITHUB_OUTPUT"
           { echo "\`bun update --lockfile-only\` in \`$dir\`, within the ranges in package.json:"; echo
             echo '```'; grep '^\^' "$RUNNER_TEMP/update.txt" || true; echo '```'; } > "$RUNNER_TEMP/body.md"
         env:
