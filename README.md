@@ -55,7 +55,52 @@ The package holds:
 | `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
 | `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
 
-The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so link those two to the package; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
+The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so copy `bin/shoji` there (a link into the store would keep a running supervisor on the old build, see below) and link `show` to it; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
+
+#### home-manager
+
+`homeManagerModules.default` does all of that. With home-manager on its own:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.home-manager.url = "github:nix-community/home-manager";
+  inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
+  inputs.shoji.url = "github:walnutgeek/shoji";
+  inputs.shoji.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, home-manager, shoji, ... }: {
+    homeConfigurations.me = home-manager.lib.homeManagerConfiguration {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      modules = [
+        shoji.homeManagerModules.default
+        { programs.shoji.enable = true; /* plus home.username etc. */ }
+      ];
+    };
+  };
+}
+```
+
+As a module of nix-darwin or NixOS, with home-manager's own module imported there:
+
+```nix
+home-manager.users.me = {
+  imports = [ shoji.homeManagerModules.default ];
+  programs.shoji.enable = true;
+};
+```
+
+On each activation it:
+
+- copies the package's `shoji` to `~/.local/bin/shoji` (only when it differs, renamed over the old one as `install.sh` does) and links `show` to it;
+- links the kit skill into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`, replacing plain copies `install.sh` left there;
+- runs `shoji install-claude-hooks`, `shoji install-pi-extension`, and the package's `install-hc.sh` with its pinned version.
+
+hc stays outside the store, in `~/.local/bin`: `install-hc.sh` leaves it alone when it is already the pinned version, and upgrades it with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`). On NixOS the downloaded `herdr-core` has to run as is; the script refuses one that doesn't. A hooks or hc step that fails (offline, or a `settings.json` home-manager made read-only) prints a warning and doesn't fail the switch. A second activation changes nothing.
+
+**Upgrade:** update the `shoji` input and switch. The new binary's build id is the new flake revision. The next `show` sees the running gateway's build id differ and replaces it; so does a running supervisor, because it reruns `~/.local/bin/shoji`, which the copy replaced. (Through a link, the supervisor would rerun its old store path and put the old gateway back.)
+
+`programs.shoji.package` picks another build. Turning the module off leaves the copied binary, hc and the hooks in place. CI builds a configuration with the module (`nix/hm-check.nix`) but can't activate it; [docs/home-manager-checklist.md](docs/home-manager-checklist.md) is the check by hand on a real machine.
 
 ## Client (step 2)
 

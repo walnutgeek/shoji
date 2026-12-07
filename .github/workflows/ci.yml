@@ -80,6 +80,15 @@ jobs:
       - name: nix develop gives mise.toml's bun
         run: test "$(nix develop --no-write-lock-file -c bun --version)" = "$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
       - run: nix flake check --no-write-lock-file
+      # The home-manager module (nix/home-manager.nix) against the real home-manager: built, not
+      # activated. Activation itself is checked by hand (docs/home-manager-checklist.md).
+      - name: home-manager module builds
+        run: |
+          nix build --impure -L -f nix/hm-check.nix -o hm
+          bash -n hm/activate
+          grep -qF 'install-claude-hooks' hm/activate
+          test -f hm/home-files/.claude/skills/shoji-kit/SKILL.md
+          test -f hm/home-files/.agents/skills/shoji-kit/SKILL.md
       # The lock nixpkgs resolved to today, for committing by hand until one is checked in.
       - if: runner.os == 'Linux' && hashFiles('flake.lock') == ''
         run: nix flake lock

@@ -4,3 +4,5 @@ dist/
 .claude/worktrees/
 # nix build
 result
+# nix build -f nix/hm-check.nix -o hm
+hm

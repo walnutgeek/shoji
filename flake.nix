@@ -28,5 +28,7 @@
     {
       packages = lib.mapAttrs (_: s: { inherit (s) shoji; default = s.shoji; }) perSystem;
       devShells = lib.mapAttrs (_: s: { default = s.pkgs.mkShell { packages = [ s.bun ]; }; }) perSystem;
+      # programs.shoji.enable; home-manager comes from the user's own config, not from here.
+      homeManagerModules = rec { shoji = import ./nix/home-manager.nix self; default = shoji; };
     };
 }
