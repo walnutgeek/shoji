@@ -31,8 +31,11 @@ interface Viewer {
 const RETRY_MS = 1000;
 /** How long a view that took focus unasked waits for the click that would explain it. */
 const GIVE_BACK_MS = 150;
-/** How long a snapshot waits for its capture before going on without one. */
-const SNAPSHOT_WAIT_MS = 500;
+/**
+ * How long a snapshot waits for its capture before going on without one: a backstop for a capture
+ * that never comes, well past a slow one (CI's macOS can take over 500 ms).
+ */
+const SNAPSHOT_WAIT_MS = 3000;
 
 export class Viewers {
   private views = new Map<string, Viewer>();
