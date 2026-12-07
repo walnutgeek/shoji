@@ -30,6 +30,33 @@ The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name 
 
 Releases are made by pushing a `v*` tag (`.github/workflows/release.yml`).
 
+### Install with Nix
+
+The flake builds `shoji` from source for the machine it runs on (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`):
+
+```sh
+nix profile install github:walnutgeek/shoji
+```
+
+Or as a flake input, pinned by your own `flake.lock`:
+
+```nix
+inputs.shoji.url = "github:walnutgeek/shoji";
+# then: shoji.packages.${system}.shoji (also .default)
+```
+
+The package holds:
+
+| Path | |
+|---|---|
+| `bin/shoji` | the binary; its build id is the flake revision, so an upgrade replaces the running gateway on the next `show` |
+| `bin/show` | a symlink to `shoji` |
+| `share/shoji/skills/shoji-kit/SKILL.md` | the kit skill |
+| `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
+| `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
+
+The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so link those two to the package; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
+
 ## Client (step 2)
 
 The Electron client runs from the repo. Install the box first (`scripts/install.sh <box>`, which also puts hc and the status hooks there), then:
@@ -118,9 +145,11 @@ bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,ar
 scripts/smoke.sh dist/shoji-linux-x64
 ```
 
+`nix develop` gives the same bun. `mise.toml` owns its version: after changing it, run `bun run scripts/bun-pin.ts --update` to fetch that release's hashes into `nix/bun.json`, or CI fails.
+
 | Variable | Meaning |
 |---|---|
-| `SHOJI_BUILD` | build time: the build id baked into the binary, verbatim (releases use the tag). Unset or empty: commit, `-dirty` if the tree has changes, build time |
+| `SHOJI_BUILD` | build time: the build id baked into the binary, verbatim (releases use the tag; the flake, its revision). Unset or empty: commit, `-dirty` if the tree has changes, build time |
 | `SHOJI_BUILD_ID` | run time: overrides the baked-in build id (tests run gateways of different builds from one source) |
 
 Pins are bumped by `.github/workflows/bump.yml`, weekly or by hand (Actions → bump → Run workflow): one PR each for `bun.lock`, `client/bun.lock`, `HC_VERSION` (the latest herdr-core release) and, once there is a `flake.nix`, `flake.lock`. A rerun updates the open PR. For CI to run on those PRs, add a repository secret `BUMP_TOKEN`: a fine-grained personal access token for this repo with Contents and Pull requests read and write. Without it the PRs still open, but CI starts only after you close and reopen one.

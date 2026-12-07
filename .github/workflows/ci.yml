@@ -13,9 +13,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # mise.toml owns the bun version; setup-bun can't read it, so pass it on.
+      - id: mise
+        run: echo "bun=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: ${{ steps.mise.outputs.bun }}
+      # The flake's bun (nix/bun.json) must be mise.toml's too.
+      - run: bun run scripts/bun-pin.ts
       - run: bun install --frozen-lockfile
       # The pinned hc (HC_VERSION in mise.toml), for tests that drive a real hc.
       - run: scripts/install-hc.sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -46,3 +51,41 @@ jobs:
       - if: runner.os == 'macOS'
         run: bun run test:e2e
         working-directory: client
+
+  # The flake (flake.nix): `nix build .#shoji` from source, then the same smoke test on the result.
+  nix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # Full history: Nix refuses a shallow clone as a flake.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@v31
+      # No flake.lock is committed yet. Writing one would mark the tree dirty, and the build id with it.
+      - run: nix build --no-write-lock-file -L .#shoji
+      - run: scripts/smoke.sh result/bin/shoji
+      - name: build id is the revision
+        run: |
+          got=$(result/bin/shoji build-id) want=$(git rev-parse --short=7 HEAD)
+          echo "build id $got, revision $want"
+          [ "$got" = "$want" ]
+      - run: test "$(readlink result/bin/show)" = shoji && test -f result/share/shoji/skills/shoji-kit/SKILL.md
+      - run: grep -qF "version=\${1:-$(cat result/share/shoji/hc-version)}" result/share/shoji/install-hc.sh
+      - if: runner.os == 'macOS'
+        run: codesign --verify result/bin/shoji
+      - name: nix develop gives mise.toml's bun
+        run: test "$(nix develop --no-write-lock-file -c bun --version)" = "$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
+      - run: nix flake check --no-write-lock-file
+      # The lock nixpkgs resolved to today, for committing by hand until one is checked in.
+      - if: runner.os == 'Linux' && hashFiles('flake.lock') == ''
+        run: nix flake lock
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake.lock
+          path: flake.lock
+          if-no-files-found: ignore
