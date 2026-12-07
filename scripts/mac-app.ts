@@ -5,8 +5,11 @@
 //                              which Electron looks for first)
 //   Contents/Resources/shoji.icns   made from the PNGs, in place of electron.icns
 //   default_app.asar goes: it is the app Electron runs when there is no Resources/app
+//   Contents/Frameworks/*.app  each helper's Info.plist names its executable, which Electron leaves
+//                              out: codesign guesses it from the bundle's name, rcodesign doesn't and
+//                              then never seals the helper, so the app's seal fails
 // Signing comes after, in the Nix build: every change here breaks Electron's signature.
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const APP = {
@@ -41,6 +44,19 @@ export function rebrandPlist(xml: string, version: string): string {
     xml = xml.replace(integrity, "");
   }
   return xml;
+}
+
+/** A helper's Info.plist naming `exe` as its CFBundleExecutable; one naming another is an error. */
+export function withExecutable(xml: string, exe: string): string {
+  const had = xml.match(/<key>CFBundleExecutable<\/key>\s*<string>([^<]*)<\/string>/);
+  if (had) {
+    if (had[1] !== exe) throw new Error(`Info.plist: CFBundleExecutable is ${had[1]}, expected ${exe}`);
+    return xml;
+  }
+  const at = xml.indexOf("<dict>");
+  if (at < 0) throw new Error("Info.plist: no top-level dict");
+  const end = at + "<dict>".length;
+  return `${xml.slice(0, end)}\n\t<key>CFBundleExecutable</key>\n\t<string>${exe}</string>${xml.slice(end)}`;
 }
 
 /** A PNG's width, which for an icon is also its height. */
@@ -92,6 +108,15 @@ if (import.meta.main) {
   writeFileSync(plist, rebrandPlist(readFileSync(plist, "utf8"), version));
   renameSync(join(contents, "MacOS", "Electron"), join(contents, "MacOS", APP.executable));
   writeFileSync(join(contents, "Resources", APP.icon), icns(pngs.map((p) => readFileSync(p))));
+  const frameworks = join(contents, "Frameworks");
+  const helpers = readdirSync(frameworks).filter((f) => f.endsWith(".app"));
+  if (!helpers.length) throw new Error(`no helper apps in ${frameworks}: has the Electron release changed?`);
+  for (const h of helpers) {
+    const exe = h.slice(0, -".app".length);
+    if (!existsSync(join(frameworks, h, "Contents", "MacOS", exe))) throw new Error(`${h} has no Contents/MacOS/${exe}`);
+    const p = join(frameworks, h, "Contents", "Info.plist");
+    writeFileSync(p, withExecutable(readFileSync(p, "utf8"), exe));
+  }
   for (const f of ["electron.icns", "default_app.asar"]) {
     const p = join(contents, "Resources", f);
     if (!existsSync(p)) throw new Error(`${p} is missing: has the Electron release changed?`);

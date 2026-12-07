@@ -2,9 +2,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { APP, icns, pngSize, rebrandPlist } from "../scripts/mac-app";
+import { APP, icns, pngSize, rebrandPlist, withExecutable } from "../scripts/mac-app";
 
 const ELECTRON = readFileSync(join(import.meta.dir, "fixtures", "electron-Info.plist"), "utf8");
+const HELPER = readFileSync(join(import.meta.dir, "fixtures", "electron-helper-Info.plist"), "utf8");
 
 /** A plist <string> value, or undefined when the key isn't there. */
 function value(xml: string, key: string): string | undefined {
@@ -83,4 +84,18 @@ test("the client's icons make a full icns", () => {
   const dir = join(import.meta.dir, "..", "client", "resources");
   const files = ["icon-16.png", "icon-32.png", "icon-64.png", "icon-128.png", "icon-256.png", "icon-512.png", "icon.png"];
   expect(entries(icns(files.map((f) => readFileSync(join(dir, f))))).length).toBe(10);
+});
+
+test("a helper's Info.plist gains the CFBundleExecutable Electron leaves out, so rcodesign seals the helper", () => {
+  expect(value(HELPER, "CFBundleExecutable")).toBeUndefined();
+  const out = withExecutable(HELPER, "Electron Helper (GPU)");
+  expect(value(out, "CFBundleExecutable")).toBe("Electron Helper (GPU)");
+  expect(value(out, "CFBundleIdentifier")).toBe("com.github.Electron.helper");
+  expect(out.match(/<dict>/g)?.length).toBe(HELPER.match(/<dict>/g)?.length);
+});
+
+test("a helper that already names its executable keeps it", () => {
+  const once = withExecutable(HELPER, "Electron Helper (GPU)");
+  expect(withExecutable(once, "Electron Helper (GPU)")).toBe(once);
+  expect(() => withExecutable(once, "Other")).toThrow();
 });
