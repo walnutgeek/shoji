@@ -24,6 +24,8 @@ bun run dev                    # the boxes you added last time, else hc on this 
 SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local)
 ```
 
+On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away.
+
 One window reaches several boxes. Add one with **+ box** at the bottom of the sidebar (an ssh host, or `local`); the × on a box's header forgets it on this client and touches nothing on the box. Each box has its own header, spaces, unplaced list, gateway and connection, and a box that's down never blocks the others. The list, collapsed boxes and each box's last new-space directory are remembered in `~/.config/shoji/.boxes.json`; `SHOJI_BOX` overrides the list without changing it.
 
 ### Layout
