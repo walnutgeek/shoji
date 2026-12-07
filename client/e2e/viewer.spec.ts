@@ -275,6 +275,8 @@ test("while a drag is on, the viewer shows its snapshot, so the wireframe draws 
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2, { steps: 8 });
+  // The drag is on (not cancelled by a blur or a pointercancel) before its view is asked to step aside.
+  await expect(page.locator("body")).toHaveClass(/\bdragging\b/);
   await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
   await expect(body.getByTestId("viewer-snapshot")).toBeVisible();
   // Over the viewer's centre: a swap, drawn over its snapshot.

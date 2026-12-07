@@ -161,6 +161,9 @@ export async function setMainSize(app: ElectronApplication, page: Page, width: n
     await page.waitForTimeout(100);
     last = await size();
   }
+  // The tiles follow at the main area's next ResizeObserver callback (`relayout`), not with its
+  // clientWidth: two frames, or a tile's box read now may still be its old one.
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   console.log(`main: asked ${width}x${height} css px, got ${last.width}x${last.height}; cell ${JSON.stringify(await page.evaluate(() => window.shojiCell()))}; ${JSON.stringify(await windowInfo(app))}`);
   if (!ok(last)) throw new Error(`main area is ${last.width}x${last.height}, asked ${width}x${height}: ${JSON.stringify(await windowInfo(app))}`);
   return last;
