@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # By hand (Actions → ci → Run workflow): GitHub sometimes drops a push's run, and won't rerun one that never started.
+  workflow_dispatch:
 jobs:
   test:
     strategy:
