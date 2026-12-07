@@ -57,6 +57,16 @@ The package holds:
 
 The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so copy `bin/shoji` there (a link into the store would keep a running supervisor on the old build, see below) and link `show` to it; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
 
+#### Shoji.app (macOS)
+
+On `aarch64-darwin` and `x86_64-darwin` the flake also builds the client as an app:
+
+```sh
+nix build github:walnutgeek/shoji#shoji-app    # result/Applications/Shoji.app
+```
+
+It is the Electron release the client pins (`client/bun.lock`; `nix/electron.json` holds the hashes) with the client built inside, renamed to Shoji and signed ad hoc: no Apple identity or notarization, which is enough on the machine that built it. It reaches boxes as `bun run dev` does, and for a local box it runs `~/.local/bin/shoji` and hc, so install those too; the home-manager module below does both. On Linux, `scripts/install-desktop.sh` stays the way to install the client.
+
 #### home-manager
 
 `homeManagerModules.default` does all of that. With home-manager on its own:
@@ -100,7 +110,17 @@ hc stays outside the store, in `~/.local/bin`: `install-hc.sh` leaves it alone w
 
 **Upgrade:** update the `shoji` input and switch. The new binary's build id is the new flake revision. The next `show` sees the running gateway's build id differ and replaces it; so does a running supervisor, because it reruns `~/.local/bin/shoji`, which the copy replaced. (Through a link, the supervisor would rerun its old store path and put the old gateway back.)
 
-`programs.shoji.package` picks another build. Turning the module off leaves the copied binary, hc and the hooks in place. CI builds a configuration with the module (`nix/hm-check.nix`) but can't activate it; [docs/home-manager-checklist.md](docs/home-manager-checklist.md) is the check by hand on a real machine.
+On macOS, `programs.shoji.app.enable = true;` installs Shoji.app too: it goes into `home.packages`, and home-manager puts it in `~/Applications/Home Manager Apps`. From `home.stateVersion = "25.11"` home-manager copies apps there (`targets.darwin.copyApps`); older state versions link them into the store (`targets.darwin.linkApps`), and Spotlight doesn't find a linked app. To copy with an older state version:
+
+```nix
+programs.shoji.app.enable = true;
+targets.darwin.copyApps.enable = true;
+targets.darwin.linkApps.enable = false;
+```
+
+The app comes from the same input as the binary, so one update and switch moves both to the same revision. On Linux the option fails the switch.
+
+`programs.shoji.package` and `programs.shoji.app.package` pick other builds. Turning the module off leaves the copied binary, hc and the hooks in place. CI builds a configuration with the module (`nix/hm-check.nix`) but can't activate it; [docs/home-manager-checklist.md](docs/home-manager-checklist.md) is the check by hand on a real machine.
 
 ## Client (step 2)
 
@@ -190,7 +210,7 @@ bun run scripts/build.ts       # cross-compile dist/shoji-{linux,darwin}-{x64,ar
 scripts/smoke.sh dist/shoji-linux-x64
 ```
 
-`nix develop` gives the same bun. `mise.toml` owns its version: after changing it, run `bun run scripts/bun-pin.ts --update` to fetch that release's hashes into `nix/bun.json`, or CI fails.
+`nix develop` gives the same bun. `mise.toml` owns its version: after changing it, run `bun run scripts/bun-pin.ts --update` to fetch that release's hashes into `nix/bun.json`, or CI fails. Likewise `client/bun.lock` owns the Electron Shoji.app is built from: when it moves, `bun run scripts/electron-pin.ts --update` fetches that release's hashes into `nix/electron.json` (the bump workflow does this for its own PRs).
 
 | Variable | Meaning |
 |---|---|

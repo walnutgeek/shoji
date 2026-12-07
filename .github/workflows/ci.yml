@@ -26,6 +26,8 @@ jobs:
           bun-version: ${{ steps.mise.outputs.bun }}
       # The flake's bun (nix/bun.json) must be mise.toml's too.
       - run: bun run scripts/bun-pin.ts
+      # And Shoji.app's Electron (nix/electron.json) the one client/bun.lock resolves.
+      - run: bun run scripts/electron-pin.ts
       - run: bun install --frozen-lockfile
       # The pinned hc (HC_VERSION in mise.toml), for tests that drive a real hc.
       - run: scripts/install-hc.sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -85,6 +87,26 @@ jobs:
       - name: nix develop gives mise.toml's bun
         run: test "$(nix develop --no-write-lock-file -c bun --version)" = "$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
       - run: nix flake check --no-write-lock-file
+      # Shoji.app (nix/shoji-app.nix): built, signed, and its Electron runs. The window isn't opened here.
+      - if: runner.os == 'macOS'
+        name: Shoji.app
+        run: |
+          nix build --no-write-lock-file -L .#shoji-app -o app
+          a=app/Applications/Shoji.app
+          plutil -p "$a/Contents/Info.plist"
+          test "$(plutil -extract CFBundleName raw "$a/Contents/Info.plist")" = Shoji
+          codesign --verify --deep --strict --verbose=2 "$a"
+          # Run from a copy, as copyApps installs it: newer macOS rejects a bundle with the store's mtime of 1.
+          cp -R "$a" "$RUNNER_TEMP/Shoji.app"
+          exe=$RUNNER_TEMP/Shoji.app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$a/Contents/Info.plist")
+          got=$(ELECTRON_RUN_AS_NODE=1 "$exe" -e 'console.log(process.versions.electron)')
+          want=$(jq -r .version nix/electron.json)
+          echo "electron $got, nix/electron.json $want"
+          [ "$got" = "$want" ]
+          main=$(jq -r .main "$a/Contents/Resources/app/package.json")
+          test -f "$a/Contents/Resources/app/$main"
+          test -f "$a/Contents/Resources/app/resources/icon.png"
+          test ! -e "$a/Contents/Resources/default_app.asar"
       # The home-manager module (nix/home-manager.nix) against the real home-manager: built, not
       # activated. Activation itself is checked by hand (docs/home-manager-checklist.md).
       - name: home-manager module builds
@@ -95,3 +117,11 @@ jobs:
           grep -qF 'install-claude-hooks' hm/activate
           test -f hm/home-files/.claude/skills/shoji-kit/SKILL.md
           test -f hm/home-files/.agents/skills/shoji-kit/SKILL.md
+      # On macOS the app is among those copyApps copies to ~/Applications/Home Manager Apps.
+      - if: runner.os == 'macOS'
+        name: home-manager module installs Shoji.app
+        run: |
+          grep -qF 'Home Manager Apps' hm/activate
+          apps=$(grep -o '/nix/store/[^ ]*-home-manager-applications' hm/activate | head -n 1)
+          echo "applications: $apps"
+          test -f "$apps/Applications/Shoji.app/Contents/Info.plist"

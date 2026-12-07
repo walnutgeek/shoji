@@ -1,0 +1,7 @@
+{
+  "version": "45.5.0",
+  "hashes": {
+    "aarch64-darwin": "sha256-ANNFsGEGTefm4sAr7H/6Gtt+9Ij+S2c72K0+BZoYIkU=",
+    "x86_64-darwin": "sha256-nOSw4lzpXnQ7LY8E6/v9dgJwYP+LR4Kd4iM0+9vdTMQ="
+  }
+}

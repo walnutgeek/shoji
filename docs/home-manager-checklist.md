@@ -1,6 +1,6 @@
 # home-manager module: checking it by hand
 
-CI builds a configuration with `programs.shoji.enable` (`nix/hm-check.nix`) but never activates it. Activation touches `~/.local/bin`, `~/.claude`, `~/.pi` and a running hc, so it is checked on real machines. Do it once on Linux and once on macOS, and under each way you use home-manager (standalone, nix-darwin, NixOS). These are the acceptance criteria of issue #7.
+CI builds a configuration with `programs.shoji.enable` (`nix/hm-check.nix`) but never activates it. Activation touches `~/.local/bin`, `~/.claude`, `~/.pi` and a running hc, so it is checked on real machines. Do it once on Linux and once on macOS, and under each way you use home-manager (standalone, nix-darwin, NixOS). These are the acceptance criteria of issue #7; section 5, the macOS app, is issue #9's.
 
 ## Setup
 
@@ -79,6 +79,18 @@ Then start a long-running terminal in the client (say `top`, or a shell with his
 - [ ] `~/.local/bin/herdr-core --version` prints the pin.
 - [ ] The terminal from before is still running, with its scrollback, and the client reconnects to it.
 - [ ] A terminal opened after the upgrade gets your usual PATH and shell. (The core restarts from inside the activation, whose PATH is narrower; check it doesn't leak into new terminals.)
+
+## 5. Shoji.app (macOS)
+
+With `programs.shoji.app.enable = true` too (and `targets.darwin.copyApps` on, as the README says for state versions before 25.11). CI builds the app, verifies its signature and runs its Electron, but never opens the window. Issue #9 has the background.
+
+- [ ] `~/Applications/Home Manager Apps/Shoji.app` is a real directory (a copy), not a link into the store.
+- [ ] Spotlight (Cmd+Space, "Shoji") finds it, and it opens from there without a Gatekeeper prompt.
+- [ ] The menu bar says Shoji, and so do the Dock tooltip and Cmd+Tab; the Dock shows the Shoji icon, not Electron's.
+- [ ] Shoji → About Shoji shows the client's version and the Electron version in `nix/electron.json`.
+- [ ] It connects to a box: the boxes added before (or `local`) come up, with their spaces and terminals, and the local box's `shoji-gateway` terminal starts a gateway as in section 1.
+- [ ] Kept in the Dock, it still opens after a switch to a new revision (the copy is replaced in place).
+- [ ] After that switch, `/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' ~/Applications/Home\ Manager\ Apps/Shoji.app/Contents/Info.plist` prints `io.github.walnutgeek.shoji`, and `codesign --verify --deep --strict` on it passes.
 
 ## Failure cases worth one look
 
