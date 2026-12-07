@@ -43,7 +43,9 @@ test.beforeAll(async () => {
   hcPath = (hc as { path: string }).path;
   dir = shortTempDir("shoji-acct-");
   const root = realpathSync(dir);
-  home = join(root, "hc");
+  // The scratch hc's HOME (`appHcEnv`), as the box spells it (`~` expands to this), not resolved:
+  // on macOS /tmp is /private/tmp.
+  home = join(dir, "hc");
   mkdirSync(join(home, ".config", "shoji"), { recursive: true });
   mkdirSync(join(home, "bin"), { recursive: true });
   mkdirSync(join(root, "proj"));

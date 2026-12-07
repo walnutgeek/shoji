@@ -19,7 +19,11 @@ let app: ElectronApplication;
 let page: Page;
 let dir: string;
 const ids = { agent: "", s1: "", s2: "" };
+/** A device px, in CSS px: at a fractional zoom (CI's macOS screen needs 0.694) sizes snap to device px, ~1.44 CSS px. */
+const PX = 1.5;
 let main = { width: 0, height: 0 };
+/** The zoom the window got to fit the main area (below 1 on a small screen). */
+let zoom = 1;
 const EXTRA = 300;
 
 const launch = (client = "") => launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, client);
@@ -73,7 +77,7 @@ test.beforeAll(async () => {
   mkdirSync(projectDir);
   ({ app, page } = await launch());
   const est = await minimums(page);
-  await zoomToFit(app, page, Math.ceil((row(est, 2) + EXTRA) * 1.05), Math.ceil(est.height * 3.5));
+  zoom = await zoomToFit(app, page, Math.ceil((row(est, 2) + EXTRA) * 1.05), Math.ceil(est.height * 3.5));
   await createSpace(page, projectDir);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(1);
   ids.agent = (await page.locator(SHOWN_TILES).getAttribute("data-tile-id")) ?? "";
@@ -153,10 +157,10 @@ test("a narrower drag sets the maximum and gives the room to the other columns",
   await drag(await edgeOf(ids.s1), -1000, 0);
   await expect.poll(async () => (await columnOf(ids.s1)).max).toEqual({ value: 80, unit: "cells" });
   expect((await docOf()).version).toBe(before.version + 1);
-  await expect.poll(() => widthOf(page, ids.s1)).toBe(m.shell);
+  await expect.poll(async () => Math.abs((await widthOf(page, ids.s1)) - m.shell)).toBeLessThanOrEqual(PX);
   const rest = main.width - m.shell - 2 * GAP_PX;
-  expect(Math.abs((await widthOf(page, ids.agent)) - rest / 2)).toBeLessThanOrEqual(1);
-  expect(Math.abs((await widthOf(page, ids.s2)) - rest / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await widthOf(page, ids.agent)) - rest / 2)).toBeLessThanOrEqual(PX);
+  expect(Math.abs((await widthOf(page, ids.s2)) - rest / 2)).toBeLessThanOrEqual(PX);
 });
 
 test("a drag of the line between stacked tiles sets their height shares, neither below 12 rows", async () => {
@@ -183,7 +187,7 @@ test("a drag of the line between stacked tiles sets their height shares, neither
   const h0 = await heightOf(page, ids.s1);
   const before = await docOf();
   await drag(divider, 0, 60);
-  await expect.poll(() => heightOf(page, ids.s1)).toBe(h0 + 60);
+  await expect.poll(async () => Math.abs((await heightOf(page, ids.s1)) - (h0 + 60))).toBeLessThanOrEqual(PX);
   await expect.poll(async () => (await columnOf(ids.s1)).heights[0]).toBeGreaterThan(0.5);
   expect((await docOf()).version).toBe(before.version + 1);
   // Far down: s2 stops at 12 rows.
@@ -196,12 +200,15 @@ test("a second client shows the new widths and heights", async () => {
   const want = { s1: await widthOf(page, ids.s1), agent: await widthOf(page, ids.agent), s1h: await heightOf(page, ids.s1), s2h: await heightOf(page, ids.s2) };
   const second = await launch("2");
   try {
+    // At the first client's zoom (a small screen's, CI's macOS): a cell's CSS width, and so a
+    // width in cells, depends on it.
+    await second.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom);
     await setMainSize(second.app, second.page, main.width, main.height);
     await expect.poll(() => second.page.evaluate(() => window.shojiLayout())).toMatchObject({ row: [[ids.agent], [ids.s1, ids.s2]], shown: [[ids.agent], [ids.s1, ids.s2]] });
-    await expect.poll(() => widthOf(second.page, ids.s1)).toBe(want.s1);
-    expect(await widthOf(second.page, ids.agent)).toBe(want.agent);
-    expect(await heightOf(second.page, ids.s1)).toBe(want.s1h);
-    expect(await heightOf(second.page, ids.s2)).toBe(want.s2h);
+    await expect.poll(async () => Math.abs((await widthOf(second.page, ids.s1)) - want.s1)).toBeLessThanOrEqual(PX);
+    expect(Math.abs((await widthOf(second.page, ids.agent)) - want.agent)).toBeLessThanOrEqual(PX);
+    expect(Math.abs((await heightOf(second.page, ids.s1)) - want.s1h)).toBeLessThanOrEqual(PX);
+    expect(Math.abs((await heightOf(second.page, ids.s2)) - want.s2h)).toBeLessThanOrEqual(PX);
   } finally {
     await second.app.close();
   }

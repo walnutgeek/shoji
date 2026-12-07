@@ -432,7 +432,8 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const shell = await box.addShell(space.id);
     await expect.poll(async () => (await rt.get(shell.address!))?.foreground?.name).toBeTruthy();
     expect(await box.closeCheck(shell.id)).toEqual({ ask: false });
-    expect(await box.closeCheck(space.tiles[0]!.id)).toEqual({ ask: true, program: "sleep" });
+    // The agent's login shell `exec`s it: until then its foreground is that shell.
+    await expect.poll(() => box.closeCheck(space.tiles[0]!.id)).toEqual({ ask: true, program: "sleep" });
 
     const a = await rt.attach(shell.address!, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
     a.input("sleep 300\r");

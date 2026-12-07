@@ -25,6 +25,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, type WebContents } from "electron";
+import { HcError } from "../runtime/hc/connection";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
 import type { SpaceAgent } from "../space/doc";
@@ -484,6 +485,14 @@ ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: SavedLayout
 
 // --- Terminal tiles, by tile key -----------------------------------------------------------------
 
+/**
+ * The tile's terminal finished, or its box no longer has it (its hc was ended), since the
+ * renderer last heard: the tile's next state shows that, so it is no error to report.
+ */
+function gone(e: unknown): boolean {
+  return e instanceof HcError && (e.kind === "finished" || e.kind === "not_found");
+}
+
 ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: AttachOptions) => {
   const { box, tile } = await tileOf(key);
   const rt = await box.runtime();
@@ -492,18 +501,28 @@ ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: Attac
   const send = (channel: string, ...args: unknown[]) => {
     if (!sender.isDestroyed()) sender.send(channel, key, ...args);
   };
-  const a = await rt.attach(tile.address, size, {
-    onData: (bytes) => send("tile:data", bytes),
-    onEnd: (ended) => {
-      if (attachments.get(key) === a) attachments.delete(key);
-      send("tile:end", ended);
-    },
-    // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
-    onReconnecting: () => send("tile:link", "reconnecting"),
-    onReattached: () => send("tile:link", "connected"),
-  }, options);
-  if (box.closed) return void a.detach();
+  let a: Attachment;
+  try {
+    a = await rt.attach(tile.address, size, {
+      onData: (bytes) => send("tile:data", bytes),
+      onEnd: (ended) => {
+        if (attachments.get(key) === a) attachments.delete(key);
+        send("tile:end", ended);
+      },
+      // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
+      onReconnecting: () => send("tile:link", "reconnecting"),
+      onReattached: () => send("tile:link", "connected"),
+    }, options);
+  } catch (err) {
+    if (gone(err)) return false;
+    throw err;
+  }
+  if (box.closed) {
+    await a.detach();
+    return false;
+  }
   attachments.set(key, a);
+  return true;
 });
 ipcMain.handle("tile:detach", async (_e, key: string) => {
   const a = attachments.get(key);
@@ -512,7 +531,12 @@ ipcMain.handle("tile:detach", async (_e, key: string) => {
 });
 ipcMain.handle("tile:read", async (_e, key: string) => {
   const { box, tile } = await tileOf(key);
-  return (await box.runtime()).read(tile.address, 1000);
+  try {
+    return await (await box.runtime()).read(tile.address, 1000);
+  } catch (err) {
+    if (gone(err)) return null;
+    throw err;
+  }
 });
 ipcMain.handle("tile:close-check", async (_e, key: string) => {
   const { box, id } = splitRef(key);

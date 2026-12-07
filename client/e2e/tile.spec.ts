@@ -164,7 +164,8 @@ test("after quitting and reopening, the space comes back with its tiles, screens
   const agent = tileOf("agent");
   expect(await agent.getAttribute("data-tile-id")).toBe(agentId);
   await expect(agent.locator("header")).toContainText("pinned");
-  await expect.poll(() => screen(agent)).toContain(`stand-in-agent-in-${projectDir}`); // hc's first paint
+  // hc's first paint, at the tile's width now: a narrower tile (a small screen's) gets the line as hard rows.
+  await expect.poll(async () => (await screen(agent)).replace(/\n/g, "")).toContain(`stand-in-agent-in-${projectDir}`);
   const finished = tileOf("shell");
   expect(await finished.getAttribute("data-tile-id")).toBe(finishedId);
   await expect(finished.getByTestId("status")).toHaveText("exited 7");

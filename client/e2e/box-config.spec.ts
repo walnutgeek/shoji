@@ -34,8 +34,9 @@ test.beforeAll(async () => {
   hcPath = (hc as { path: string }).path;
   dir = shortTempDir("shoji-boxcfg-");
   root = realpathSync(dir);
-  // The scratch hc's HOME (`appHcEnv`): where the box's box.json lives.
-  home = join(root, "hc");
+  // The scratch hc's HOME (`appHcEnv`): where the box's box.json lives. As the box spells it (`~`
+  // expands to this), not resolved: on macOS /tmp is /private/tmp.
+  home = join(dir, "hc");
   mkdirSync(join(home, ".config", "shoji"), { recursive: true });
   mkdirSync(join(root, "proj"));
   writeConfig(twoClaudes);

@@ -147,11 +147,14 @@ export interface LayoutApi {
 
 /** Terminal tiles, by tile key (`box/tileId`). */
 export interface TileApi {
-  /** Attach the tile's terminal at this size; output arrives through `onData`, starting with `history` lines of scrollback. */
-  attach(key: string, size: Size, options?: AttachOptions): Promise<void>;
+  /**
+   * Attach the tile's terminal at this size; output arrives through `onData`, starting with `history` lines of scrollback.
+   * False when the terminal finished or is gone meanwhile (the tile's next state shows which).
+   */
+  attach(key: string, size: Size, options?: AttachOptions): Promise<boolean>;
   detach(key: string): Promise<void>;
-  /** A finished terminal's last screen, as text. */
-  read(key: string): Promise<string>;
+  /** A finished terminal's last screen, as text; null when its box no longer has it. */
+  read(key: string): Promise<string | null>;
   /** Whether closing needs a yes first (a program other than the shell runs in it). */
   closeCheck(key: string): Promise<CloseCheck>;
   /** Ends the tile's terminal and removes the tile. `cell`: this window's, to convert its column's width limits if the column changes kind. */

@@ -31,6 +31,8 @@ interface Viewer {
 const RETRY_MS = 1000;
 /** How long a view that took focus unasked waits for the click that would explain it. */
 const GIVE_BACK_MS = 150;
+/** How long a snapshot waits for its capture before going on without one. */
+const SNAPSHOT_WAIT_MS = 500;
 
 export class Viewers {
   private views = new Map<string, Viewer>();
@@ -97,8 +99,12 @@ export class Viewers {
     const v = this.views.get(tileId);
     if (this.closed || !v || !v.view.getVisible() || v.view.webContents.isDestroyed()) return null;
     try {
-      const image = await v.view.webContents.capturePage();
-      return image.isEmpty() ? null : image.toDataURL();
+      // A view Chromium isn't painting (off the screen, a window without a compositor) may never
+      // be captured: the drag or popup waiting on it goes on without a picture.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), SNAPSHOT_WAIT_MS)));
+      const image = await Promise.race([v.view.webContents.capturePage(), late]).finally(() => clearTimeout(timer));
+      return !image || image.isEmpty() ? null : image.toDataURL();
     } catch {
       return null;
     }
