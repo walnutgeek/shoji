@@ -69,10 +69,15 @@ async function pastedFile(path: string): Promise<PastedFile> {
   }
 }
 
-/** What a paste in a terminal tile hands over (`decidePaste`), with the files' or image's bytes. */
-export async function pasted(now = new Date()): Promise<Pasted> {
+/**
+ * What a paste in a terminal tile hands over (`decidePaste`), with the files' or image's bytes.
+ * `eventText` is the paste event's own text, which is what a paste of text gives: on Linux a
+ * middle-click pastes the primary selection, not the clipboard. Without one (a bare Ctrl+V has no
+ * event), the clipboard's text.
+ */
+export async function pasted(eventText?: string, now = new Date()): Promise<Pasted> {
   const items = await clipboard.read();
-  const text = await clipboard.readText();
+  const text = eventText ?? (await clipboard.readText());
   const files = await copiedFiles(items);
   const image = items.some((i) => i.types.includes("image/png"));
   const kind = decidePaste({ text, files, image });
@@ -89,5 +94,5 @@ export function handleClipboard(): void {
   ipcMain.on("clipboard:write", (_e, text: unknown) => {
     writeClipboard(text).catch((e) => console.warn("couldn't write the clipboard", e));
   });
-  ipcMain.handle("clipboard:pasted", () => pasted());
+  ipcMain.handle("clipboard:pasted", (_e, text: unknown) => pasted(typeof text === "string" ? text : undefined));
 }

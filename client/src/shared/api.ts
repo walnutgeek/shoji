@@ -231,8 +231,11 @@ export type Pasted = { kind: "text" | "nothing" } | { kind: "files" | "image"; f
 export interface ClipboardApi {
   /** Puts `text` on the clipboard (on Linux, the primary selection too): a terminal program's OSC 52 copy. */
   write(text: string): void;
-  /** What a paste you made in a terminal tile hands over. Asked only on your paste: nothing on a box can ask. */
-  pasted(): Promise<Pasted>;
+  /**
+   * What a paste you made in a terminal tile hands over. Asked only on your paste: nothing on a box
+   * can ask. `text` is the paste event's own text, when there was an event; else the clipboard's counts.
+   */
+  pasted(text?: string): Promise<Pasted>;
 }
 
 /**

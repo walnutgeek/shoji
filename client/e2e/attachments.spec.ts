@@ -30,6 +30,7 @@ test.beforeAll(async () => {
   mkdirSync(join(filesDir, "a folder"), { recursive: true });
   writeFileSync(join(filesDir, "notes one.txt"), "first file\n");
   writeFileSync(join(filesDir, "two.bin"), Buffer.from([0, 1, 2, 255]));
+  writeFileSync(join(filesDir, "named.bin"), Buffer.from([7, 8, 9]));
   writeFileSync(join(filesDir, "big.mov"), Buffer.alloc(11 * MB));
   ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }));
   const est = await minimums(page);
@@ -99,29 +100,79 @@ test("Ctrl+V with text on the clipboard still sends ^V, even with an image there
   await expect.poll(screen).toMatch(/^ 16$/m);
 });
 
+/** Makes a paste event on the shell tile's terminal carrying `text`, as a paste or a middle-click does. */
+async function pasteEvent(text: string): Promise<void> {
+  const id = await shell().getAttribute("data-tile-id");
+  await page.evaluate(({ id, text }) => {
+    const dt = new DataTransfer();
+    if (text) dt.setData("text/plain", text);
+    const textarea = window.shojiTerms[id!]!.textarea!;
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, { id, text });
+}
+
+/** Counts the main process's reads of the clipboard from now on (`clipboardReads`). */
+async function countReads(): Promise<void> {
+  await app.evaluate(({ clipboard }) => {
+    const g = globalThis as { clipboardReads?: number };
+    g.clipboardReads = 0;
+    const read = clipboard.read;
+    clipboard.read = (...a: Parameters<typeof read>) => {
+      g.clipboardReads!++;
+      return read(...a);
+    };
+  });
+}
+const clipboardReads = () => app.evaluate(() => (globalThis as { clipboardReads?: number }).clipboardReads);
+
 test("a paste event with text pastes the text as before, without asking for an attachment", async () => {
   await clipboardHolds("echo pasted-$((2*3))", { "text/plain": "echo pasted-$((2*3))", "image/png": PNG });
   await typeInto(page, shell(), "clear; ");
-  const id = await shell().getAttribute("data-tile-id");
-  await page.evaluate((id) => {
-    const dt = new DataTransfer();
-    dt.setData("text/plain", "echo pasted-$((2*3))");
-    const textarea = window.shojiTerms[id!]!.textarea!;
-    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-  }, id);
+  await pasteEvent("echo pasted-$((2*3))");
   await expect.poll(screen).toContain("echo pasted-$((2*3))");
   await page.keyboard.press("Enter");
   await expect.poll(screen).toMatch(/^pasted-6$/m);
 });
 
+test("a paste event's text that can't name files is pasted with no clipboard read at all", async () => {
+  await clipboardHolds("", { "image/png": PNG });
+  await countReads();
+  await typeInto(page, shell(), "clear; ");
+  await pasteEvent("echo direct/$((3*4))");
+  await expect.poll(screen).toContain("echo direct/$((3*4))");
+  await page.keyboard.press("Enter");
+  await expect.poll(screen).toMatch(/^direct\/12$/m);
+  expect(await clipboardReads()).toBe(0);
+});
+
+test("a middle-click's paste of the selection pastes it, not the clipboard's files or image", async () => {
+  // The clipboard has copied files, named by its text; the primary selection is other text.
+  const uris = pathToFileURL(join(filesDir, "named.bin")).href;
+  await clipboardHolds(join(filesDir, "named.bin"), { "text/uri-list": uris, "image/png": PNG });
+  await typeInto(page, shell(), "clear; ");
+  // Text that might name files: the main process is asked, and the event's text decides.
+  await pasteEvent("echo selected-$((5*5))");
+  await expect.poll(screen).toContain("echo selected-$((5*5))");
+  await page.keyboard.press("Enter");
+  await expect.poll(screen).toMatch(/^selected-25$/m);
+  await expect(status()).toBeHidden();
+});
+
+test("a paste event whose text only names the copied files attaches them", async () => {
+  const path = join(filesDir, "named.bin");
+  await clipboardHolds(path, { "text/uri-list": pathToFileURL(path).href });
+  await startLine("NAMED");
+  await pasteEvent(path);
+  await expect.poll(screen).toMatch(/named\.bin $/m);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => printed("NAMED")).toHaveLength(1);
+  expect([...readFileSync((await printed("NAMED"))[0]!)]).toEqual([7, 8, 9]);
+});
+
 test("a paste event (Cmd+V, Ctrl+Shift+V, the menu) with only an image attaches it too", async () => {
   await clipboardHolds("", { "image/png": PNG });
   await startLine("EVT");
-  const id = await shell().getAttribute("data-tile-id");
-  await page.evaluate((id) => {
-    const textarea = window.shojiTerms[id!]!.textarea!;
-    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
-  }, id);
+  await pasteEvent("");
   await expect.poll(screen).toMatch(/paste-\d{6}\.png $/m);
   await page.keyboard.press("Enter");
   await expect.poll(() => printed("EVT")).toHaveLength(1);

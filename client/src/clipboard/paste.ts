@@ -24,6 +24,19 @@ export function decidePaste(holds: ClipboardHolds): PasteKind {
   return holds.image ? "image" : "nothing";
 }
 
+/**
+ * Whether `text` could be a file manager's text naming copied files, judged without knowing them:
+ * every line a path, a file URL or a bare name. A paste event whose text can't be is pasted as it
+ * is, with no need to ask what else the clipboard holds.
+ */
+export function mayNameFiles(text: string): boolean {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .every((l) => l.startsWith("/") || fileUrlPath(l) !== null || !/[/\t]/.test(l));
+}
+
 /** Whether every line of `text` is one of the files, by path, file URL or name. */
 function namesOnly(text: string, files: string[]): boolean {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);

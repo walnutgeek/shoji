@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { decidePaste, fileUrlPath, parseGnomeCopied, parsePlistStrings, parseUriList, pasteImageName } from "../src/clipboard/paste";
+import { decidePaste, fileUrlPath, mayNameFiles, parseGnomeCopied, parsePlistStrings, parseUriList, pasteImageName } from "../src/clipboard/paste";
 
 describe("decidePaste", () => {
   test("plain text is pasted as text, even with an image beside it", () => {
@@ -75,4 +75,20 @@ describe("file URLs", () => {
 test("a pasted image is named for the local time it was pasted", () => {
   expect(pasteImageName(new Date(2026, 11, 7, 9, 5, 3))).toBe("paste-090503.png");
   expect(pasteImageName(new Date(2026, 11, 7, 23, 59, 59))).toBe("paste-235959.png");
+});
+
+describe("mayNameFiles", () => {
+  test("paths, file URLs and bare names might name copied files", () => {
+    expect(mayNameFiles("/home/me/my shot.png\n/home/me/b.txt")).toBe(true);
+    expect(mayNameFiles("file:///home/me/my%20shot.png\r\nfile:///home/me/b.txt")).toBe(true);
+    expect(mayNameFiles("my shot.png\nb.txt\n")).toBe(true);
+    expect(mayNameFiles("echo hi")).toBe(true);
+  });
+
+  test("text with a relative path, a URL or a tab in a line can't, so it is pasted without asking", () => {
+    expect(mayNameFiles("cd src/main")).toBe(false);
+    expect(mayNameFiles("https://example.com/a.png")).toBe(false);
+    expect(mayNameFiles("A1\tB1")).toBe(false);
+    expect(mayNameFiles("/tmp/a.png\nand see src/x")).toBe(false);
+  });
 });

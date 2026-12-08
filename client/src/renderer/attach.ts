@@ -1,13 +1,18 @@
 // Attachments in terminal tiles: a paste (ticket 15) or a drop of OS files (ticket 16) hands files
 // to the tile, which puts them beside its terminal and types their paths (src/attach/attachments.ts).
 //
-// Every paste is taken: Ctrl+V (which xterm sends as the ^V byte) and the paste event that
-// Ctrl+Shift+V, Cmd+V and the Edit menu's Paste give. The main process says what the clipboard
-// holds; text pastes exactly as before (^V stays ^V), copied files or an image are attached.
+// Ctrl+V (which xterm sends as the ^V byte) is taken: the main process says what the clipboard
+// holds, and text pastes exactly as before (^V stays ^V), copied files or an image are attached.
+// A paste event (Ctrl+Shift+V, Cmd+V, the Edit menu's Paste, a middle-click on Linux) is decided
+// from its own text first: text that can't be a file manager's naming of copied files is left to
+// xterm to paste straight away. Only an event without text, or with text that might name files,
+// asks the main process, handing it the event's text: a middle-click pastes the primary
+// selection, which isn't the clipboard, so the clipboard's own text must not decide it.
 //
 // A drop of OS files is an HTML drag carrying `Files`. Dragging tiles and columns (drag.ts) uses
 // pointer events, not HTML drags, so neither ever sees the other.
 import type { Terminal } from "@xterm/xterm";
+import { mayNameFiles } from "../clipboard/paste";
 import { attachAll, typedPaths, type Attachable } from "../attach/attachments";
 import type { ClipboardApi, PastedFile, TileApi } from "../shared/api";
 
@@ -75,8 +80,8 @@ export function takeAttachments(t: AttachTarget): (e: KeyboardEvent) => boolean 
       if (last !== null) clear = setTimeout(() => show(null), NOTE_MS);
     });
   };
-  const pasted = (onText: () => void) => {
-    t.clipboard.pasted().then((p) => {
+  const pasted = (eventText: string | undefined, onText: () => void) => {
+    t.clipboard.pasted(eventText).then((p) => {
       if (p.kind === "files" || p.kind === "image") attach(p.files.map(fromPaste));
       else onText();
     }, (e: unknown) => {
@@ -85,13 +90,14 @@ export function takeAttachments(t: AttachTarget): (e: KeyboardEvent) => boolean 
     });
   };
 
-  // Ctrl+Shift+V, Cmd+V, the menu's Paste. Captured before xterm's own handler on its textarea;
-  // the text is taken now, as the event's clipboard data is gone once it is handled.
+  // Captured before xterm's own handler on its textarea, which pastes whatever text it is left. The
+  // text is taken now, as the event's clipboard data is gone once it is handled.
   t.root.addEventListener("paste", (e) => {
     const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text !== "" && !mayNameFiles(text)) return;
     e.preventDefault();
     e.stopPropagation();
-    pasted(() => {
+    pasted(text, () => {
       if (text) t.term.paste(text);
     });
   }, true);
@@ -122,7 +128,7 @@ export function takeAttachments(t: AttachTarget): (e: KeyboardEvent) => boolean 
     if (e.keyCode !== 86 || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.isComposing) return true;
     if (e.type === "keydown") {
       e.preventDefault();
-      pasted(() => t.tile.input(t.key, "\x16"));
+      pasted(undefined, () => t.tile.input(t.key, "\x16"));
     }
     return false;
   };
