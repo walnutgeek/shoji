@@ -99,6 +99,14 @@ export function isPrefix(k: KeyPress): boolean {
   return k.code === "KeyB" && k.ctrl && !k.alt && !k.shift && !k.meta;
 }
 
+/**
+ * Whether this key press opens the settings (ticket 18): Ctrl+, (Cmd+, on macOS, `mac`), with no
+ * other modifier. Not a Ctrl+B command: the renderer checks it before the prefix, as apps do.
+ */
+export function isSettingsKey(k: KeyPress, mac: boolean): boolean {
+  return k.key === "," && !k.composing && !k.alt && !k.shift && (mac ? k.meta && !k.ctrl : k.ctrl && !k.meta);
+}
+
 /** Feeds one keydown to the state machine: the next state, and what to do with the key. */
 export function press(state: KeyState, k: KeyPress): { state: KeyState; outcome: Outcome } {
   if (k.composing) return { state, outcome: { type: "pass", consume: false } };

@@ -545,7 +545,7 @@ class NewSpaceForm {
 }
 
 /** Electron prefixes errors thrown in the main process; keep only what went wrong. */
-function remoteMessage(err: Error): string {
+export function remoteMessage(err: Error): string {
   return err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 }
 

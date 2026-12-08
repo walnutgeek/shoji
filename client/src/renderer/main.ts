@@ -26,7 +26,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
+import { BINDINGS, cancel, idle, isSettingsKey, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Floors, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
@@ -45,6 +45,7 @@ import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type C
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector } from "./inspector";
 import { AgentPicker } from "./picker";
+import { SettingsDialog } from "./settings-dialog";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
 import { el, Sidebar, statusText } from "./sidebar";
@@ -1141,6 +1142,12 @@ window.addEventListener(
       e.stopImmediatePropagation();
       return agentPicker.press(k);
     }
+    // Ctrl+, (Cmd+, on macOS) opens the settings, or closes them; not while the prefix waits for its key.
+    if (!keys.armed && isSettingsKey(k, MAC)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return settingsDialog.toggle();
+    }
     const r = press(keys, k);
     keys = r.state;
     if (!r.outcome.consume) {
@@ -1338,6 +1345,25 @@ function openAgentPicker(): void {
     viewerApi.focus(null);
   }
 }
+
+// --- The settings dialog (the sidebar's gear; Ctrl+, or Cmd+, on macOS): this client's floors -----
+
+const MAC = navigator.userAgent.includes("Mac");
+
+const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HTMLElement>("[data-testid=settings-open]")!, {
+  // As for the help: the keyboard comes to this page, and goes back to the focused tile after.
+  opened() {
+    if (!help.hidden) closeHelp();
+    if (viewerKeyboard) {
+      viewerKeyboard = false;
+      viewerApi.focus(null);
+    }
+  },
+  closed() {
+    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+    if (t) giveKeyboard(t);
+  },
+});
 
 /** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */
 async function closeTile(id: string): Promise<void> {

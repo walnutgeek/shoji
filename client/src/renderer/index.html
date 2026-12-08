@@ -45,6 +45,10 @@
       #add-box .row button { flex: 1; }
       #add-box .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
       #add-box .error[hidden] { display: none; }
+      /* The footer's first line: "+ box", and the settings gear at the right (ticket 18). */
+      #add-box .foot { display: flex; align-items: center; }
+      #sidebar #add-box .gear { margin-left: auto; background: none; border: none; color: #999; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; border-radius: 3px; }
+      #sidebar #add-box .gear:hover { background: #3a3a3a; color: #fff; }
       .space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
       .space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto auto; column-gap: 6px; align-items: center; padding: 4px 6px 4px 18px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
       .space-list .space:hover { background: #2d2d2d; }
@@ -178,6 +182,23 @@
       .inspector section { border-top: 1px solid #3a3a3a; margin-top: 6px; }
       .inspector .actions { display: flex; gap: 8px; margin-top: 8px; }
       .inspector button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; cursor: pointer; }
+      /* The settings dialog (ticket 18): a small modal, like the help; a row per setting, each a number field. */
+      .settings[hidden] { display: none; }
+      .settings { position: fixed; inset: 0; z-index: 20; margin: auto; width: max-content; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
+      .settings h2 { font-size: 14px; margin: 0 0 8px; }
+      .settings .row { display: grid; grid-template-columns: 110px auto; align-items: baseline; margin: 6px 0; }
+      .settings .row .name { color: #bbb; }
+      .settings p { color: #999; margin: 8px 0 0; font-size: 12px; }
+      /* The number field (ticket 18): number, unit, ↺ reset, and an inline error on its own line. In the settings and the inspector. */
+      .number-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+      .number-field input { width: 6ch; font: inherit; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; text-align: right; }
+      .number-field input:focus { outline: none; border-color: #9cc2ff; }
+      .number-field input[aria-invalid=true] { border-color: #f48771; }
+      .number-field .unit { color: #999; min-width: 7ch; }
+      .number-field .reset { font: inherit; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; border-radius: 3px; }
+      .number-field .reset:hover { background: #3a3a3a; }
+      .number-field .reset[hidden], .number-field .field-error[hidden] { display: none; }
+      .number-field .field-error { flex-basis: 100%; color: #f48771; font-size: 12px; }
       #picker[hidden] { display: none; }
       #picker { position: fixed; inset: 0; margin: auto; width: max-content; min-width: 220px; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
       #picker h2 { font-size: 14px; margin: 0 0 8px; }
@@ -213,7 +234,10 @@
         <div class="error" data-testid="space-error" aria-live="polite" hidden></div>
       </form>
       <div id="add-box">
-        <button type="button" class="link" data-testid="add-box">+ box</button>
+        <div class="foot">
+          <button type="button" class="link" data-testid="add-box">+ box</button>
+          <button type="button" class="gear" data-testid="settings-open" title="Settings (Ctrl+,)" aria-label="Settings">&#x2699;&#xFE0E;</button>
+        </div>
         <form autocomplete="off" hidden>
           <input data-testid="add-box-input" placeholder="ssh host, or local" spellcheck="false" aria-label="Box" />
           <div class="row"><button type="button" data-testid="add-box-cancel">Cancel</button><button data-testid="add-box-submit">Add</button></div>

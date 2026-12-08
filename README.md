@@ -161,6 +161,9 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   | `Ctrl+B u` | unfold the column you folded last |
   | `Ctrl+B t` | pin or unpin the focused tile (its column auto-folds last) |
   | `Ctrl+B x` | close the focused tile |
+  | `Ctrl+,` (`Cmd+,` on macOS) | the settings |
+
+- **Settings** (the gear at the bottom of the sidebar, or `Ctrl+,`): this client's terminal floor (columns) and viewer floor (px). A change applies as you type; a value out of range is refused beside the field and the last good one stays. ↺ puts a field back to its default. Escape or a click outside closes it. They are kept in `~/.config/shoji/.settings.json`.
 
 - **Schema 3.** Opening a space writes its columns into the box's doc, which raises it to schema 3. Clients from before then show "saved by a newer Shoji" and can't write. Update every machine.
 

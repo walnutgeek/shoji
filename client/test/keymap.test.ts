@@ -1,7 +1,7 @@
 // The Ctrl+B prefix and its one-key commands: a pure state machine from key presses to
 // commands, deciding for every key whether it may reach the terminal. No DOM.
 import { describe, expect, test } from "vitest";
-import { BINDINGS, idle, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
+import { BINDINGS, idle, isSettingsKey, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
 
 const key = (k: string, mods: Partial<Omit<KeyPress, "key">> = {}): KeyPress => ({ key: k, code: mods.code ?? "", ctrl: false, alt: false, shift: false, meta: false, ...mods });
 const PREFIX = key("b", { code: "KeyB", ctrl: true });
@@ -200,5 +200,20 @@ describe("space targets", () => {
   test("with no space shown yet, next goes to the first and previous to the last", () => {
     expect(spaceTarget(ids, null, "next")).toBe("s1");
     expect(spaceTarget(ids, null, "previous")).toBe("s3");
+  });
+});
+
+describe("the settings key (ticket 18)", () => {
+  test("Ctrl+, opens the settings, and Cmd+, on macOS", () => {
+    expect(isSettingsKey(key(",", { code: "Comma", ctrl: true }), false)).toBe(true);
+    expect(isSettingsKey(key(",", { code: "Comma", meta: true }), true)).toBe(true);
+  });
+
+  test("the other platform's modifier, another modifier with it, or a bare comma, doesn't", () => {
+    expect(isSettingsKey(key(",", { code: "Comma", meta: true }), false)).toBe(false);
+    expect(isSettingsKey(key(",", { code: "Comma", ctrl: true }), true)).toBe(false);
+    expect(isSettingsKey(key(",", { code: "Comma", ctrl: true, alt: true }), false)).toBe(false);
+    expect(isSettingsKey(key(",", { code: "Comma" }), false)).toBe(false);
+    expect(isSettingsKey(key(",", { code: "Comma", ctrl: true, composing: true }), false)).toBe(false);
   });
 });
