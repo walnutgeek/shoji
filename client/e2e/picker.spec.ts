@@ -41,7 +41,7 @@ test("the new space form offers claude, pi and shell; a shell space opens one pi
   await openNewSpace(page);
   // The box's agents come with its first detection, which may land after the form opens.
   await expect(page.getByTestId("space-agent").locator("option")).toHaveText(["claude", "pi", "shell"]);
-  expect(await page.getByTestId("space-agent").inputValue()).toBe("claude");
+  await expect(page.getByTestId("space-agent")).toHaveValue("claude");
   const s = await createSpace(page, join(root, "shelly"), { agent: "shell" });
   expect(s.agent).toBe("shell");
   expect(s.tiles.map((t) => [t.type, t.pinned])).toEqual([["shell", true]]);
