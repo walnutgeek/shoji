@@ -46,7 +46,7 @@ async function addShell(): Promise<void> {
 }
 
 test("Ctrl+, opens the settings and closes them; so does Escape", async () => {
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await expect(dialog()).toBeVisible();
   await expect(dialog().getByText("Terminal floor")).toBeVisible();
   await expect(dialog().getByText("Viewer floor")).toBeVisible();
@@ -59,9 +59,9 @@ test("Ctrl+, opens the settings and closes them; so does Escape", async () => {
   for (const r of await dialog().getByTestId("field-reset").all()) await expect(r).toBeHidden();
   // The keyboard is in the first field.
   await expect(input()).toBeFocused();
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await expect(dialog()).toBeHidden();
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await expect(dialog()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog()).toBeHidden();
@@ -127,7 +127,7 @@ test("the value is still there after a restart", async () => {
   await app.close();
   ({ app, page } = await launch());
   expect(await terminalFloor()).toBe(72);
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await expect(input()).toHaveValue("72");
   await expect(terminal().getByTestId("field-reset")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -141,7 +141,7 @@ test("settings that can't be read leave the dialog shut and say why", async () =
       throw new Error("settings unreadable");
     });
   });
-  await page.keyboard.press("Control+Comma");
+  await page.keyboard.press("ControlOrMeta+Comma");
   await expect(page.getByTestId("error")).toContainText("settings unreadable");
   await expect(dialog()).toBeHidden();
   // It isn't stuck opening: the next try asks again.

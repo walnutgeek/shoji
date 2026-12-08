@@ -39,7 +39,8 @@ const selected = () => page.locator("[data-testid=agent-picker-item][data-select
 
 test("the new space form offers claude, pi and shell; a shell space opens one pinned shell tile, idle", async () => {
   await openNewSpace(page);
-  expect(await page.getByTestId("space-agent").locator("option").allTextContents()).toEqual(["claude", "pi", "shell"]);
+  // The box's agents come with its first detection, which may land after the form opens.
+  await expect(page.getByTestId("space-agent").locator("option")).toHaveText(["claude", "pi", "shell"]);
   expect(await page.getByTestId("space-agent").inputValue()).toBe("claude");
   const s = await createSpace(page, join(root, "shelly"), { agent: "shell" });
   expect(s.agent).toBe("shell");

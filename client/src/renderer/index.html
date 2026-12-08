@@ -102,7 +102,9 @@
       #new-space .row button { flex: 1; }
       #new-space .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
       #new-space .error[hidden] { display: none; }
-      #bar { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: #252526; border-bottom: 1px solid #333; }
+      /* One line whatever the window's width: a bar that wrapped would take its height from the main area. */
+      #bar { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: #252526; border-bottom: 1px solid #333; white-space: nowrap; overflow: hidden; }
+      #bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       #bar input, #bar select, #bar button { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
       #bar input { width: 24em; }
       #bar .error { color: #f48771; }

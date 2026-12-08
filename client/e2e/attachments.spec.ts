@@ -97,7 +97,7 @@ test("Ctrl+V with text on the clipboard still sends ^V, even with an image there
   await typeInto(page, shell(), "clear; stty -icanon -iexten -echo; head -c 1 | od -An -tx1; stty sane\n");
   await page.waitForTimeout(500);
   await page.keyboard.press("Control+V");
-  await expect.poll(screen).toMatch(/^ 16$/m);
+  await expect.poll(screen).toMatch(/^\s*16\s*$/m);
 });
 
 /** Makes a paste event on the shell tile's terminal carrying `text`, as a paste or a middle-click does. */
