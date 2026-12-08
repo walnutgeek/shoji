@@ -35,7 +35,7 @@ export function limitValue(r: Row, c: Column, w: Width, m: Measures): number {
 }
 
 /** What is wrong with typing `value` (null: none) as the column's limit; null when it may be set. */
-export function limitProblem(r: Row, m: Measures, colId: string, which: LimitKind, value: number | null): string | null {
+export function limitProblem(r: Row, m: Measures, colId: string, value: number | null): string | null {
   const c = r.columns.find((x) => x.id === colId);
   if (!c) return "the column is gone";
   if (value === null) return null;
@@ -49,7 +49,7 @@ export function limitProblem(r: Row, m: Measures, colId: string, which: LimitKin
  * or the problem when it is refused.
  */
 export function setLimit(r: Row, s: ClientState, screen: Screen, colId: string, which: LimitKind, value: number | null): { layout: Layout; write: EdgeWrite | null } | { problem: string } {
-  const problem = limitProblem(r, screen, colId, which, value);
+  const problem = limitProblem(r, screen, colId, value);
   if (problem) return { problem };
   const c = r.columns.find((x) => x.id === colId)!;
   const unit = hasTerminal(r, c) ? "cells" : "px";

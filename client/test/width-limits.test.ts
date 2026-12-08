@@ -60,10 +60,10 @@ describe("a typed minimum", () => {
 
   test("below this client's floor is refused, in the column's unit", () => {
     expect(setLimit(row(), state(), three(300), "c1", "min", 59)).toEqual({ problem: "the floor here is 60 cols" });
-    expect(limitProblem(row(), three(300), "c1", "min", 59)).toBe("the floor here is 60 cols");
-    expect(limitProblem(row(), three(300), "c1", "min", 61)).toBeNull();
+    expect(limitProblem(row(), three(300), "c1", 59)).toBe("the floor here is 60 cols");
+    expect(limitProblem(row(), three(300), "c1", 61)).toBeNull();
     const r: Row = { tiles: [viewer("v")], columns: [col("cv", ["v"])] };
-    expect(limitProblem(r, three(300), "cv", "min", 600)).toBe("the floor here is 640 px");
+    expect(limitProblem(r, three(300), "cv", 600)).toBe("the floor here is 640 px");
   });
 
   test("equal to the floor clears the minimum", () => {
@@ -107,7 +107,7 @@ describe("a typed maximum", () => {
 
   test("below this client's floor is refused the same way", () => {
     expect(setLimit(row(), state(), three(300), "c1", "max", 50)).toEqual({ problem: "the floor here is 60 cols" });
-    expect(limitProblem(row(), three(300), "c1", "max", null)).toBeNull();
+    expect(limitProblem(row(), three(300), "c1", null)).toBeNull();
   });
 
   test("the same as it was writes nothing", () => {

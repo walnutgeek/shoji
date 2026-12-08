@@ -1,6 +1,6 @@
 // The number field (ticket 18): a whole number typed in a form, in the settings dialog (the floors)
 // and in the column inspector (a column's width limits, ticket 19). Pure: what its text means and
-// what it shows when its value comes in; `renderer/number-field.ts` draws it and calls these.
+// how it writes a value; `renderer/number-field.ts` draws it and calls these.
 //
 // A field may let empty text mean "none" (a column's max); otherwise empty is no number. The
 // field's own rule (a range, a floor) is the caller's `validate`, run only on a number or none.
@@ -33,9 +33,4 @@ export function checkText(text: string, opts: { emptyIsNone: boolean; validate: 
 /** How a value is written in the field: none is empty. */
 export function textOf(value: number | null): string {
   return value === null ? "" : String(value);
-}
-
-/** What the field shows when its value comes in: what you are typing stays while you type; else the value. */
-export function shownText(text: string, value: number | null, typing: boolean): string {
-  return typing ? text : textOf(value);
 }

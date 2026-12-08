@@ -559,9 +559,9 @@ const inspector = new Inspector({
   },
   // As a double-click on the column's edge: shown here at once, then written.
   reset: (column) => edges.reset(column),
-  limitProblem: (column, which, value) => {
+  limitProblem: (column, value) => {
     const s = screen();
-    return space && s ? limitProblem(rowOf(space), s, column, which, value) : "nothing shown";
+    return space && s ? limitProblem(rowOf(space), s, column, value) : "nothing shown";
   },
   // As a drag of the column's edge: shown here at once, then written.
   setLimit: (column, which, value) => edges.setLimit(column, which, value),

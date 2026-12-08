@@ -1,7 +1,7 @@
 // The number field (ticket 18): what its text means, what it shows when a value comes in, and the
 // settings dialog's fields. No DOM.
 import { describe, expect, test } from "vitest";
-import { checkText, parseText, shownText, textOf } from "../src/forms/number-field";
+import { checkText, parseText, textOf } from "../src/forms/number-field";
 import { settingField, SETTING_FIELDS } from "../src/settings/form";
 import { defaultSettings, settingProblem } from "../src/settings/settings";
 
@@ -50,15 +50,10 @@ describe("checking the text against the field's own rule", () => {
   });
 });
 
-describe("what the field shows when its value comes in", () => {
-  test("the value, unless you are typing in it", () => {
-    expect(shownText("65", 70, false)).toBe("70");
-    expect(shownText("6", 70, true)).toBe("6");
-  });
-
-  test("none shows as empty", () => {
+describe("how the field writes a value", () => {
+  test("a number as it is; none as empty", () => {
+    expect(textOf(70)).toBe("70");
     expect(textOf(null)).toBe("");
-    expect(shownText("12", null, false)).toBe("");
   });
 });
 

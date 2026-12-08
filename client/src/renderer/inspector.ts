@@ -21,7 +21,7 @@ export interface InspectorDeps {
   /** The reset-widths button: clear the column's width limits in the doc. */
   reset: (column: string) => void;
   /** What is wrong with `value` (null: none) as the column's limit; null when it may be set. */
-  limitProblem: (column: string, which: LimitKind, value: number | null) => string | null;
+  limitProblem: (column: string, value: number | null) => string | null;
   /** Sets the column's limit (null: clears it) in the doc, for every client. */
   setLimit: (column: string, which: LimitKind, value: number | null) => void;
   /** A field took the keyboard (from a viewer's page, say). */
@@ -184,7 +184,7 @@ export class Inspector {
         value: l.amount,
         reset: l.set,
         emptyIsNone: which === "max",
-        validate: (v) => this.deps.limitProblem(column, which, v),
+        validate: (v) => this.deps.limitProblem(column, v),
         commit: (v) => this.deps.setLimit(column, which, v),
         onReset: () => this.deps.setLimit(column, which, null),
         resetTitle: `Clear this column's ${label}, for every client`,

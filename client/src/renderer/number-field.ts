@@ -7,7 +7,7 @@
 // on Enter or on leaving the field, and committed (`commit`) when it passes. One that doesn't shows
 // its problem beside the field and commits nothing, so the last good value stays. The value coming
 // back (`update`, after a commit or from elsewhere) never overwrites what you are typing.
-import { checkText, shownText } from "../forms/number-field";
+import { checkText, textOf } from "../forms/number-field";
 import { el, remoteMessage } from "./sidebar";
 
 /** How long after the last keystroke the text is checked and committed. */
@@ -53,7 +53,7 @@ export class NumberField {
     this.resetButton = el("button", { type: "button", class: "reset", "data-testid": "field-reset", title: opts.resetTitle ?? "Reset", "aria-label": `Reset ${opts.label}` }, "↺") as HTMLButtonElement;
     this.error = el("div", { class: "field-error", "data-testid": "field-error", "aria-live": "polite" });
     this.el = el("div", { class: "number-field", ...(opts.testid ? { "data-testid": opts.testid } : {}) }, this.input, el("span", { class: "unit", "data-testid": "field-unit" }, opts.unit), this.resetButton, this.error);
-    this.input.value = shownText("", opts.value, false);
+    this.input.value = textOf(opts.value);
     this.resetButton.hidden = !opts.reset;
     this.showProblem(null);
 
@@ -96,7 +96,7 @@ export class NumberField {
 
   private show(value: number | null): void {
     this.edited = false;
-    this.input.value = shownText(this.input.value, value, false);
+    this.input.value = textOf(value);
     this.showProblem(null);
   }
 
