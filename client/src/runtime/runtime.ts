@@ -119,6 +119,25 @@ export class NameTaken extends Error {
   }
 }
 
+/** The most `put` takes in one file: 8 MB (MiB) of raw bytes, hc's limit. */
+export const MAX_PUT_BYTES = 8 * 1024 * 1024;
+
+/** `put` was given more than `limit` bytes; nothing was sent. */
+export class TooLarge extends Error {
+  constructor(
+    readonly size: number,
+    readonly limit: number = MAX_PUT_BYTES,
+  ) {
+    super(`${size} bytes is more than the ${limit} a file can be`);
+    this.name = "TooLarge";
+  }
+}
+
+/** Where a file `put` beside a terminal landed, as the terminal's box sees it. */
+export interface Put {
+  path: string;
+}
+
 export interface ExecOptions {
   cwd?: string;
   /** Seconds before it (and all it started) is ended; a timeout is a result (`code` null), not an error. */
@@ -248,6 +267,13 @@ export interface BoxRuntime {
   remove(address: TerminalAddress): Promise<void>;
   /** A terminal's screen as text, plus `lines` of history above it; live or finished. */
   read(address: TerminalAddress, lines?: number): Promise<string>;
+  /**
+   * Write `bytes` to a file named `name` beside a live terminal, on its box, for its program to
+   * read (an attachment). It lands in a folder of the terminal's own, removed with the terminal;
+   * a taken name gets a suffix, so always use the returned path. Types nothing. More than
+   * `MAX_PUT_BYTES` throws `TooLarge`.
+   */
+  put(terminal: TerminalAddress, name: string, bytes: Uint8Array): Promise<Put>;
   /** Run one program on the box without a terminal (60 s at most by default). */
   exec(argv: string[], options?: ExecOptions): Promise<ExecResult>;
   /** The box's home directory (the hc core's `$HOME`), asked once per runtime. */

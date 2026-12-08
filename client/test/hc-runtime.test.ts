@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { Attachment, BoxEvent, BoxRuntime, Ended, Size, TerminalInfo } from "../src/runtime/runtime";
+import { MAX_PUT_BYTES, TooLarge } from "../src/runtime/runtime";
 import { findHc, scratchHc } from "./hc";
 
 const hc = findHc();
@@ -157,6 +158,29 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     await expect.poll(async () => (await box.get(t.address))?.size).toEqual({ cols: 101, rows: 33 });
     a.attachment.input("stty size\r");
     await a.waitFor(/33 101/);
+  });
+
+  test("put lands a file beside a terminal and says where; the same name again gets a path of its own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 255]);
+    const first = await box.put(t.address, "shot.png", bytes);
+    expect(first.path).toMatch(/\/shot[^/]*\.png$/);
+    expect(new Uint8Array(readFileSync(first.path))).toEqual(bytes);
+    const second = await box.put(t.address, "shot.png", new Uint8Array([7]));
+    expect(second.path).not.toBe(first.path);
+    expect(second.path).toMatch(/\.png$/);
+    expect(new Uint8Array(readFileSync(first.path))).toEqual(bytes);
+    await box.kill(t.address);
+  });
+
+  test("put of more than 8 MB rejects as TooLarge; exactly 8 MB lands", async () => {
+    const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
+    const err = await box.put(t.address, "big.bin", new Uint8Array(MAX_PUT_BYTES + 1)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TooLarge);
+    expect(err).toMatchObject({ name: "TooLarge", size: MAX_PUT_BYTES + 1, limit: MAX_PUT_BYTES });
+    expect((await box.put(t.address, "edge.bin", new Uint8Array(MAX_PUT_BYTES))).path).toMatch(/edge\.bin$/);
+    await box.kill(t.address);
   });
 
   test("output stops at 256 KiB unacknowledged and resumes once consumed", async () => {

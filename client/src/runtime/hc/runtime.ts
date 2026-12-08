@@ -15,6 +15,7 @@ import type {
   Foreground,
   LinkState,
   ProgramStatus,
+  Put,
   RunOptions,
   Size,
   SnapshotReason,
@@ -22,7 +23,7 @@ import type {
   TerminalInfo,
   WatchHandlers,
 } from "../runtime";
-import { DocConflict, NameTaken } from "../runtime";
+import { DocConflict, MAX_PUT_BYTES, NameTaken, TooLarge } from "../runtime";
 import { HcError, type HcConnection } from "./connection";
 import { grid, Kind, u32 } from "./frames";
 import type { HcLink } from "./link";
@@ -164,6 +165,20 @@ export class HcBoxRuntime implements BoxRuntime {
   async read(address: TerminalAddress, lines = 0): Promise<string> {
     const conn = await this.line.ready();
     return (await conn.call<{ text: string }>("terminal.read", { terminal: this.local(address), lines })).text;
+  }
+
+  async put(terminal: TerminalAddress, name: string, bytes: Uint8Array): Promise<Put> {
+    // Checked here too, so 11 MB of base64 never crosses the line only to be refused.
+    if (bytes.byteLength > MAX_PUT_BYTES) throw new TooLarge(bytes.byteLength);
+    const conn = await this.line.ready();
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    try {
+      return { path: (await conn.call<{ path: string }>("terminal.put", { terminal: this.local(terminal), name, data })).path };
+    } catch (e) {
+      // hc's own limit, should it ever be lower than ours: `invalid_params`, "at most 8 MB per put".
+      if (e instanceof HcError && e.kind === "invalid_params" && /at most/.test(e.message)) throw new TooLarge(bytes.byteLength);
+      throw e;
+    }
   }
 
   async exec(argv: string[], options: ExecOptions = {}): Promise<ExecResult> {
