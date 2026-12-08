@@ -566,15 +566,8 @@ const inspector = new Inspector({
   // As a drag of the column's edge: shown here at once, then written.
   setLimit: (column, which, value) => edges.setLimit(column, which, value),
   // As for the settings: the keyboard comes to this page while you type, and goes back to the focused tile after.
-  typing: () => {
-    if (!viewerKeyboard) return;
-    viewerKeyboard = false;
-    viewerApi.focus(null);
-  },
-  doneTyping: () => {
-    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-    if (t) giveKeyboard(t);
-  },
+  typing: () => keyboardToPage(),
+  doneTyping: () => keyboardToFocusedTile(),
 });
 
 /** The handles on column edges and between stacked tiles (ticket 04): drags followed live here, written to the doc once. */
@@ -737,16 +730,9 @@ const drags = new Drags({
     const row = rowOf(space);
     return { row, arrangement: arrange(row, layout, s), size: { width: s.width, height: s.height } };
   },
-  started() {
-    // Escape cancels the drag: the keyboard comes to this page from a viewer's view (taken down for its snapshot).
-    if (!viewerKeyboard) return;
-    viewerKeyboard = false;
-    viewerApi.focus(null);
-  },
-  ended() {
-    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-    if (t) giveKeyboard(t);
-  },
+  // Escape cancels the drag: the keyboard comes to this page from a viewer's view (taken down for its snapshot).
+  started: () => keyboardToPage(),
+  ended: () => keyboardToFocusedTile(),
   dropTile: (tile, drop) => userMoveTile(tile, drop),
   dropColumn: (column, index) => userMoveColumn(column, index),
 });
@@ -768,6 +754,22 @@ function giveKeyboard(t: TileUi): void {
   focusingFromCode = true;
   t.term.focus();
   focusingFromCode = false;
+}
+
+/**
+ * Brings the keyboard to this page from a viewer's view, if one has it: for something over the
+ * tiles (the help, the picker, the settings, the inspector's fields, a drag's Escape).
+ */
+function keyboardToPage(): void {
+  if (!viewerKeyboard) return;
+  viewerKeyboard = false;
+  viewerApi.focus(null);
+}
+
+/** Gives the keyboard back to the focused tile, once what took it to this page is done. */
+function keyboardToFocusedTile(): void {
+  const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+  if (t) giveKeyboard(t);
 }
 
 /**
@@ -1321,17 +1323,13 @@ function openHelp(): void {
   help.hidden = false;
   // The help is shown over the tiles: viewer views (over this page) step aside, and the keyboard comes here for Esc.
   popup(help, true);
-  if (viewerKeyboard) {
-    viewerKeyboard = false;
-    viewerApi.focus(null);
-  }
+  keyboardToPage();
 }
 
 function closeHelp(): void {
   help.hidden = true;
   popup(help, false);
-  const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-  if (t) giveKeyboard(t);
+  keyboardToFocusedTile();
 }
 
 // --- The agent picker (Ctrl+B A; `a` in a shell space): which of the box's entries the new tile runs --
@@ -1341,10 +1339,7 @@ const agentPicker = new AgentPicker(document.getElementById("picker")!, {
     if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
     newTile("agent", agent);
   },
-  closed() {
-    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-    if (t) giveKeyboard(t);
-  },
+  closed: () => keyboardToFocusedTile(),
 });
 
 /** Opens the picker over the tiles for the shown space; the keyboard comes to this page, as for the help. */
@@ -1357,10 +1352,7 @@ function openAgentPicker(): void {
   agentPicker.show(shownSpace, choices, spaceEntry(space));
   // Its claude accounts are checked again unless checked in the last minute; the rows follow.
   if (spaceBox) api.pickerOpened(spaceBox);
-  if (viewerKeyboard) {
-    viewerKeyboard = false;
-    viewerApi.focus(null);
-  }
+  keyboardToPage();
 }
 
 // --- The settings dialog (the sidebar's gear; Ctrl+, or Cmd+, on macOS): this client's floors -----
@@ -1371,15 +1363,9 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
   // As for the help: the keyboard comes to this page, and goes back to the focused tile after.
   opened() {
     if (!help.hidden) closeHelp();
-    if (viewerKeyboard) {
-      viewerKeyboard = false;
-      viewerApi.focus(null);
-    }
+    keyboardToPage();
   },
-  closed() {
-    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
-    if (t) giveKeyboard(t);
-  },
+  closed: () => keyboardToFocusedTile(),
   report,
 });
 
