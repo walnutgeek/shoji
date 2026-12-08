@@ -175,8 +175,11 @@ export class HcBoxRuntime implements BoxRuntime {
     try {
       return { path: (await conn.call<{ path: string }>("terminal.put", { terminal: this.local(terminal), name, data })).path };
     } catch (e) {
-      // hc's own limit, should it ever be lower than ours: `invalid_params`, "at most 8 MB per put".
-      if (e instanceof HcError && e.kind === "invalid_params" && /at most/.test(e.message)) throw new TooLarge(bytes.byteLength);
+      // hc's own limit, should it ever be lower than ours: `invalid_params`, "at most 8 MB per put",
+      // with the limit it names (ours when it names none).
+      if (e instanceof HcError && e.kind === "invalid_params" && /\bat most\b/i.test(e.message)) {
+        throw new TooLarge(bytes.byteLength, putLimit(e.message) ?? MAX_PUT_BYTES);
+      }
       throw e;
     }
   }
@@ -535,6 +538,18 @@ function programStatus(s: unknown): ProgramStatus | null {
 /** hc's foreground (its process group leader: `{pid, name, argv, cwd}`), as `{pid, name}`; null when unknown. */
 function foreground(f: unknown): Foreground | null {
   return isRecord(f) && typeof f.pid === "number" ? { pid: f.pid, name: String(f.name) } : null;
+}
+
+const UNIT_BYTES: Record<string, number> = { b: 1, byte: 1, bytes: 1, kb: 1024, kib: 1024, mb: 1024 * 1024, mib: 1024 * 1024 };
+
+/**
+ * The limit in hc's refusal of a too large put, in bytes (hc's MB is MiB): "at most 8 MB per put".
+ * hc's error has only its `kind` and a message, no field for the limit. Null when the message
+ * names none, or doesn't say "at most" at all (another invalid_params).
+ */
+export function putLimit(message: string): number | null {
+  const m = /\bat most\s+(\d+(?:\.\d+)?)\s*(bytes?|b|kib|kb|mib|mb)\b/i.exec(message);
+  return m ? Math.floor(Number(m[1]) * UNIT_BYTES[m[2]!.toLowerCase()]!) : null;
 }
 
 function base64Text(b64: string): string {

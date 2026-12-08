@@ -1,12 +1,27 @@
 // The runtime adapter against a real hc at the pinned version.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
+import { putLimit } from "../src/runtime/hc/runtime";
 import type { BoxEvent, BoxRuntime, Ended, Size, TerminalInfo, TerminalLink } from "../src/runtime/runtime";
 import { MAX_PUT_BYTES, TooLarge } from "../src/runtime/runtime";
 import { findHc, scratchHc } from "./hc";
 
 const hc = findHc();
 if ("missing" in hc) console.warn(`skipping hc adapter tests: ${hc.missing}`);
+
+describe("putLimit", () => {
+  test("reads the limit from hc's refusal, its MB being MiB", () => {
+    expect(putLimit("at most 8 MB per put")).toBe(MAX_PUT_BYTES);
+    expect(putLimit("at most 4 MiB per put")).toBe(4 * 1024 * 1024);
+    expect(putLimit("data: at most 512 KB")).toBe(512 * 1024);
+    expect(putLimit("At most 1000 bytes per put")).toBe(1000);
+  });
+
+  test("none when the message names no limit", () => {
+    expect(putLimit("at most one file per put")).toBeNull();
+    expect(putLimit("bad name")).toBeNull();
+  });
+});
 
 describe.skipIf("missing" in hc)("hc runtime adapter", () => {
   let scratch: ReturnType<typeof scratchHc>;
