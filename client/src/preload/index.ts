@@ -42,6 +42,7 @@ const api: ShojiApi = {
     attach: (key, size, options) => ipcRenderer.invoke("tile:attach", key, size, options),
     detach: (key) => ipcRenderer.invoke("tile:detach", key),
     read: (key) => ipcRenderer.invoke("tile:read", key),
+    put: (key, name, bytes) => ipcRenderer.invoke("tile:put", key, name, bytes),
     closeCheck: (key) => ipcRenderer.invoke("tile:close-check", key),
     close: (key, cell) => ipcRenderer.invoke("tile:close", key, cell),
     onData: (cb) => void ipcRenderer.on("tile:data", (_e, key: string, bytes: Uint8Array) => cb(key, bytes)),

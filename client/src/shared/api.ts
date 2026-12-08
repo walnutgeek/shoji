@@ -145,6 +145,14 @@ export interface LayoutApi {
   save(box: string, spaceId: string, layout: SavedLayout): void;
 }
 
+/**
+ * What came of putting a file beside a tile's terminal (an attachment): where it landed, as the
+ * tile's box sees it; or why it didn't, for the UI to say. `too-large`: more than `limit` bytes
+ * (8 MB), so nothing was sent. `gone`: the terminal finished, or its box no longer has it. Any
+ * other failure (no such tile, a viewer tile) rejects instead.
+ */
+export type PutResult = { path: string } | { error: "too-large"; size: number; limit: number } | { error: "gone" };
+
 /** Terminal tiles, by tile key (`box/tileId`). */
 export interface TileApi {
   /**
@@ -155,6 +163,11 @@ export interface TileApi {
   detach(key: string): Promise<void>;
   /** A finished terminal's last screen, as text; null when its box no longer has it. */
   read(key: string): Promise<string | null>;
+  /**
+   * Puts `bytes` in a file named `name` beside the tile's terminal, on its box, for its program to
+   * read. A taken name gets a suffix, so use the returned path. Types nothing at the cursor.
+   */
+  put(key: string, name: string, bytes: Uint8Array): Promise<PutResult>;
   /** Whether closing needs a yes first (a program other than the shell runs in it). */
   closeCheck(key: string): Promise<CloseCheck>;
   /** Ends the tile's terminal and removes the tile. `cell`: this window's, to convert its column's width limits if the column changes kind. */

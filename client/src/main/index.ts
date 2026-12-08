@@ -28,6 +28,7 @@ import { app, BrowserWindow, ipcMain, nativeImage, type WebContents } from "elec
 import { HcError } from "../runtime/hc/connection";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { AttachOptions, BoxRuntime, Size, TerminalLink } from "../runtime/runtime";
+import { TooLarge } from "../runtime/runtime";
 import type { SpaceAgent } from "../space/doc";
 import type { KindPrograms } from "../space/agents";
 import { BoxAgents } from "../space/box-agents";
@@ -36,7 +37,7 @@ import { BoxSpaces, type AgentTileOpts, type TileOpts } from "../space/spaces";
 import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
 import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
-import type { BoxLink, BoxList, BoxState } from "../shared/api";
+import type { BoxLink, BoxList, BoxState, PutResult } from "../shared/api";
 import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type SavedLayouts } from "./client-state";
 import { parseSaved, type SavedLayout } from "../layout/follow";
 import type { Cell, Column, TileDrop } from "../layout/columns";
@@ -552,6 +553,17 @@ ipcMain.handle("tile:read", async (_e, key: string) => {
     return await (await box.runtime()).read(tile.address, 1000);
   } catch (err) {
     if (gone(err)) return null;
+    throw err;
+  }
+});
+ipcMain.handle("tile:put", async (_e, key: string, name: string, bytes: Uint8Array): Promise<PutResult> => {
+  const { box, tile } = await tileOf(key);
+  try {
+    return await (await box.runtime()).put(tile.address, name, bytes);
+  } catch (err) {
+    // A rejection crosses IPC as a bare message: these two come back as results the UI can explain.
+    if (err instanceof TooLarge) return { error: "too-large", size: err.size, limit: err.limit };
+    if (gone(err)) return { error: "gone" };
     throw err;
   }
 });

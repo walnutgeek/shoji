@@ -1,8 +1,9 @@
 // Smoke test of the built client on a scratch local hc: create a space, shell tiles in a row, a
-// dropped line, finished and closed tiles, and the space restored after quitting and reopening.
+// file put beside a terminal, a dropped line, finished and closed tiles, and the space restored
+// after quitting and reopening.
 // Run `bun run build` first (`bun run test:e2e` does). Linux without a display uses Chromium's
 // headless ozone platform; CI runs under xvfb instead. The agent is a stand-in command.
-import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, relay, shortTempDir } from "../test/hc";
@@ -91,6 +92,15 @@ test("creating a space starts its agent as a pinned tile; a shell tile takes typ
   await setMainSize(app, page, mainSize.width, mainSize.height);
 });
 
+test("the renderer puts a file beside a tile's terminal and gets its path; over 8 MB comes back too-large", async () => {
+  const key = `local/${await tileOf("shell").getAttribute("data-tile-id")}`;
+  const r = await page.evaluate((key) => window.shoji.tile.put(key, "shot.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7])), key);
+  expect(r).toMatchObject({ path: expect.stringMatching(/\/shot\.png$/) });
+  expect([...readFileSync((r as { path: string }).path)]).toEqual([0x89, 0x50, 0x4e, 0x47, 7]);
+  const big = await page.evaluate((key) => window.shoji.tile.put(key, "big.bin", new Uint8Array(8 * 1024 * 1024 + 1)), key);
+  expect(big).toEqual({ error: "too-large", size: 8 * 1024 * 1024 + 1, limit: 8 * 1024 * 1024 });
+});
+
 test("a dropped line shows tiles as reconnecting, then reattaches with the screen restored", async () => {
   const shell = tileOf("shell");
   // A dropped line leaves the terminal with no viewer, and hc then resizes it to its headless
@@ -127,6 +137,9 @@ test("a shell whose program exited stays as a tile showing the exit status", asy
   await typeInto(second, "exit 7\n"); // read by the shell once it is ready, whatever its prompt
   await expect(second.getByTestId("status")).toHaveText("exited 7");
   await expect(tiles()).toHaveCount(3);
+  // Nothing to put a file beside any more.
+  const key = `local/${await second.getAttribute("data-tile-id")}`;
+  expect(await page.evaluate((key) => window.shoji.tile.put(key, "late.txt", new Uint8Array([1])), key)).toEqual({ error: "gone" });
 });
 
 test("close asks first while a program other than the shell runs, then ends the terminal", async () => {
