@@ -133,3 +133,19 @@ test("the value is still there after a restart", async () => {
   await page.keyboard.press("Escape");
   await expect(dialog()).toBeHidden();
 });
+
+test("settings that can't be read leave the dialog shut and say why", async () => {
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("settings:get");
+    ipcMain.handle("settings:get", () => {
+      throw new Error("settings unreadable");
+    });
+  });
+  await page.keyboard.press("Control+Comma");
+  await expect(page.getByTestId("error")).toContainText("settings unreadable");
+  await expect(dialog()).toBeHidden();
+  // It isn't stuck opening: the next try asks again.
+  await page.getByTestId("error").evaluate((e) => e.remove());
+  await page.getByTestId("settings-open").click();
+  await expect(page.getByTestId("error")).toContainText("settings unreadable");
+});

@@ -17,6 +17,8 @@ export interface SettingsDialogHooks {
   opened(): void;
   /** It closed: the keyboard goes back to the tiles. */
   closed(): void;
+  /** The settings couldn't be read, so it didn't open. */
+  report(e: Error): void;
 }
 
 export class SettingsDialog {
@@ -64,14 +66,22 @@ export class SettingsDialog {
     if (this.open) return;
     this.opening = true;
     this.hooks.opened();
-    void this.api.get().then((s) => {
-      if (!this.opening) return;
-      this.opening = false;
-      this.draw(s);
-      this.el.hidden = false;
-      popup(this.el, true);
-      this.fields?.values().next().value?.focus();
-    });
+    void this.api.get().then(
+      (s) => {
+        if (!this.opening) return;
+        this.opening = false;
+        this.draw(s);
+        this.el.hidden = false;
+        popup(this.el, true);
+        this.fields?.values().next().value?.focus();
+      },
+      (e: Error) => {
+        // Nothing to show: it stays shut, the keyboard goes back, and the error shows in the bar.
+        if (!this.opening) return;
+        this.close();
+        this.hooks.report(e);
+      },
+    );
   }
 
   close(): void {

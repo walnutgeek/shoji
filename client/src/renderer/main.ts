@@ -1380,6 +1380,7 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
     const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
     if (t) giveKeyboard(t);
   },
+  report,
 });
 
 /** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */
