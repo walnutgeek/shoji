@@ -155,7 +155,7 @@ export interface ExecResult {
   stderr: string;
 }
 
-/** Why an attachment ended: the program exited, the viewer detached, or the line to the box went. */
+/** Why a terminal link ended: the program exited, the viewer detached, or the line to the box went. */
 export interface Ended {
   reason: string;
   exitCode: number | null;
@@ -164,14 +164,14 @@ export interface Ended {
 export interface AttachHandlers {
   /**
    * Program output, starting with the first paint (the current screen). Call
-   * `Attachment.consumed` once the bytes are written out: output stops while
+   * `TerminalLink.consumed` once the bytes are written out: output stops while
    * too many bytes are unacknowledged.
    */
   onData(bytes: Uint8Array): void;
-  /** The attachment is over for good. Not called for a dropped line: see `onReconnecting`. */
+  /** The terminal link is over for good. Not called for a dropped line: see `onReconnecting`. */
   onEnd(ended: Ended): void;
   /**
-   * The line to the box dropped. The attachment is kept and comes back by itself once the box
+   * The line to the box dropped. The terminal link is kept and comes back by itself once the box
    * answers again; until then input is dropped. Show the tile as reconnecting, not blank.
    */
   onReconnecting?(): void;
@@ -191,7 +191,7 @@ export interface AttachOptions {
   history?: number;
 }
 
-export interface Attachment {
+export interface TerminalLink {
   readonly address: TerminalAddress;
   /** Keys and pastes, as the terminal emulator produced them. */
   input(data: string | Uint8Array): void;
@@ -260,7 +260,7 @@ export interface BoxRuntime {
   /** A terminal by address or by name; null when the box has none such. */
   get(terminal: TerminalAddress | string): Promise<TerminalInfo | null>;
   // run, get and attach called while reconnecting wait for the line; after close() they fail.
-  attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options?: AttachOptions): Promise<Attachment>;
+  attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options?: AttachOptions): Promise<TerminalLink>;
   /** End a terminal's program (hangup, then terminate, then kill); the record stays, finished. */
   kill(address: TerminalAddress): Promise<TerminalInfo>;
   /** Forget a finished terminal. */
@@ -293,6 +293,6 @@ export interface BoxRuntime {
   getDoc(name: string): Promise<Doc>;
   /** Returns the new version. */
   setDoc(name: string, value: unknown, version: number): Promise<number>;
-  /** Ends the line and every attachment (`reason: "closed"`); nothing on the box ends. */
+  /** Ends the line and every terminal link (`reason: "closed"`); nothing on the box ends. */
   close(): void;
 }

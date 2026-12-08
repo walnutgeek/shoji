@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { connectBox, type ConnectOptions } from "../src/runtime/connect";
 import { HcConnection } from "../src/runtime/hc/connection";
 import { backoffDelay } from "../src/runtime/hc/link";
-import type { Attachment, AttachOptions, BoxEvent, BoxRuntime, LinkState, Size, TerminalInfo } from "../src/runtime/runtime";
+import type { AttachOptions, BoxEvent, BoxRuntime, LinkState, Size, TerminalInfo, TerminalLink } from "../src/runtime/runtime";
 import { findHc, relay, scratchHc } from "./hc";
 
 const hc = findHc();
@@ -47,7 +47,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     expect(box.link).toBe("connected");
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watchTile(box, t.address);
-    a.attachment.input("echo before-$((40+2))\r");
+    a.terminalLink.input("echo before-$((40+2))\r");
     await a.waitFor(/before-42/);
 
     line.kill();
@@ -58,8 +58,8 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     expect(line.started()).toBe(2);
     // The first paint after reattaching repaints the screen: nothing was typed since.
     await a.waitFor(/before-42/, { after: a.reattachedAt() });
-    // And the same Attachment carries input again.
-    a.attachment.input("echo after-$((50+5))\r");
+    // And the same TerminalLink carries input again.
+    a.terminalLink.input("echo after-$((50+5))\r");
     await a.waitFor(/after-55/);
   });
 
@@ -67,9 +67,9 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     const { line, box } = await setup();
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 10 } });
     const first = await watchTile(box, t.address, { cols: 80, rows: 10 });
-    first.attachment.input("for i in $(seq 1 40); do echo row-$i; done; echo end-$((40+2))\r");
+    first.terminalLink.input("for i in $(seq 1 40); do echo row-$i; done; echo end-$((40+2))\r");
     await first.waitFor(/end-42/);
-    await first.attachment.detach();
+    await first.terminalLink.detach();
 
     const a = await watchTile(box, t.address, { cols: 80, rows: 10 }, { history: 1000 });
     await a.waitFor(/row-3\r?\n[^]*end-42/);
@@ -86,10 +86,10 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     line.setDown(true);
     line.kill();
     await expect.poll(() => box.link).toBe("reconnecting");
-    a.attachment.resize({ cols: 99, rows: 31 });
+    a.terminalLink.resize({ cols: 99, rows: 31 });
     line.setDown(false);
     await expect.poll(() => a.log).toContain("reattached");
-    a.attachment.input("stty size\r");
+    a.terminalLink.input("stty size\r");
     await a.waitFor(/31 99/);
   });
 
@@ -120,7 +120,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     const { line, box, links } = await setup({ backoff: { firstMs: 50, maxMs: 200 }, silenceMs: 800 }, { heartbeatMs: 100 });
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watchTile(box, t.address);
-    a.attachment.input("echo quiet-$((3*3))\r");
+    a.terminalLink.input("echo quiet-$((3*3))\r");
     await a.waitFor(/quiet-9/);
     // Heartbeats alone keep an idle line up past the silence limit.
     await new Promise((r) => setTimeout(r, 1200));
@@ -141,7 +141,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     await expect.poll(() => w.snapshots.length).toBe(1);
     expect(w.snapshots[0]!.why).toBe("subscribed");
     const a = await watchTile(box, t.address);
-    a.attachment.input("echo kept-$((2*21))\r");
+    a.terminalLink.input("echo kept-$((2*21))\r");
     await a.waitFor(/kept-42/);
 
     scratch.cli("server", "restart");
@@ -161,8 +161,8 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     await expect.poll(() => w.snapshots.length).toBe(1);
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watchTile(box, t.address);
-    a.attachment.resize({ cols: 90, rows: 30 });
-    a.attachment.input("exit 3\r");
+    a.terminalLink.resize({ cols: 90, rows: 30 });
+    a.terminalLink.input("exit 3\r");
     await expect.poll(() => w.events.find((e) => e.type === "finished" && e.address === t.address)).toMatchObject({ exitCode: 3 });
     expect(w.events).toContainEqual({ type: "created", terminal: expect.objectContaining({ address: t.address }) });
     expect(w.events).toContainEqual({ type: "size", address: t.address, size: { cols: 90, rows: 30 } });
@@ -240,11 +240,11 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
     let text = "";
     let reattachedAt = 0;
     const state = { log: [] as string[], ended: null as { reason: string } | null };
-    let attachment!: Attachment;
-    attachment = await box.attach(address, size, {
+    let terminalLink!: TerminalLink;
+    terminalLink = await box.attach(address, size, {
       onData(b) {
         text += dec.decode(b, { stream: true });
-        attachment?.consumed(b.byteLength);
+        terminalLink?.consumed(b.byteLength);
       },
       onEnd: (e) => (state.ended = e),
       onReconnecting: () => state.log.push("reconnecting"),
@@ -254,7 +254,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter: dropped connections", () =
       },
     }, options);
     return {
-      attachment,
+      terminalLink,
       get log() {
         return state.log;
       },

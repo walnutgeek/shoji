@@ -1,10 +1,9 @@
 // BoxRuntime over hc. hc's own addresses (`t7`) gain the box prefix (`box/t7`) on the way out
 // and lose it on the way in; nothing hc-shaped leaves this file.
-// Attachments and watchers outlive a dropped line: after the link reconnects, each attachment is
-// attached again (`resumed`, so hc's first paint restores its screen) and each watcher
+// Terminal links and watchers outlive a dropped line: after the link reconnects, each terminal
+// link is attached again (`resumed`, so hc's first paint restores its screen) and each watcher
 // resubscribes and gets a fresh snapshot.
 import type {
-  Attachment,
   AttachHandlers,
   AttachOptions,
   BoxEvent,
@@ -21,6 +20,7 @@ import type {
   SnapshotReason,
   TerminalAddress,
   TerminalInfo,
+  TerminalLink,
   WatchHandlers,
 } from "../runtime";
 import { DocConflict, MAX_PUT_BYTES, NameTaken, TooLarge } from "../runtime";
@@ -57,7 +57,7 @@ const DETACH_TIMEOUT_MS = 5_000;
 const MAX_EVENT_LINE = 8 << 20;
 
 export class HcBoxRuntime implements BoxRuntime {
-  private attachments = new Set<LiveAttachment>();
+  private terminalLinks = new Set<LiveTerminalLink>();
   private watchers = new Set<Watcher>();
   /** The box's `$SHELL` (the hc core's), or null when unset or not an absolute path: asked once (again only after a failed ask). */
   private readonly shell = retryableOnce(async () => {
@@ -81,16 +81,16 @@ export class HcBoxRuntime implements BoxRuntime {
     // An event subscription of our own, so hc's heartbeats keep the silence watchdog fed.
     if (line.conn) this.keepalive(line.conn);
     line.onState((s) => {
-      if (s === "reconnecting") for (const a of this.attachments) a.suspend();
+      if (s === "reconnecting") for (const a of this.terminalLinks) a.suspend();
       if (s === "closed") {
-        for (const a of [...this.attachments]) a.end({ reason: "closed" });
+        for (const a of [...this.terminalLinks]) a.end({ reason: "closed" });
         for (const w of this.watchers) w.stop();
       }
     });
     line.onUp((conn) => {
       this.keepalive(conn);
       for (const w of this.watchers) void w.subscribe(conn, "reconnected");
-      for (const a of this.attachments) void a.reattach(conn);
+      for (const a of this.terminalLinks) void a.reattach(conn);
     });
   }
 
@@ -144,11 +144,11 @@ export class HcBoxRuntime implements BoxRuntime {
     }
   }
 
-  async attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options: AttachOptions = {}): Promise<Attachment> {
+  async attach(address: TerminalAddress, size: Size, handlers: AttachHandlers, options: AttachOptions = {}): Promise<TerminalLink> {
     const conn = await this.line.ready();
-    const a = new LiveAttachment(this, address, size, handlers, () => this.attachments.delete(a), options.history ?? 0);
+    const a = new LiveTerminalLink(this, address, size, handlers, () => this.terminalLinks.delete(a), options.history ?? 0);
     await a.open(conn, false);
-    this.attachments.add(a);
+    this.terminalLinks.add(a);
     return a;
   }
 
@@ -264,8 +264,8 @@ export class HcBoxRuntime implements BoxRuntime {
   }
 }
 
-/** A tile's attachment, kept across drops of the line. */
-class LiveAttachment implements Attachment {
+/** A tile's terminal link, kept across drops of the line. */
+class LiveTerminalLink implements TerminalLink {
   private conn!: HcConnection;
   private channel = -1;
   private ended = false;
@@ -293,7 +293,7 @@ class LiveAttachment implements Attachment {
         this.handlers.onData(bytes);
       },
       onClose: (reason) => {
-        // A dropped line suspends instead (see suspend); hc's own CLOSE ends the attachment.
+        // A dropped line suspends instead (see suspend); hc's own CLOSE ends the terminal link.
         if (reason.reason === "connection_lost") return;
         this.end(reason);
       },

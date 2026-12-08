@@ -47,7 +47,7 @@ const entry = (project: string, p: Page = page) => p.locator("[data-testid=space
 const selected = (p: Page = page) => p.locator("[data-testid=space][data-selected=true]");
 const state = (p: Page = page): Promise<SpaceView[]> => spaces(p);
 const spaceOf = async (project: string) => (await state()).find((s) => s.project === project)!;
-/** Tile ids the window's main process holds an attachment for. */
+/** Tile ids the window's main process holds a terminal link for. */
 const attached = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached().sort());
 const sizeOf = async (address: string) => (await rt.get(address))?.size;
 

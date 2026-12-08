@@ -3,7 +3,7 @@
 // columns, and spines for folded and auto-folded ones in their place. Each live tile is an
 // xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows its last
 // screen and exit status. Only the shown space's tiles and those of the space used just before it
-// stay attached (`src/space/attachment.ts`). The engine's state (folds, focus, use, badges) is this
+// stay attached (`src/space/attached-spaces.ts`). The engine's state (folds, focus, use, badges) is this
 // client's own, by column id (saved per box through `window.shoji.layout`, never in the shared
 // doc); only your own input events here count as use. How the state follows the row, arrivals
 // included, is `src/layout/follow.ts`.
@@ -30,7 +30,7 @@ import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
-import { attachedSpaces } from "../space/attachment";
+import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { columnIdFor, spaceEntry, spaceName } from "../space/doc";
@@ -116,7 +116,7 @@ let shownSpace: string | null = null;
 let chosenSpace: string | null = null;
 /** The shown space as last told to main, which keeps it for the next start. */
 let reportedShown: string | null = null;
-/** Spaces (keys) shown in this window, most recent first: the attachment policy keeps the one before the shown one attached. */
+/** Spaces (keys) shown in this window, most recent first: the attached-spaces policy keeps the one before the shown one attached. */
 let recentSpaces: string[] = [];
 /** A terminal's scrollback in a tile, and the history hc paints first when a tile attaches. */
 const SCROLLBACK = 10_000;

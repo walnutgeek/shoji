@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
-import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
+import type { BoxRuntime, TerminalLink } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
 import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, spineOf, spineName } from "./app";
@@ -24,7 +24,7 @@ let dir: string;
 let root: string;
 let rt: BoxRuntime;
 let hcPath: string;
-const lines = new Map<string, Attachment>();
+const lines = new Map<string, TerminalLink>();
 
 test.beforeAll(async () => {
   hcPath = (hc as { path: string }).path;

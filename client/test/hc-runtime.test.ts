@@ -1,7 +1,7 @@
 // The runtime adapter against a real hc at the pinned version.
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
-import type { Attachment, BoxEvent, BoxRuntime, Ended, Size, TerminalInfo } from "../src/runtime/runtime";
+import type { BoxEvent, BoxRuntime, Ended, Size, TerminalInfo, TerminalLink } from "../src/runtime/runtime";
 import { MAX_PUT_BYTES, TooLarge } from "../src/runtime/runtime";
 import { findHc, scratchHc } from "./hc";
 
@@ -77,16 +77,16 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     expect((await box.get(t.address))?.status).toEqual({ state: "working", app: "claude-code", kind: null, message: null });
 
     const a = await watch(t.address);
-    a.attachment.input(`\\033]7501;state=blocked:kind=permission:app=claude-code:msg=${msg}\\033\\\\\r`);
+    a.terminalLink.input(`\\033]7501;state=blocked:kind=permission:app=claude-code:msg=${msg}\\033\\\\\r`);
     await expect.poll(() => mine().length).toBe(2);
     expect(mine()[1]).toMatchObject({ status: { state: "blocked", kind: "permission", message: "approve Bash: ls" } });
-    a.attachment.input("\\033]7501;state=clear\\033\\\\\r");
+    a.terminalLink.input("\\033]7501;state=clear\\033\\\\\r");
     await expect.poll(() => mine().length).toBe(3);
     expect(mine()[2]).toMatchObject({ status: null });
     stop();
 
     // A fresh snapshot carries the status too (as after a reconnect or `missed`).
-    a.attachment.input("\\033]7501;state=done:app=claude-code\\033\\\\\r");
+    a.terminalLink.input("\\033]7501;state=done:app=claude-code\\033\\\\\r");
     await expect.poll(async () => (await box.get(t.address))?.status?.state).toBe("done");
     const fresh: TerminalInfo[][] = [];
     const stop2 = box.watch({ onSnapshot: (ts) => fresh.push(ts), onEvent: () => {} });
@@ -122,9 +122,9 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
   test("attach paints the current screen first, then carries input and output", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address);
-    a.attachment.input("echo one-$((40+2))\r");
+    a.terminalLink.input("echo one-$((40+2))\r");
     await a.waitFor(/one-42/);
-    await a.attachment.detach();
+    await a.terminalLink.detach();
     expect((await a.ended).reason).toBe("detached");
 
     const again = await watch(t.address);
@@ -134,14 +134,14 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
   test("attach with history paints the scrolled-off lines before the screen; without it, only the screen", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 10 } });
     const a = await watch(t.address, { size: { cols: 80, rows: 10 } });
-    a.attachment.input("for i in $(seq 1 60); do echo row-$i; done; echo end-$((40+2))\r");
+    a.terminalLink.input("for i in $(seq 1 60); do echo row-$i; done; echo end-$((40+2))\r");
     await a.waitFor(/end-42/);
-    await a.attachment.detach();
+    await a.terminalLink.detach();
 
     const plain = await watch(t.address, { size: { cols: 80, rows: 10 } });
     await plain.waitFor(/end-42/);
     expect(plain.text()).not.toMatch(/row-5\r?\n/);
-    await plain.attachment.detach();
+    await plain.terminalLink.detach();
 
     const full = await watch(t.address, { size: { cols: 80, rows: 10 }, history: 1000 });
     await full.waitFor(/end-42/);
@@ -154,9 +154,9 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
   test("resize sets the program's terminal size", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address);
-    a.attachment.resize({ cols: 101, rows: 33 });
+    a.terminalLink.resize({ cols: 101, rows: 33 });
     await expect.poll(async () => (await box.get(t.address))?.size).toEqual({ cols: 101, rows: 33 });
-    a.attachment.input("stty size\r");
+    a.terminalLink.input("stty size\r");
     await a.waitFor(/33 101/);
   });
 
@@ -186,10 +186,10 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
   test("output stops at 256 KiB unacknowledged and resumes once consumed", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address, { autoConsume: false });
-    a.attachment.consumed(a.received()); // the first paint
+    a.terminalLink.consumed(a.received()); // the first paint
     const mark = a.received();
     // About 1 MiB of output, then a marker.
-    a.attachment.input("yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz | head -c 1048576; echo; echo done-$((1+1))\r");
+    a.terminalLink.input("yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz | head -c 1048576; echo; echo done-$((1+1))\r");
     await new Promise((r) => setTimeout(r, 1500));
     const held = a.received() - mark;
     expect(held).toBeGreaterThan(200 * 1024);
@@ -206,16 +206,16 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     let text = "";
     const dec = new TextDecoder();
     const waiters: (() => void)[] = [];
-    let attachment!: Attachment;
+    let terminalLink!: TerminalLink;
     let ended!: (e: Ended) => void;
     const endedP = new Promise<Ended>((r) => (ended = r));
     const ack = () => {
-      if (attachment && bytes > acked) {
-        attachment.consumed(bytes - acked);
+      if (terminalLink && bytes > acked) {
+        terminalLink.consumed(bytes - acked);
         acked = bytes;
       }
     };
-    attachment = await box.attach(address, opts.size ?? { cols: 80, rows: 24 }, {
+    terminalLink = await box.attach(address, opts.size ?? { cols: 80, rows: 24 }, {
       onData(b) {
         bytes += b.byteLength;
         text = (text + dec.decode(b, { stream: true })).slice(-64 * 1024);
@@ -226,7 +226,7 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     }, opts.history === undefined ? undefined : { history: opts.history });
     if (auto) ack();
     return {
-      attachment,
+      terminalLink,
       ended: endedP,
       received: () => bytes,
       text: () => text,

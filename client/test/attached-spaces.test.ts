@@ -1,6 +1,6 @@
 // Which spaces keep their terminals attached as you switch between them: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { attachedSpaces, KEEP_PREVIOUS_SPACES } from "../src/space/attachment";
+import { attachedSpaces, KEEP_PREVIOUS_SPACES } from "../src/space/attached-spaces";
 
 describe("attached spaces", () => {
   const all = ["a", "b", "c"];

@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, nativeImage, type WebContents } from "electron";
 import { HcError } from "../runtime/hc/connection";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
-import type { Attachment, AttachOptions, BoxRuntime, Size } from "../runtime/runtime";
+import type { AttachOptions, BoxRuntime, Size, TerminalLink } from "../runtime/runtime";
 import type { SpaceAgent } from "../space/doc";
 import type { KindPrograms } from "../space/agents";
 import { BoxAgents } from "../space/box-agents";
@@ -258,7 +258,7 @@ function listChanged(): void {
 }
 
 /** Attached terminal tiles, by tile key (`box/tileId`). */
-const attachments = new Map<string, Attachment>();
+const terminalLinks = new Map<string, TerminalLink>();
 const watchers = new Set<WebContents>();
 /** Each window's viewer tiles (`WebContentsView`s, by tile key), by the window's renderer. */
 const viewers = new Map<WebContents, Viewers>();
@@ -269,9 +269,9 @@ const byTileId = <T>(o: Record<string, T>) => Object.fromEntries(Object.entries(
 Object.assign(globalThis as object, {
   shojiViewers: () => byTileId(Object.assign({}, ...[...viewers.values()].map((v) => v.info()))),
   shojiViewerContents: (tileId: string) => [...viewers.values()].map((v) => v.contents(tileId.includes("/") ? tileId : (v.tiles().find((k) => splitRef(k).id === tileId) ?? ""))).find(Boolean),
-  // Which tiles this window holds an attachment for.
-  shojiAttached: () => [...attachments.keys()].map((k) => splitRef(k).id),
-  shojiAttachedKeys: () => [...attachments.keys()],
+  // Which tiles this window holds a terminal link for.
+  shojiAttached: () => [...terminalLinks.keys()].map((k) => splitRef(k).id),
+  shojiAttachedKeys: () => [...terminalLinks.keys()],
   // Which boxes' gateway feeds are being read (ticket 22).
   shojiFeeds: () => Object.fromEntries([...boxes.values()].map((b) => [b.name, b.feedUp])),
 });
@@ -372,9 +372,9 @@ ipcMain.handle("boxes:remove", async (_e, name: string) => {
   const b = boxes.get(name);
   if (!b) return;
   boxes.delete(name);
-  for (const [key, a] of [...attachments]) {
+  for (const [key, a] of [...terminalLinks]) {
     if (splitRef(key).box !== name) continue;
-    attachments.delete(key);
+    terminalLinks.delete(key);
     void a.detach().catch(() => {});
   }
   b.close();
@@ -456,8 +456,8 @@ ipcMain.handle("spaces:remove", async (_e, box: string, spaceId: string) => {
   const space = s.spaces().find((x) => x.id === spaceId);
   for (const t of space?.tiles ?? []) {
     const key = refKey(box, t.id);
-    const a = attachments.get(key);
-    attachments.delete(key);
+    const a = terminalLinks.get(key);
+    terminalLinks.delete(key);
     await a?.detach();
   }
   await s.removeSpace(spaceId);
@@ -513,17 +513,17 @@ function gone(e: unknown): boolean {
 ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: AttachOptions) => {
   const { box, tile } = await tileOf(key);
   const rt = await box.runtime();
-  await attachments.get(key)?.detach();
+  await terminalLinks.get(key)?.detach();
   const sender = e.sender;
   const send = (channel: string, ...args: unknown[]) => {
     if (!sender.isDestroyed()) sender.send(channel, key, ...args);
   };
-  let a: Attachment;
+  let a: TerminalLink;
   try {
     a = await rt.attach(tile.address, size, {
       onData: (bytes) => send("tile:data", bytes),
       onEnd: (ended) => {
-        if (attachments.get(key) === a) attachments.delete(key);
+        if (terminalLinks.get(key) === a) terminalLinks.delete(key);
         send("tile:end", ended);
       },
       // A dropped line: the tile shows "reconnecting" until hc's first paint comes back.
@@ -538,12 +538,12 @@ ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: Attac
     await a.detach();
     return false;
   }
-  attachments.set(key, a);
+  terminalLinks.set(key, a);
   return true;
 });
 ipcMain.handle("tile:detach", async (_e, key: string) => {
-  const a = attachments.get(key);
-  attachments.delete(key);
+  const a = terminalLinks.get(key);
+  terminalLinks.delete(key);
   await a?.detach();
 });
 ipcMain.handle("tile:read", async (_e, key: string) => {
@@ -560,15 +560,15 @@ ipcMain.handle("tile:close-check", async (_e, key: string) => {
   return (await spacesOf(box)).closeCheck(id);
 });
 ipcMain.handle("tile:close", async (_e, key: string, cell?: Cell) => {
-  const a = attachments.get(key);
-  attachments.delete(key);
+  const a = terminalLinks.get(key);
+  terminalLinks.delete(key);
   await a?.detach();
   const { box, id } = splitRef(key);
   await (await spacesOf(box)).closeTile(id, { cell });
 });
-ipcMain.on("tile:input", (_e, key: string, data: string) => attachments.get(key)?.input(data));
-ipcMain.on("tile:resize", (_e, key: string, size: Size) => attachments.get(key)?.resize(size));
-ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => attachments.get(key)?.consumed(bytes));
+ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(key)?.input(data));
+ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
+ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
 
 void app.whenReady().then(() => {

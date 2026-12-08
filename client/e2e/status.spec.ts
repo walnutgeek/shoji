@@ -6,7 +6,7 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
-import type { Attachment, BoxRuntime } from "../src/runtime/runtime";
+import type { BoxRuntime, TerminalLink } from "../src/runtime/runtime";
 import { findHc, shortTempDir } from "../test/hc";
 import { launchApp, minimums, row, zoomToFit, setMainSize, createSpace, prefix, stopHc, appHcEnv, spaces, tile, spineName } from "./app";
 
@@ -26,7 +26,7 @@ let page: Page;
 let dir: string;
 let root: string;
 let rt: BoxRuntime;
-const lines = new Map<string, Attachment>();
+const lines = new Map<string, TerminalLink>();
 
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-stat-");

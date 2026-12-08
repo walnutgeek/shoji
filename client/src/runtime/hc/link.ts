@@ -1,7 +1,7 @@
 // The line to one box's hc, kept up: when a connection ends (killed ssh, a silent line, a core
 // restart), or the first one can't be made (offline at startup), open a new one with backoff, 1 s
 // doubling up to 10 s, the way step 1's Tunnel does. Whoever uses the line (re-)establishes its own
-// state (subscriptions, attachments) in `onUp`.
+// state (subscriptions, terminal links) in `onUp`.
 import type { LinkState } from "../runtime";
 import { HcConnection, HcError } from "./connection";
 import type { Transport } from "./transport";
