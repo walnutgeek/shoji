@@ -51,7 +51,7 @@ test("Ctrl+, opens the settings and closes them; so does Escape", async () => {
   await expect(dialog().getByText("Terminal floor")).toBeVisible();
   await expect(dialog().getByText("Viewer floor")).toBeVisible();
   await expect(input()).toHaveValue("60");
-  await expect(terminal().getByTestId("field-unit")).toHaveText("columns");
+  await expect(terminal().getByTestId("field-unit")).toHaveText("cols");
   await expect(dialog().getByTestId("setting-floor.viewer").getByTestId("field-input")).toHaveValue("640");
   await expect(dialog().getByTestId("setting-floor.viewer").getByTestId("field-unit")).toHaveText("px");
   // At the defaults, no ↺.
@@ -107,7 +107,7 @@ test("a value out of range shows its problem and changes nothing", async () => {
   await input().fill("65");
   await expect.poll(terminalFloor).toBe(65);
   await input().fill("20");
-  await expect(terminal().getByTestId("field-error")).toHaveText("40 to 200 columns");  await expect(input()).toHaveAttribute("aria-invalid", "true");
+  await expect(terminal().getByTestId("field-error")).toHaveText("40 to 200 cols");  await expect(input()).toHaveAttribute("aria-invalid", "true");
   await input().fill("abc");
   await expect(terminal().getByTestId("field-error")).toHaveText("a whole number");
   await input().press("Enter");

@@ -29,6 +29,12 @@ export interface LayoutTile {
 
 /** What a width limit is counted in: columns of cells when its column has a terminal, CSS px when it holds only viewers. */
 export type WidthUnit = "cells" | "px";
+/** The same, as you read it in a form or the inspector: `cols` for columns of cells (the doc keeps `cells`). */
+export type ShownUnit = "cols" | "px";
+
+export function shownUnit(u: WidthUnit): ShownUnit {
+  return u === "cells" ? "cols" : "px";
+}
 /**
  * A column's width minimum or maximum, as set by dragging its edge: the tile's content width
  * (chrome is added when it is converted to px). Stored in the doc as it is here.

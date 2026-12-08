@@ -6,7 +6,7 @@ import { defaultSettings, floorsOf, isSettingKey, parseSettings, serializeSettin
 
 describe("the settings and their ranges", () => {
   test("the floors: terminal 60 columns (40 to 200), viewer 640 px (320 to 2000)", () => {
-    expect(SETTINGS["floor.terminal"]).toMatchObject({ default: 60, min: 40, max: 200, unit: "columns" });
+    expect(SETTINGS["floor.terminal"]).toMatchObject({ default: 60, min: 40, max: 200, unit: "cols" });
     expect(SETTINGS["floor.viewer"]).toMatchObject({ default: 640, min: 320, max: 2000, unit: "px" });
   });
 
@@ -69,8 +69,8 @@ describe("changing one setting", () => {
 
   test("what is wrong with a value, for a settings form: null when it is fine", () => {
     expect(settingProblem("floor.terminal", 80)).toBeNull();
-    expect(settingProblem("floor.terminal", 39)).toBe("40 to 200 columns");
-    expect(settingProblem("floor.terminal", 72.5)).toBe("a whole number, 40 to 200 columns");
+    expect(settingProblem("floor.terminal", 39)).toBe("40 to 200 cols");
+    expect(settingProblem("floor.terminal", 72.5)).toBe("a whole number, 40 to 200 cols");
     expect(settingProblem("floor.viewer", 2001)).toBe("320 to 2000 px");
     expect(settingProblem("floor.viewer", "640")).toBe("a whole number, 320 to 2000 px");
     expect(settingProblem("floor.nope", 1)).toBe("no such setting");
@@ -78,7 +78,7 @@ describe("changing one setting", () => {
 
   test("a bad key or value is refused, and nothing changes", () => {
     const s = defaultSettings();
-    expect(() => withSetting(s, "floor.terminal", 500)).toThrow("40 to 200 columns");
+    expect(() => withSetting(s, "floor.terminal", 500)).toThrow("40 to 200 cols");
     expect(() => withSetting(s, "floor.nope" as never, 60)).toThrow("no such setting");
     expect(s).toEqual(defaultSettings());
   });

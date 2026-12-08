@@ -35,7 +35,7 @@ describe("checking the text against the field's own rule", () => {
   });
 
   test("a value out of range is refused with the rule's words", () => {
-    expect(checkText("20", { emptyIsNone: false, validate: floor })).toEqual({ problem: "40 to 200 columns" });
+    expect(checkText("20", { emptyIsNone: false, validate: floor })).toEqual({ problem: "40 to 200 cols" });
   });
 
   test("text that is no number is refused before the rule sees it", () => {
@@ -66,7 +66,7 @@ describe("the settings dialog's fields", () => {
   test("two floors, labelled, in their units", () => {
     expect(SETTING_FIELDS.map((f) => f.label)).toEqual(["Terminal floor", "Viewer floor"]);
     const s = defaultSettings();
-    expect(settingField(s, "floor.terminal")).toEqual({ value: 60, unit: "columns", reset: false });
+    expect(settingField(s, "floor.terminal")).toEqual({ value: 60, unit: "cols", reset: false });
     expect(settingField(s, "floor.viewer")).toEqual({ value: 640, unit: "px", reset: false });
   });
 

@@ -8,7 +8,7 @@
 // and a minimum equal to the floor clears it (the floor is what an unset minimum means). Unlike a
 // drag, which never folds anything, a minimum that doesn't fit is allowed: the other columns
 // auto-fold to make room.
-import { columnOf, floorPx, hasTerminal, isSpine, lastUsedIn, sameWidth, settle, toWidth, widthPx, type ClientState, type Column, type Layout, type Measures, type Row, type Screen, type Width } from "./columns";
+import { columnOf, floorPx, hasTerminal, isSpine, lastUsedIn, sameWidth, settle, shownUnit, toWidth, widthPx, type ClientState, type Column, type Layout, type Measures, type Row, type Screen, type ShownUnit, type Width } from "./columns";
 import type { EdgeWrite } from "./edges";
 
 /** Which limit: the column's minimum or its maximum. */
@@ -17,13 +17,13 @@ export type LimitKind = "min" | "max";
 /** A limit's number in the column's unit, as the inspector writes it: `cols` (of cells) or `px`. */
 export interface LimitValue {
   value: number;
-  unit: "cols" | "px";
+  unit: ShownUnit;
 }
 
 /** A column's floor in its unit: rounded up to whole cells, so a value at it is never below it. */
 export function floorValue(r: Row, c: Column, m: Measures): LimitValue {
   const w = toWidth(floorPx(r, c, m), hasTerminal(r, c), m.cell, Math.ceil);
-  return { value: w.value, unit: w.unit === "cells" ? "cols" : "px" };
+  return { value: w.value, unit: shownUnit(w.unit) };
 }
 
 /** A stored limit in the column's unit now (one stored before the column changed kind is converted). */

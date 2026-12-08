@@ -5,6 +5,7 @@
 //
 // Any field that is missing, malformed or out of range reads as its default, and only values that
 // differ from their default are written, so a default changed later reaches everyone who left it.
+import type { ShownUnit } from "../layout/columns";
 import { FLOOR, type Floors } from "../layout/limits";
 
 /** One setting: its default and the range it may be set in (whole numbers only), and what it counts. */
@@ -12,13 +13,13 @@ export interface SettingSpec {
   default: number;
   min: number;
   max: number;
-  unit: "columns" | "px";
+  unit: ShownUnit;
 }
 
 /** Every setting, by key. */
 export const SETTINGS = {
   /** The terminal floor, in columns of cells. */
-  "floor.terminal": { default: FLOOR.terminal, min: 40, max: 200, unit: "columns" },
+  "floor.terminal": { default: FLOOR.terminal, min: 40, max: 200, unit: "cols" },
   /** The viewer floor, in CSS px. */
   "floor.viewer": { default: FLOOR.viewer, min: 320, max: 2000, unit: "px" },
 } as const satisfies Record<string, SettingSpec>;

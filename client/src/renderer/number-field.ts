@@ -16,7 +16,7 @@ const SETTLE_MS = 300;
 export interface NumberFieldOptions {
   /** What the field is called (its accessible name; the caller draws any visible label). */
   label: string;
-  /** What the number counts, shown after it ("columns", "px"). */
+  /** What the number counts, shown after it ("cols", "px"). */
   unit: string;
   /** The value now; null for none (shown empty). */
   value: number | null;

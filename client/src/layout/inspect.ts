@@ -3,7 +3,7 @@
 // minimum and maximum with where each comes from, and its place in the auto-fold order; then each
 // tile's address, type, size now, height share, pinned and who started it. Pure, from the row,
 // this client's state and the screen, so the popover (`renderer/inspector.ts`) only draws it.
-import { arrange, floorPx, foldRank, hasTerminal, isSpine, toWidth, widthPx, type ClientState, type Row, type Screen, type Width } from "./columns";
+import { arrange, floorPx, foldRank, hasTerminal, isSpine, toWidth, widthPx, type ClientState, type Row, type Screen, type ShownUnit, type Width } from "./columns";
 import { SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 import type { SpaceView } from "../shared/api";
 import { spineLabel } from "../space/label";
@@ -61,7 +61,7 @@ export interface Inspection {
   pinned: string;
   width: string;
   /** What the limits are counted in: columns of cells with a terminal, else px. */
-  unit: "cols" | "px";
+  unit: ShownUnit;
   min: Limit;
   max: Limit;
   /** Its place in the auto-fold order: `folds 2nd if the window shrinks`. */
