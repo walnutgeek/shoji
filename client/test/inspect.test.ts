@@ -3,17 +3,17 @@
 import { describe, expect, test } from "vitest";
 import { emptyState, type ClientState, type Column, type LayoutTile, type Row, type Screen } from "../src/layout/columns";
 import { inspect, ordinal, type TileFacts } from "../src/layout/inspect";
-import { GAP_PX, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
-const T = 80 * cell.width + TERMINAL_CHROME.x;
+const T = 60 * cell.width + TERMINAL_CHROME.x;
 const V = 640 + VIEWER_CHROME.x;
 const agent = (id: string, pinned = false): LayoutTile => ({ id, type: "agent", pinned });
 const shell = (id: string, pinned = false): LayoutTile => ({ id, type: "shell", pinned });
 const viewer = (id: string): LayoutTile => ({ id, type: "viewer", pinned: false });
 const col = (id: string, tiles: string[], extra: Partial<Column> = {}): Column => ({ id, tiles, heights: tiles.map(() => 1 / tiles.length), min: null, max: null, ...extra });
 const state = (s: Partial<ClientState> = {}): ClientState => ({ ...emptyState(), ...s });
-const screen = (width: number, height = 800): Screen => ({ width, height, cell });
+const screen = (width: number, height = 800): Screen => ({ width, height, cell, floors: FLOOR });
 const facts = (extra: Record<string, Partial<TileFacts>> = {}) => (id: string): TileFacts => ({ address: `box/t-${id}`, parent: null, parentName: null, ...extra[id] });
 
 /** Four shell columns ca..cd, focus on a. */
@@ -38,14 +38,14 @@ describe("the column", () => {
   test("width now: cells and px for a terminal column, px for a viewer-only one, spine for a spine", () => {
     const r: Row = { tiles: [shell("a"), viewer("v")], columns: [col("ca", ["a"]), col("cv", ["v"])] };
     const s = screen(T + V + GAP_PX);
-    expect(inspect(r, state({ focus: "a" }), s, "ca", facts())!.width).toBe(`80 cols (${T} px)`);
+    expect(inspect(r, state({ focus: "a" }), s, "ca", facts())!.width).toBe(`60 cols (${T} px)`);
     expect(inspect(r, state({ focus: "a" }), s, "cv", facts())!.width).toBe(`${V} px`);
     expect(inspect(r, state({ focus: "a", folded: ["cv"] }), s, "cv", facts())!.width).toBe(`spine (${SPINE_PX} px)`);
   });
 
   test("minimum and maximum, each with where it comes from", () => {
     const plain = inspect(four(), state({ focus: "a" }), wide, "ca", facts())!;
-    expect(plain.min).toEqual({ value: "80 cols", source: "type floor" });
+    expect(plain.min).toEqual({ value: "60 cols", source: "type floor" });
     expect(plain.max).toEqual({ value: "none", source: "none" });
     const r: Row = { tiles: [shell("a"), viewer("v")], columns: [col("ca", ["a"], { min: { value: 100, unit: "cells" }, max: { value: 120, unit: "cells" } }), col("cv", ["v"], { max: { value: 900, unit: "px" } })] };
     const s = screen(2000);
@@ -58,8 +58,20 @@ describe("the column", () => {
   });
 
   test("a minimum set below the floor (a column that gained a bigger floor) reads as the floor", () => {
-    const r: Row = { tiles: [shell("a")], columns: [col("ca", ["a"], { min: { value: 60, unit: "cells" } })] };
-    expect(inspect(r, state({ focus: "a" }), wide, "ca", facts())!.min).toEqual({ value: "80 cols", source: "type floor" });
+    const r: Row = { tiles: [shell("a")], columns: [col("ca", ["a"], { min: { value: 50, unit: "cells" } })] };
+    expect(inspect(r, state({ focus: "a" }), wide, "ca", facts())!.min).toEqual({ value: "60 cols", source: "type floor" });
+  });
+
+  test("the floors are this client's: other floors show as the type floor, and a minimum below them comes back when they are lowered", () => {
+    const floors = { terminal: 100, viewer: 1000 };
+    const big = { width: 4000, height: 800, cell, floors };
+    const r: Row = { tiles: [shell("a"), viewer("v")], columns: [col("ca", ["a"], { min: { value: 70, unit: "cells" } }), col("cv", ["v"])] };
+    const a = inspect(r, state({ focus: "a" }), big, "ca", facts())!;
+    expect(a.min).toEqual({ value: "100 cols", source: "type floor" });
+    expect(inspect(r, state({ focus: "a" }), big, "cv", facts())!.min).toEqual({ value: "1000 px", source: "type floor" });
+    const low = { ...big, floors: { terminal: 50, viewer: 400 } };
+    expect(inspect(r, state({ focus: "a" }), low, "ca", facts())!.min).toEqual({ value: "70 cols", source: "set by drag" });
+    expect(inspect(r, state({ focus: "a" }), low, "cv", facts())!.min).toEqual({ value: "400 px", source: "type floor" });
   });
 
   test("its place in the auto-fold order: folds Nth, never while focused, already a spine", () => {
@@ -83,8 +95,8 @@ describe("its tiles", () => {
     // Heights: 404 - one gap = 400, shared 300/100.
     const rows = (h: number) => Math.floor((h - TERMINAL_CHROME.y) / cell.height);
     expect(i.tiles).toEqual([
-      { id: "a", address: "box/t-a", type: "agent", size: `80 cols × ${rows(300)} rows`, share: "75%", pinned: "yes", startedBy: "a Shoji client" },
-      { id: "b", address: "box/t-b", type: "shell", size: `80 cols × ${rows(100)} rows`, share: "25%", pinned: "no", startedBy: "agent (tile a)" },
+      { id: "a", address: "box/t-a", type: "agent", size: `60 cols × ${rows(300)} rows`, share: "75%", pinned: "yes", startedBy: "a Shoji client" },
+      { id: "b", address: "box/t-b", type: "shell", size: `60 cols × ${rows(100)} rows`, share: "25%", pinned: "no", startedBy: "agent (tile a)" },
     ]);
   });
 

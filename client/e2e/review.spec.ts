@@ -26,7 +26,7 @@ let port: number;
 let gatewayHome: string;
 let root: string;
 const ids = { agent: "", viewer: "" };
-const VIEWER_MIN = FLOOR.viewer.value + VIEWER_CHROME.x;
+const VIEWER_MIN = FLOOR.viewer + VIEWER_CHROME.x;
 
 const launch = async () =>
   ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", {

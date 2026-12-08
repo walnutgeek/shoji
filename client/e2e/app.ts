@@ -198,16 +198,16 @@ export async function typeInto(page: Page, tile: Locator, text: string): Promise
 
 /**
  * Column floors in CSS px for the terminal font the window actually has (it differs between OSes):
- * any terminal column (`agent` and `shell` alike: 80 cells), a viewer column; and a stacked tile's
+ * any terminal column (`agent` and `shell` alike: 60 cells), a viewer column; and a stacked tile's
  * least height.
  */
 export async function minimums(page: Page) {
   const cell = await page.evaluate(() => window.shojiCell());
-  const terminal = FLOOR.terminal.value * cell.width + TERMINAL_CHROME.x;
+  const terminal = FLOOR.terminal * cell.width + TERMINAL_CHROME.x;
   return {
     agent: terminal,
     shell: terminal,
-    viewer: FLOOR.viewer.value + VIEWER_CHROME.x,
+    viewer: FLOOR.viewer + VIEWER_CHROME.x,
     height: MIN_ROWS * cell.height + TERMINAL_CHROME.y,
   };
 }

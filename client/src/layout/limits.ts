@@ -3,13 +3,20 @@
 // the engine is given the cell size (`Cell`) and converts.
 
 /**
- * The floors: any terminal 80 columns of cells (an agent too), the viewer 640 px, content width.
- * A column's floor is the largest of its tiles'. No tile type has a maximum.
+ * The floors, content width: one for any terminal (an agent too) in columns of cells, one for the
+ * viewer in px. A column's floor is the largest of its tiles'. No tile type has a maximum.
+ * Floors are per client, a setting (`settings/settings.ts`), since what fits depends on this
+ * client's screen and font: the engine is given them on the `Screen`.
  */
-export const FLOOR = {
-  terminal: { value: 80, unit: "cells" },
-  viewer: { value: 640, unit: "px" },
-} as const;
+export interface Floors {
+  /** Columns of cells. */
+  terminal: number;
+  /** CSS px. */
+  viewer: number;
+}
+
+/** The floors with nothing set: terminal 60 columns, viewer 640 px. */
+export const FLOOR: Floors = { terminal: 60, viewer: 640 };
 
 /** A folded or auto-folded column's spine, in px. */
 export const SPINE_PX = 24;

@@ -126,8 +126,8 @@ test("a wider drag sets the minimum, follows live, writes the doc once at the en
     expect(await widthOf(page, id)).toBeLessThan(m.shell + cell.width + 1);
   }
   const min = (await columnOf(ids.agent)).min!.value;
-  expect(min).toBeGreaterThan(80);
-  expect(min).toBeLessThanOrEqual(80 + Math.ceil(EXTRA / cell.width));
+  expect(min).toBeGreaterThan(60);
+  expect(min).toBeLessThanOrEqual(60 + Math.ceil(EXTRA / cell.width));
 });
 
 test("Escape puts a drag back and writes nothing", async () => {
@@ -155,7 +155,7 @@ test("a narrower drag sets the maximum and gives the room to the other columns",
   const m = await minimums(page);
   const before = await docOf();
   await drag(await edgeOf(ids.s1), -1000, 0);
-  await expect.poll(async () => (await columnOf(ids.s1)).max).toEqual({ value: 80, unit: "cells" });
+  await expect.poll(async () => (await columnOf(ids.s1)).max).toEqual({ value: 60, unit: "cells" });
   expect((await docOf()).version).toBe(before.version + 1);
   await expect.poll(async () => Math.abs((await widthOf(page, ids.s1)) - m.shell)).toBeLessThanOrEqual(PX);
   const rest = main.width - m.shell - 2 * GAP_PX;

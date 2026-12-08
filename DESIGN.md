@@ -39,7 +39,7 @@ The rules must be predictable: you should be able to say what will happen before
 2. **Columns are shared, folds are per client.** Every client sees the same columns, in the same order, with the same widths and heights. Which columns are folded, focus, use and badges are per client, because screen size drives folding.
 3. **A column you fold stays folded** until you unfold it. It becomes a spine in its place in the row.
 4. **Nothing moves unless it must.** When the row doesn't fit, the column farthest from the focused one **auto-folds**: unpinned columns first, then pinned ones, the rightmost on a tie. The focused column never auto-folds, and the space's agent tile is pinned by default. When there is room again, auto-folded columns come back in the reverse order. So shrinking and growing the window returns to the same layout.
-5. **Fits** means every shown column at its minimum, plus spines and gaps, fits the width. A column's minimum is its floor (terminal 80 columns, viewer 640 px), or more if you dragged it wider. Height never folds anything: a short window squeezes stacked tiles.
+5. **Fits** means every shown column at its minimum, plus spines and gaps, fits the width. A column's minimum is its floor, or more if you dragged it wider. Floors are a setting per client, since what fits depends on each client's screen and font: by default terminal 60 columns, viewer 640 px (allowed: 40 to 200 columns, 320 to 2000 px). A floor is a hard bottom: raising it never edits the shared doc, and a minimum you dragged below it counts again if the floor is lowered. Height never folds anything: a short window squeezes stacked tiles.
 6. **A new tile** of yours is a new column right of the focused column, focused. Stacking happens only when you drag a tile into a column.
 7. **Widths are yours to set.** Columns share the width equally. Dragging a column's edge wider sets its minimum, and stops before anything would have to fold; narrower sets its maximum. A double-click clears both.
 8. **Agents never fold anything.** A column an agent starts appears if the row fits with it shown. Otherwise it lands auto-folded with a badge, and comes back when there is room.
@@ -50,7 +50,7 @@ The rules must be predictable: you should be able to say what will happen before
 - A space has a **home machine**, where its agent runs. Any tile may target any machine, e.g. bash on the box where a service runs. Tiles are addressed like `box/t7`.
 - Layout state is split:
   - **Shared across clients** (stored on the home machine): which tiles exist and their pin flags, and the columns: their order, their tiles, height shares and width limits.
-  - **Per client**: which columns are folded or auto-folded, focus, last use and badges, because screen size drives folding.
+  - **Per client**: which columns are folded or auto-folded, focus, last use and badges, because screen size drives folding; and settings, such as the floors.
 - fresh and bash are ordinary terminal tiles. Over time, a `code` artifact (file plus line range, highlighted) lets agents point at code without you navigating to it.
 
 ## Viewer behaviour

@@ -80,7 +80,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
   const cols = (px: number) => Math.floor((px - TERMINAL_CHROME.x) / cell.width);
   const show = (w: Width) => (w.unit === "cells" ? `${w.value} cols` : `${w.value} px`);
 
-  const floor = floorPx(r, c, cell);
+  const floor = floorPx(r, c, screen);
   const floorText = terminal ? `${Math.round((floor - TERMINAL_CHROME.x) / cell.width)} cols` : `${Math.round(floor - VIEWER_CHROME.x)} px`;
   const min: Limit = c.min && widthPx(c.min, cell) > floor ? { value: show(c.min), source: "set by drag" } : { value: floorText, source: "type floor" };
   const max: Limit = c.max ? { value: show(c.max), source: "set by drag" } : { value: "none", source: "none" };

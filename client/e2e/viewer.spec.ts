@@ -30,7 +30,7 @@ let port: number;
 let gatewayHome: string;
 let projectDir: string;
 const ids = { agent: "", viewer: "", shell: "", viewer2: "" };
-const VIEWER_MIN = FLOOR.viewer.value + VIEWER_CHROME.x;
+const VIEWER_MIN = FLOOR.viewer + VIEWER_CHROME.x;
 
 test.beforeAll(async () => {
   dir = shortTempDir("shoji-vw-");
@@ -148,7 +148,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await expect.poll(async () => (await view(ids.viewer))?.url, { timeout: 30_000 }).toBe(`http://127.0.0.1:${port}/?project=viewer-demo`);
   await expect.poll(() => inViewer(ids.viewer, `document.getElementById("status")?.textContent`), { timeout: 30_000 }).toBe("live");
   await expectOnBody(ids.viewer);
-  expect((await view(ids.viewer))!.bounds.width).toBeGreaterThanOrEqual(Math.floor(FLOOR.viewer.value * (await page.evaluate(() => window.devicePixelRatio))) - 1);
+  expect((await view(ids.viewer))!.bounds.width).toBeGreaterThanOrEqual(Math.floor(FLOOR.viewer * (await page.evaluate(() => window.devicePixelRatio))) - 1);
 
   // Focus the viewer (a click on its title), then a shell: a column right of it; the viewer stays.
   await anyTile(page, ids.viewer).getByTestId("tile-title").click();

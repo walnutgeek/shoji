@@ -85,7 +85,7 @@ test("the info button opens the inspector near the pointer: the column, and each
   await expect(field("state")).toHaveText("shown");
   await expect(field("pinned")).toHaveText("yes: auto-folds last");
   await expect(field("width")).toHaveText(/^\d+ cols \(\d+ px\)$/);
-  await expect(field("min")).toHaveText("80 cols (type floor)");
+  await expect(field("min")).toHaveText("60 cols (type floor)");
   await expect(field("max")).toHaveText("none");
   // The agent is pinned: the unpinned s1 goes first, then the agent.
   await expect(field("folds")).toHaveText("folds 2nd if the window shrinks");
@@ -137,7 +137,7 @@ test("reset widths clears the column's limits in the shared doc", async () => {
   await expect(field("min")).toHaveText("90 cols (set by drag)");
   await expect(field("max")).toHaveText("120 cols (set by drag)");
   await inspector().getByTestId("inspector-reset").click();
-  await expect(field("min")).toHaveText("80 cols (type floor)");
+  await expect(field("min")).toHaveText("60 cols (type floor)");
   await expect(field("max")).toHaveText("none");
   const stored = await withDoc(async (rt) => spaceColumns(findSpace(parseDoc((await rt.getDoc("shoji")).value), spaceId)!).find((c) => c.id === column));
   expect(stored).toMatchObject({ min: null, max: null });
@@ -159,4 +159,24 @@ test("a right-click on a spine opens it for that column", async () => {
   await expect(spineOf(page, ids.s1)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(inspector()).toBeHidden();
+});
+
+test("the floors are this client's settings: a change shows at once, folds what no longer fits, and a reset brings it back", async () => {
+  const autoFolded = async () => (await page.evaluate(() => window.shojiLayout())).state?.autoFolded;
+  await infoOf(ids.agent).click();
+  await expect(field("min")).toHaveText("60 cols (type floor)");
+  await page.evaluate(() => window.shoji.settings.set("floor.terminal", 70));
+  await expect(field("min")).toHaveText("70 cols (type floor)");
+  await page.keyboard.press("Escape");
+  await expect(inspector()).toBeHidden();
+  // Two terminal columns of 200 don't fit: the agent's auto-folds (the focused one never does).
+  const agentColumn = (await columnOf(ids.agent))!;
+  await page.evaluate(() => window.shoji.settings.set("floor.terminal", 200));
+  await expect.poll(autoFolded).toEqual([agentColumn]);
+  await page.evaluate(() => window.shoji.settings.reset("floor.terminal"));
+  await expect.poll(autoFolded).toEqual([]);
+  expect(await page.evaluate(() => window.shoji.settings.get())).toEqual({ "floor.terminal": 60, "floor.viewer": 640 });
+  // A value out of range is refused, and changes nothing.
+  expect(await page.evaluate(() => window.shoji.settings.set("floor.terminal", 20).then(() => "set", (e: Error) => e.message))).toContain("40 to 200 columns");
+  expect((await page.evaluate(() => window.shoji.settings.get()))["floor.terminal"]).toBe(60);
 });

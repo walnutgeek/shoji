@@ -3,16 +3,16 @@
 import { describe, expect, test } from "vitest";
 import { arrange, emptyState, fits, type ClientState, type Column, type LayoutTile, type Row, type Screen } from "../src/layout/columns";
 import { beginDrag, dragTo, dragWrite, handles, reset } from "../src/layout/edges";
-import { GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
 const shell = (id: string): LayoutTile => ({ id, type: "shell", pinned: false });
 const viewer = (id: string): LayoutTile => ({ id, type: "viewer", pinned: false });
-const T = 80 * cell.width + TERMINAL_CHROME.x;
+const T = 60 * cell.width + TERMINAL_CHROME.x;
 const cols = (n: number) => n * cell.width + TERMINAL_CHROME.x;
 const col = (id: string, tiles: string[], extra: Partial<Column> = {}): Column => ({ id, tiles, heights: tiles.map(() => 1 / tiles.length), min: null, max: null, ...extra });
 const state = (s: Partial<ClientState> = {}): ClientState => ({ ...emptyState(), ...s });
-const screen = (width: number, height = 800): Screen => ({ width, height, cell });
+const screen = (width: number, height = 800): Screen => ({ width, height, cell, floors: FLOOR });
 /** Three terminal columns at their floor side by side, plus `extra` px. */
 const three = (extra: number) => screen(3 * T + 2 * GAP_PX + extra);
 
@@ -48,11 +48,11 @@ describe("a drag of a column's edge", () => {
     const far = dragTo(d, 5000);
     expect(far.state.autoFolded).toEqual([]);
     expect(fits({ ...r, columns: far.columns }, far.state, sc)).toBe(true);
-    expect(far.columns[0]!.min).toEqual({ value: 80 + Math.floor(300 / cell.width), unit: "cells" });
+    expect(far.columns[0]!.min).toEqual({ value: 60 + Math.floor(300 / cell.width), unit: "cells" });
     // The others are at their floor (give or take the cell the minimum was rounded down by): the room went to the dragged column.
     const g = arrange({ ...r, columns: far.columns }, far.state, sc);
     for (const c of g.columns.slice(1)) expect(c.width - T).toBeLessThan(cell.width);
-    expect(dragWrite(d, far.columns)).toEqual({ kind: "widths", column: "c1", min: 80 + Math.floor(300 / cell.width), max: null });
+    expect(dragWrite(d, far.columns)).toEqual({ kind: "widths", column: "c1", min: 60 + Math.floor(300 / cell.width), max: null });
   });
 
   test("narrower sets the maximum and gives the room to the other columns", () => {
@@ -60,10 +60,10 @@ describe("a drag of a column's edge", () => {
     const d = beginDrag(r, state(), sc, edge("c2"))!;
     const l = dragTo(d, -100);
     const g = arrange({ ...r, columns: l.columns }, l.state, sc);
-    expect(l.columns[1]!.max).toEqual({ value: 80, unit: "cells" });
+    expect(l.columns[1]!.max).toEqual({ value: 60, unit: "cells" });
     expect(g.columns[1]!.width).toBe(T);
     expect(g.columns[0]!.width + g.columns[2]!.width).toBe(2 * T + 300 - 0);
-    expect(dragWrite(d, l.columns)).toEqual({ kind: "widths", column: "c2", min: null, max: 80 });
+    expect(dragWrite(d, l.columns)).toEqual({ kind: "widths", column: "c2", min: null, max: 60 });
   });
 
   test("a narrower drag that frees room brings an auto-folded column back, live", () => {
@@ -73,7 +73,7 @@ describe("a drag of a column's edge", () => {
     const d = beginDrag(r2, s, sc, { kind: "edge", column: "c1", x: 0 })!;
     const l = dragTo(d, T - d.width);
     expect(l.state.autoFolded).toEqual([]);
-    expect(dragWrite(d, l.columns)).toEqual({ kind: "widths", column: "c1", min: 80, max: 80 });
+    expect(dragWrite(d, l.columns)).toEqual({ kind: "widths", column: "c1", min: 60, max: 60 });
   });
 
   test("a drag back to where it began writes nothing; a click writes nothing", () => {

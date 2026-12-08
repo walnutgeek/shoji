@@ -64,6 +64,12 @@ const api: ShojiApi = {
   clipboard: {
     write: (text) => ipcRenderer.send("clipboard:write", text),
   },
+  settings: {
+    get: () => ipcRenderer.invoke("settings:get"),
+    set: (key, value) => ipcRenderer.invoke("settings:set", key, value),
+    reset: (key) => ipcRenderer.invoke("settings:reset", key),
+    onChange: (cb) => void ipcRenderer.on("settings:changed", (_e, settings) => cb(settings)),
+  },
 };
 
 contextBridge.exposeInMainWorld("shoji", api);

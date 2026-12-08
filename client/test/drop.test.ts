@@ -3,10 +3,10 @@
 import { describe, expect, test } from "vitest";
 import { arrange, emptyState, type ClientState, type Column, type LayoutTile, type Row, type Screen } from "../src/layout/columns";
 import { columnTarget, tileTarget } from "../src/layout/drop";
-import { GAP_PX, TERMINAL_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, TERMINAL_CHROME } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
-const T = 80 * cell.width + TERMINAL_CHROME.x; // 660
+const T = 60 * cell.width + TERMINAL_CHROME.x; // 500
 const shell = (id: string): LayoutTile => ({ id, type: "shell", pinned: false });
 const col = (id: string, tiles: string[]): Column => ({ id, tiles, heights: tiles.map(() => 1 / tiles.length), min: null, max: null });
 // Three columns, each exactly T wide: A (a, b stacked), B (c), C (d, e, f stacked).
@@ -15,7 +15,7 @@ const r: Row = {
   columns: [col("A", ["a", "b"]), col("B", ["c"]), col("C", ["d", "e", "f"]), col("G", ["g"])],
 };
 const H = 900;
-const scr: Screen = { width: 4 * T + 3 * GAP_PX, height: H, cell };
+const scr: Screen = { width: 4 * T + 3 * GAP_PX, height: H, cell, floors: FLOOR };
 const at = (s: ClientState = emptyState()) => ({ row: r, g: arrange(r, s, scr), size: { width: scr.width, height: H } });
 const x0 = (i: number) => i * (T + GAP_PX);
 /** A point in column i at fraction fx of its width, and at fraction fy of its tile j's height. */

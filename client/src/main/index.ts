@@ -45,6 +45,8 @@ import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
+import { SettingsStore } from "./settings";
+import { handleSettings } from "./settings-ipc";
 
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
@@ -582,6 +584,7 @@ ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(ke
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
+handleSettings(new SettingsStore(configBase));
 
 void app.whenReady().then(() => {
   app.dock?.setIcon(nativeImage.createFromPath(ICON));

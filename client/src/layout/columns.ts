@@ -7,14 +7,16 @@
 //   minimum and maximum) and the tiles (id, type, pinned);
 // - this client's `ClientState`, saved per client: folded and auto-folded columns in the order
 //   they folded, the focused tile, last use per tile, badges;
-// - the `Screen`: the main area in px and the terminal font's cell.
+// - the `Screen`: the main area in px, the terminal font's cell and this client's floors.
 // Functions that change only this client return a new `ClientState`; those that change the
 // shared columns return a `Layout` with the new columns too, which the caller writes to the doc.
 //
 // The rule: nothing moves unless it must, and then the column farthest from the focused one goes.
 // Every function ends in `settle`: auto-fold until the row fits, then bring back the column
 // auto-folded last while it fits.
-import { FLOOR, GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
+import { GAP_PX, MIN_ROWS, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME, type Floors } from "./limits";
+
+export type { Floors };
 
 export type TileKind = "agent" | "shell" | "viewer";
 
@@ -95,12 +97,16 @@ export interface Cell {
   height: number;
 }
 
-/** The main area in px, and the terminal font's cell. */
+/** The main area in px, the terminal font's cell, and this client's floors (a setting). */
 export interface Screen {
   width: number;
   height: number;
   cell: Cell;
+  floors: Floors;
 }
+
+/** What a column's width limits are worked out from: the screen's cell and floors. */
+export type Measures = Pick<Screen, "cell" | "floors">;
 
 /** The result of a change to the shared columns: write `columns` to the doc, save `state` here. */
 export interface Layout {
@@ -155,23 +161,26 @@ function toWidth(px: number, terminal: boolean, cell: Cell, round: (x: number) =
   return terminal ? { value: round((px - TERMINAL_CHROME.x) / cell.width), unit: "cells" } : { value: round(px - VIEWER_CHROME.x), unit: "px" };
 }
 
-/** A column's floor in px: the largest of its tiles' (terminal 80 cols, viewer 640 px, plus chrome). */
-export function floorPx(r: Row, c: Column, cell: Cell): number {
+/** A column's floor in px: the largest of its tiles' floors (by default terminal 60 cols, viewer 640 px), plus chrome. */
+export function floorPx(r: Row, c: Column, { cell, floors }: Measures): number {
   const types = new Set(c.tiles.map((t) => kindOf(r, t)));
   let floor = 0;
-  if (types.has("viewer")) floor = Math.max(floor, widthPx(FLOOR.viewer, cell));
-  if (types.has("agent") || types.has("shell")) floor = Math.max(floor, widthPx(FLOOR.terminal, cell));
+  if (types.has("viewer")) floor = Math.max(floor, widthPx({ value: floors.viewer, unit: "px" }, cell));
+  if (types.has("agent") || types.has("shell")) floor = Math.max(floor, widthPx({ value: floors.terminal, unit: "cells" }, cell));
   return floor;
 }
 
-/** A column's minimum in px: its floor, or the minimum set by drag if larger. */
-function minPx(r: Row, c: Column, cell: Cell): number {
-  return Math.max(floorPx(r, c, cell), c.min ? widthPx(c.min, cell) : 0);
+/**
+ * A column's minimum in px: its floor, or the minimum set by drag if larger. A minimum below the
+ * floor stays in the doc and counts again if this client's floor is lowered.
+ */
+function minPx(r: Row, c: Column, m: Measures): number {
+  return Math.max(floorPx(r, c, m), c.min ? widthPx(c.min, m.cell) : 0);
 }
 
 /** A column's maximum in px (Infinity: none); never below its minimum. */
-function maxPx(r: Row, c: Column, cell: Cell): number {
-  return c.max ? Math.max(widthPx(c.max, cell), minPx(r, c, cell)) : Infinity;
+function maxPx(r: Row, c: Column, m: Measures): number {
+  return c.max ? Math.max(widthPx(c.max, m.cell), minPx(r, c, m)) : Infinity;
 }
 
 // ── The rule ──
@@ -198,13 +207,13 @@ function focusColumn(r: Row, s: ClientState): Column | null {
 }
 
 /** The width the row needs: every shown column at its minimum, every spine, and the gaps. */
-export function need(r: Row, s: ClientState, cell: Cell): number {
-  return r.columns.reduce((w, c) => w + (isSpine(s, c.id) ? SPINE_PX : minPx(r, c, cell)), 0) + GAP_PX * Math.max(0, r.columns.length - 1);
+export function need(r: Row, s: ClientState, m: Measures): number {
+  return r.columns.reduce((w, c) => w + (isSpine(s, c.id) ? SPINE_PX : minPx(r, c, m)), 0) + GAP_PX * Math.max(0, r.columns.length - 1);
 }
 
 /** Whether the row fits the main area (with the slack an arriving spine left). */
 export function fits(r: Row, s: ClientState, screen: Screen): boolean {
-  return need(r, s, screen.cell) <= screen.width + s.slack;
+  return need(r, s, screen) <= screen.width + s.slack;
 }
 
 /**
@@ -235,7 +244,7 @@ export function foldRank(r: Row, s: ClientState, colId: string): number | null {
  */
 export function settle(r: Row, s0: ClientState, screen: Screen): ClientState {
   const s = clean(r, s0);
-  s.slack = Math.max(0, Math.min(s.slack, need(r, s, screen.cell) - screen.width));
+  s.slack = Math.max(0, Math.min(s.slack, need(r, s, screen) - screen.width));
   while (!fits(r, s, screen)) {
     const [id] = foldOrder(r, s);
     if (!id) break;
@@ -248,7 +257,7 @@ export function settle(r: Row, s0: ClientState, screen: Screen): ClientState {
       break;
     }
   }
-  s.slack = Math.max(0, Math.min(s.slack, need(r, s, screen.cell) - screen.width)); // a fold may have made room
+  s.slack = Math.max(0, Math.min(s.slack, need(r, s, screen) - screen.width)); // a fold may have made room
   return s;
 }
 
@@ -455,9 +464,9 @@ export function dragEdge(r: Row, s: ClientState, screen: Screen, colId: string, 
   if (!c || isSpine(s, colId)) return { columns: r.columns, state: settle(r, s, screen) };
   const { cell } = screen;
   const terminal = hasTerminal(r, c);
-  const floor = floorPx(r, c, cell);
+  const floor = floorPx(r, c, screen);
   // What the rest of the row needs: without this column's minimum as it stands mid-drag.
-  const others = need(r, s, cell) - minPx(r, r.columns.find((x) => x.id === colId)!, cell);
+  const others = need(r, s, screen) - minPx(r, r.columns.find((x) => x.id === colId)!, screen);
   const { startMin, startMax } = drag;
   c.min = startMin;
   c.max = startMax;
@@ -535,7 +544,7 @@ export function arrive(r: Row, s0: ClientState, screen: Screen, columnIds: strin
     if (fits(r, shown, screen)) s.autoFolded = shown.autoFolded;
     else if (typeof opts.badge === "function" ? opts.badge(id) : opts.badge) for (const t of r.columns[indexOf(r, id)]!.tiles) if (!s.badged.includes(t)) s.badged.push(t);
   }
-  if (ids.length && !fits(r, s, screen)) s.slack = need(r, s, screen.cell) - screen.width;
+  if (ids.length && !fits(r, s, screen)) s.slack = need(r, s, screen) - screen.width;
   return settle(r, s, screen);
 }
 
@@ -574,8 +583,8 @@ export function arrange(r: Row, s: ClientState, screen: Screen): Arrangement {
   const shown = r.columns.filter((c) => !isSpine(s, c.id));
   const n = r.columns.length;
   const avail = Math.max(0, screen.width - GAP_PX * Math.max(0, n - 1) - SPINE_PX * (n - shown.length));
-  const mins = shown.map((c) => minPx(r, c, screen.cell));
-  const maxs = shown.map((c) => maxPx(r, c, screen.cell));
+  const mins = shown.map((c) => minPx(r, c, screen));
+  const maxs = shown.map((c) => maxPx(r, c, screen));
   const sumMins = sum(mins);
   const overflow = sumMins > avail;
   let widths: number[];

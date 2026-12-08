@@ -59,7 +59,7 @@ async function addShell(): Promise<string> {
   return all.find((i) => !before.has(i))!;
 }
 
-test("columns are at least their floor in real cells: 80 columns, the agent too", async () => {
+test("columns are at least their floor in real cells: 60 columns, the agent too", async () => {
   const est = await minimums();
   await zoomToFit(app, page, Math.ceil(row(est, 3) * 1.05), Math.ceil(est.height * 2.5));
   await createSpace(page, projectDir);
@@ -72,10 +72,10 @@ test("columns are at least their floor in real cells: 80 columns, the agent too"
   await expect(anyTile(page, ids.agent)).toBeVisible();
   await expect(anyTile(page, ids.s1)).toBeVisible();
   await expect(page.getByTestId("main")).toHaveAttribute("data-overflow", "false");
-  await expect.poll(() => cols(ids.agent)).toBeGreaterThanOrEqual(80);
-  await expect.poll(() => cols(ids.s1)).toBeGreaterThanOrEqual(80);
-  await expect.poll(() => cols(ids.agent)).toBeLessThanOrEqual(82);
-  await expect.poll(() => cols(ids.s1)).toBeLessThanOrEqual(82);
+  await expect.poll(() => cols(ids.agent)).toBeGreaterThanOrEqual(60);
+  await expect.poll(() => cols(ids.s1)).toBeGreaterThanOrEqual(60);
+  await expect.poll(() => cols(ids.agent)).toBeLessThanOrEqual(62);
+  await expect.poll(() => cols(ids.s1)).toBeLessThanOrEqual(62);
   // The new tile is a column right of the focused one, focused; the columns are in the shared doc.
   await expect.poll(layout).toMatchObject({ row: [[ids.agent], [ids.s1]], focus: ids.s1 });
   await expect.poll(async () => JSON.stringify((await docOf()).value)).toContain(`"tiles":["${ids.s1}"]`);

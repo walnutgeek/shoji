@@ -14,7 +14,9 @@ import type { AgentTileOpts, CloseCheck, SpaceView, TileOpts, UnplacedView } fro
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
+import type { SettingKey, Settings } from "../settings/settings";
 
+export type { SettingKey, Settings };
 export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, TileDrop, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
@@ -212,6 +214,22 @@ export interface ClipboardApi {
   write(text: string): void;
 }
 
+/**
+ * This client's settings (ticket 17), kept by the main process in `<config>/.settings.json`. The
+ * keys, defaults and ranges are `SETTINGS` in `settings/settings.ts` (pure: a form imports it and
+ * checks a value with `settingProblem` before it sets it).
+ */
+export interface SettingsApi {
+  /** Every setting's value; one not set is its default. */
+  get(): Promise<Settings>;
+  /** Sets one setting; gives every setting after. Rejects, changing nothing, when the key is unknown or the value out of range. */
+  set(key: SettingKey, value: number): Promise<Settings>;
+  /** Puts one setting back to its default; gives every setting after. */
+  reset(key: SettingKey): Promise<Settings>;
+  /** Every change, from any window, with every setting after it. */
+  onChange(cb: (settings: Settings) => void): void;
+}
+
 export interface ShojiApi {
   box: BoxApi;
   spaces: SpacesApi;
@@ -219,4 +237,5 @@ export interface ShojiApi {
   layout: LayoutApi;
   viewer: ViewerApi;
   clipboard: ClipboardApi;
+  settings: SettingsApi;
 }

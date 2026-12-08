@@ -27,9 +27,10 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { BINDINGS, cancel, idle, press, spaceTarget, type Command, type KeyPress, type KeyState, type Outcome } from "../keys/keymap";
-import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Row, type Screen, type TileDrop } from "../layout/columns";
+import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Floors, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
+import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
 import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
@@ -101,7 +102,7 @@ interface ViewerUi extends TileParts, Coverable {
 
 type TileUi = TermUi | ViewerUi;
 
-const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi } = window.shoji;
+const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi, settings: settingsApi } = window.shoji;
 const bar = document.getElementById("bar")!;
 const main = document.getElementById("main")!;
 const keysHint = document.getElementById("keys")!;
@@ -125,6 +126,8 @@ const SCROLLBACK = 10_000;
 let space: SpaceView | null = null;
 let spaceBox: string | null = null;
 let layout: ClientState | null = null;
+/** This client's floors (a setting, ticket 17); null until read, and nothing is laid out before. */
+let floors: Floors | null = null;
 /** The shown space's old saved layout (before ticket 03), migrated on its first layout. */
 let legacy: LegacyLayout | null = null;
 /** The row as last laid out for the shown space (in this session): a focused tile gone from it moves focus as a close does. */
@@ -283,7 +286,7 @@ function load(box: string): void {
 }
 /** Tests wait for this: every box's state is shown and every handler and test hook is in place. */
 function markReady(): void {
-  if (boxList.boxes.every((b) => loaded.has(b))) document.documentElement.dataset.ready = "true";
+  if (floors && boxList.boxes.every((b) => loaded.has(b))) document.documentElement.dataset.ready = "true";
 }
 // Coming back to the window is looking at its focused tile again.
 window.addEventListener("focus", () => apply());
@@ -418,9 +421,21 @@ function cell(): Cell {
   return measured;
 }
 
+/** The settings as read at start and after every change: a new floor lays the space out again at once (settle folds or unfolds). */
+function takeSettings(s: Settings): void {
+  floors = floorsOf(s);
+  relayout();
+  markReady();
+}
+settingsApi.get().then(takeSettings, (e: Error) => {
+  report(new Error(`cannot read the settings: ${e.message}; using the defaults`));
+  takeSettings(defaultSettings());
+});
+settingsApi.onChange(takeSettings);
+
 function screen(): Screen | null {
-  if (main.clientWidth === 0 || main.clientHeight === 0) return null;
-  return { width: main.clientWidth, height: main.clientHeight, cell: cell() };
+  if (!floors || main.clientWidth === 0 || main.clientHeight === 0) return null;
+  return { width: main.clientWidth, height: main.clientHeight, cell: cell(), floors };
 }
 
 // --- What agents show (ticket 22): a new review brings the space's viewer back ---------------------

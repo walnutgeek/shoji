@@ -8,6 +8,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceView } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
+import { GAP_PX } from "../src/layout/limits";
 import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv, views, spaces } from "./app";
 
 const hc = findHc();
@@ -48,8 +49,10 @@ test.beforeAll(async () => {
   ssh = fakeSsh(hcPath(), omaEnv, dir);
   ({ app, page } = await launch("", { viewer: true }));
   const m = await minimums(page);
-  await zoomToFit(app, page, row(m, 1), Math.ceil(m.height * 1.5));
-  await setMainSize(app, page, row(m, 1), Math.ceil(m.height * 1.5));
+  // Room for the agent and a shell, or the agent and its viewer, whichever is wider.
+  const width = Math.max(row(m, 1), Math.ceil(m.agent + GAP_PX + m.viewer));
+  await zoomToFit(app, page, width, Math.ceil(m.height * 1.5));
+  await setMainSize(app, page, width, Math.ceil(m.height * 1.5));
 });
 
 test.afterAll(async () => {

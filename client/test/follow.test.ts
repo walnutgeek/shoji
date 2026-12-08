@@ -3,17 +3,17 @@
 import { describe, expect, test } from "vitest";
 import { emptyState, type ClientState, type Column, type LayoutTile, type Row, type Screen } from "../src/layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, parseSaved, shown, tileView, touch, type LegacyLayout } from "../src/layout/follow";
-import { GAP_PX, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "../src/layout/limits";
+import { FLOOR, GAP_PX, SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "../src/layout/limits";
 
 const cell = { width: 8, height: 16 };
-const T = 80 * cell.width + TERMINAL_CHROME.x;
+const T = 60 * cell.width + TERMINAL_CHROME.x;
 const V = 640 + VIEWER_CHROME.x;
 const agent = (id: string, pinned = false): LayoutTile => ({ id, type: "agent", pinned });
 const shell = (id: string): LayoutTile => ({ id, type: "shell", pinned: false });
 const viewer = (id: string): LayoutTile => ({ id, type: "viewer", pinned: false });
 const col = (id: string, tiles: string[]): Column => ({ id, tiles, heights: tiles.map(() => 1 / tiles.length), min: null, max: null });
 const row = (tiles: LayoutTile[], columns?: Column[]): Row => ({ tiles, columns: columns ?? tiles.map((t) => col("c" + t.id, [t.id])) });
-const screen = (widths: number[], extra = 0): Screen => ({ width: widths.reduce((a, b) => a + b, 0) + GAP_PX * Math.max(0, widths.length - 1) + extra, height: 800, cell });
+const screen = (widths: number[], extra = 0): Screen => ({ width: widths.reduce((a, b) => a + b, 0) + GAP_PX * Math.max(0, widths.length - 1) + extra, height: 800, cell, floors: FLOOR });
 const state = (s: Partial<ClientState> = {}): ClientState => ({ ...emptyState(), ...s });
 
 describe("follow", () => {
