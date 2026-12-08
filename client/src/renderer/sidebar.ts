@@ -194,7 +194,10 @@ export class Sidebar {
     const problem = b.state?.agentsProblem ?? null;
     ui.agentsProblem.hidden = !problem;
     ui.agentsProblem.textContent = problem ? `${problem} (using the agents found on ${b.box} instead)` : "";
-    if (this.form.openOn === b.box) this.form.offer(offeredAgents(b));
+    if (this.form.openOn === b.box) {
+      const offered = offeredAgents(b);
+      this.form.reoffer(offered, defaultAgent(this.model.lastAgent[b.box], offered));
+    }
     ui.plus.hidden = b.collapsed || down || newer;
     ui.count.hidden = !b.collapsed;
     ui.count.textContent = `${spaces.length} space${spaces.length === 1 ? "" : "s"}`;
@@ -415,8 +418,8 @@ class NewSpaceForm {
   private readonly dirInput: HTMLInputElement;
   private readonly dirOptions: HTMLElement;
   private readonly agentSelect: HTMLSelectElement;
-  /** The agent the form means to start: the box's last choice when it opened, or what you picked since. Kept when it isn't offered yet (the box's agents may arrive after the form opens). */
-  private wanted: SpaceAgent = SHELL;
+  /** Whether you picked an agent since the form opened: until then, new choices bring back the box's default. */
+  private picked = false;
   private readonly createButton: HTMLButtonElement;
   private readonly error: HTMLElement;
   private readonly label: HTMLElement;
@@ -434,7 +437,7 @@ class NewSpaceForm {
     this.dirInput = el.querySelector<HTMLInputElement>("#space-dir")!;
     this.dirOptions = el.querySelector<HTMLElement>("#space-dir-options")!;
     this.agentSelect = el.querySelector<HTMLSelectElement>("#space-agent")!;
-    this.agentSelect.addEventListener("change", () => (this.wanted = this.agentSelect.value as SpaceAgent));
+    this.agentSelect.addEventListener("change", () => (this.picked = true));
     this.createButton = el.querySelector<HTMLButtonElement>("[data-testid=create-space]")!;
     this.error = el.querySelector<HTMLElement>("[data-testid=space-error]")!;
     this.label = el.querySelector<HTMLElement>("[data-testid=space-dir-label]")!;
@@ -489,11 +492,18 @@ class NewSpaceForm {
 
   /** The agent choices: the box's entries, then shell (ticket 27); the choice is kept while still offered. */
   offer(offered: readonly SpaceAgent[], agent?: SpaceAgent): void {
-    if (agent !== undefined) this.wanted = agent;
-    const keep = this.wanted;
+    const keep = agent ?? this.agentSelect.value;
     const now = [...this.agentSelect.options].map((o) => o.value);
     if (now.length !== offered.length || now.some((v, i) => v !== offered[i])) this.agentSelect.replaceChildren(...offered.map((a) => elem("option", { value: a }, a)));
     this.agentSelect.value = offered.includes(keep) ? keep : (offered[0] ?? SHELL);
+  }
+
+  /**
+   * New choices while it is open: the box's agents may arrive after the form opened with shell
+   * only. Your pick is kept; with none, `fallback` (the box's default among the new choices) is.
+   */
+  reoffer(offered: readonly SpaceAgent[], fallback: SpaceAgent): void {
+    this.offer(offered, this.picked ? undefined : fallback);
   }
 
   /** Whether it is open, and for which box. */
@@ -510,6 +520,7 @@ class NewSpaceForm {
     this.el.dataset.box = box;
     this.label.textContent = `Directory on ${box}`;
     this.dirInput.value = dir;
+    this.picked = false;
     this.offer(offered, agent);
     this.error.hidden = true;
     this.el.hidden = false;
