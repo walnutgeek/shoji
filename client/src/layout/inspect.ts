@@ -3,7 +3,7 @@
 // minimum and maximum with where each comes from, and its place in the auto-fold order; then each
 // tile's address, type, size now, height share, pinned and who started it. Pure, from the row,
 // this client's state and the screen, so the popover (`renderer/inspector.ts`) only draws it.
-import { arrange, floorPx, foldRank, hasTerminal, isSpine, widthPx, type ClientState, type Row, type Screen, type Width } from "./columns";
+import { arrange, floorPx, foldRank, hasTerminal, isSpine, toWidth, widthPx, type ClientState, type Row, type Screen, type Width } from "./columns";
 import { SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 import type { SpaceView } from "../shared/api";
 import { spineLabel } from "../space/label";
@@ -86,7 +86,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
   const terminal = hasTerminal(r, c);
   const spine = isSpine(s, c.id);
   const tileById = new Map(r.tiles.map((t) => [t.id, t]));
-  const cols = (px: number) => Math.floor((px - TERMINAL_CHROME.x) / cell.width);
+  const cols = (px: number) => toWidth(px, true, cell, Math.floor).value;
   const floor = floorValue(r, c, screen);
   const unit = floor.unit;
   const amount = (w: Width) => limitValue(r, c, w, screen);

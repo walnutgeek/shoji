@@ -8,9 +8,8 @@
 // and a minimum equal to the floor clears it (the floor is what an unset minimum means). Unlike a
 // drag, which never folds anything, a minimum that doesn't fit is allowed: the other columns
 // auto-fold to make room.
-import { columnOf, floorPx, hasTerminal, isSpine, lastUsedIn, sameWidth, settle, widthPx, type ClientState, type Column, type Layout, type Measures, type Row, type Screen, type Width } from "./columns";
+import { columnOf, floorPx, hasTerminal, isSpine, lastUsedIn, sameWidth, settle, toWidth, widthPx, type ClientState, type Column, type Layout, type Measures, type Row, type Screen, type Width } from "./columns";
 import type { EdgeWrite } from "./edges";
-import { TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 
 /** Which limit: the column's minimum or its maximum. */
 export type LimitKind = "min" | "max";
@@ -23,16 +22,16 @@ export interface LimitValue {
 
 /** A column's floor in its unit: rounded up to whole cells, so a value at it is never below it. */
 export function floorValue(r: Row, c: Column, m: Measures): LimitValue {
-  const px = floorPx(r, c, m);
-  return hasTerminal(r, c) ? { value: Math.ceil((px - TERMINAL_CHROME.x) / m.cell.width), unit: "cols" } : { value: Math.round(px - VIEWER_CHROME.x), unit: "px" };
+  const w = toWidth(floorPx(r, c, m), hasTerminal(r, c), m.cell, Math.ceil);
+  return { value: w.value, unit: w.unit === "cells" ? "cols" : "px" };
 }
 
 /** A stored limit in the column's unit now (one stored before the column changed kind is converted). */
 export function limitValue(r: Row, c: Column, w: Width, m: Measures): number {
   const terminal = hasTerminal(r, c);
   if ((w.unit === "cells") === terminal) return w.value;
-  const px = widthPx(w, m.cell);
-  return terminal ? Math.floor((px - TERMINAL_CHROME.x) / m.cell.width) : Math.round(px - VIEWER_CHROME.x);
+  // Down to whole cells, so a converted limit never says more than the stored one.
+  return toWidth(widthPx(w, m.cell), terminal, m.cell, terminal ? Math.floor : Math.round).value;
 }
 
 /** What is wrong with typing `value` (null: none) as the column's limit; null when it may be set. */

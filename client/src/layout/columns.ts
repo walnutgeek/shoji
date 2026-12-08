@@ -156,8 +156,11 @@ export function widthPx(w: Width, cell: Cell): number {
   return w.unit === "cells" ? w.value * cell.width + TERMINAL_CHROME.x : w.value + VIEWER_CHROME.x;
 }
 
-/** A column width in px as a limit in the column's unit: cells (rounded with `round`) when it has a terminal, else px. */
-function toWidth(px: number, terminal: boolean, cell: Cell, round: (x: number) => number): Width {
+/**
+ * A column width in px (chrome included) as a width in the column's unit: cells when it has a
+ * terminal, else px, rounded with `round` (the one px↔cells conversion: callers pick the rounding).
+ */
+export function toWidth(px: number, terminal: boolean, cell: Cell, round: (x: number) => number): Width {
   return terminal ? { value: round((px - TERMINAL_CHROME.x) / cell.width), unit: "cells" } : { value: round(px - VIEWER_CHROME.x), unit: "px" };
 }
 
