@@ -50,9 +50,9 @@ export interface Column {
   tiles: string[];
   /** Each tile's height share, in the order of `tiles`: fractions summing to 1. */
   heights: number[];
-  /** The minimum you set by dragging (null: the floor). */
+  /** The minimum you set, by dragging its edge or in the inspector (null: the floor). */
   min: Width | null;
-  /** The maximum you set by dragging (null: none). */
+  /** The maximum you set, by dragging its edge or in the inspector (null: none). */
   max: Width | null;
 }
 

@@ -7,6 +7,7 @@ import { arrange, floorPx, foldRank, hasTerminal, isSpine, widthPx, type ClientS
 import { SPINE_PX, TERMINAL_CHROME, VIEWER_CHROME } from "./limits";
 import type { SpaceView } from "../shared/api";
 import { spineLabel } from "../space/label";
+import { floorValue, limitValue } from "./width-limits";
 
 /** What the doc knows about a tile beyond the row: its terminal's address, and the tile that started it. */
 export interface TileFacts {
@@ -30,8 +31,14 @@ export function tileFacts(space: SpaceView): (tile: string) => TileFacts {
 
 /** A minimum or maximum, and where it comes from. */
 export interface Limit {
+  /** As text: `90 cols`, `640 px`, `none`. */
   value: string;
-  source: "type floor" | "set by drag" | "none";
+  /** The number in the column's unit (the inspector's field shows it); null for none. */
+  amount: number | null;
+  /** `set`: by a drag of the edge or in the inspector, for every client. */
+  source: "type floor" | "set" | "none";
+  /** Whether the doc has it, even below this client's floor: its reset shows. */
+  set: boolean;
 }
 
 /** A tile of the inspected column, as the inspector shows it: each field a line of text. */
@@ -53,6 +60,8 @@ export interface Inspection {
   state: "shown" | "folded" | "auto-folded";
   pinned: string;
   width: string;
+  /** What the limits are counted in: columns of cells with a terminal, else px. */
+  unit: "cols" | "px";
   min: Limit;
   max: Limit;
   /** Its place in the auto-fold order: `folds 2nd if the window shrinks`. */
@@ -78,12 +87,14 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
   const spine = isSpine(s, c.id);
   const tileById = new Map(r.tiles.map((t) => [t.id, t]));
   const cols = (px: number) => Math.floor((px - TERMINAL_CHROME.x) / cell.width);
-  const show = (w: Width) => (w.unit === "cells" ? `${w.value} cols` : `${w.value} px`);
-
-  const floor = floorPx(r, c, screen);
-  const floorText = terminal ? `${Math.round((floor - TERMINAL_CHROME.x) / cell.width)} cols` : `${Math.round(floor - VIEWER_CHROME.x)} px`;
-  const min: Limit = c.min && widthPx(c.min, cell) > floor ? { value: show(c.min), source: "set by drag" } : { value: floorText, source: "type floor" };
-  const max: Limit = c.max ? { value: show(c.max), source: "set by drag" } : { value: "none", source: "none" };
+  const floor = floorValue(r, c, screen);
+  const unit = floor.unit;
+  const amount = (w: Width) => limitValue(r, c, w, screen);
+  const min: Limit =
+    c.min && widthPx(c.min, cell) > floorPx(r, c, screen)
+      ? { value: `${amount(c.min)} ${unit}`, amount: amount(c.min), source: "set", set: true }
+      : { value: `${floor.value} ${unit}`, amount: floor.value, source: "type floor", set: c.min !== null };
+  const max: Limit = c.max ? { value: `${amount(c.max)} ${unit}`, amount: amount(c.max), source: "set", set: true } : { value: "none", amount: null, source: "none", set: false };
 
   const rank = foldRank(r, s, c.id);
   const folds = spine ? "already a spine" : rank === null ? "never auto-folds while focused" : `folds ${ordinal(rank)} if the window shrinks`;
@@ -113,6 +124,7 @@ export function inspect(r: Row, s: ClientState, screen: Screen, colId: string, f
     state: s.folded.includes(c.id) ? "folded" : s.autoFolded.includes(c.id) ? "auto-folded" : "shown",
     pinned: c.tiles.some((id) => tileById.get(id)?.pinned) ? "yes: auto-folds last" : "no",
     width: spine ? `spine (${SPINE_PX} px)` : terminal ? `${cols(at.width)} cols (${at.width} px)` : `${at.width} px`,
+    unit,
     min,
     max,
     folds,

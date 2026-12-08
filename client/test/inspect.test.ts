@@ -45,21 +45,23 @@ describe("the column", () => {
 
   test("minimum and maximum, each with where it comes from", () => {
     const plain = inspect(four(), state({ focus: "a" }), wide, "ca", facts())!;
-    expect(plain.min).toEqual({ value: "60 cols", source: "type floor" });
-    expect(plain.max).toEqual({ value: "none", source: "none" });
+    expect(plain.unit).toBe("cols");
+    expect(plain.min).toEqual({ value: "60 cols", amount: 60, source: "type floor", set: false });
+    expect(plain.max).toEqual({ value: "none", amount: null, source: "none", set: false });
     const r: Row = { tiles: [shell("a"), viewer("v")], columns: [col("ca", ["a"], { min: { value: 100, unit: "cells" }, max: { value: 120, unit: "cells" } }), col("cv", ["v"], { max: { value: 900, unit: "px" } })] };
     const s = screen(2000);
     const a = inspect(r, state({ focus: "a" }), s, "ca", facts())!;
-    expect(a.min).toEqual({ value: "100 cols", source: "set by drag" });
-    expect(a.max).toEqual({ value: "120 cols", source: "set by drag" });
+    expect(a.min).toEqual({ value: "100 cols", amount: 100, source: "set", set: true });
+    expect(a.max).toEqual({ value: "120 cols", amount: 120, source: "set", set: true });
     const v = inspect(r, state({ focus: "a" }), s, "cv", facts())!;
-    expect(v.min).toEqual({ value: "640 px", source: "type floor" });
-    expect(v.max).toEqual({ value: "900 px", source: "set by drag" });
+    expect(v.unit).toBe("px");
+    expect(v.min).toEqual({ value: "640 px", amount: 640, source: "type floor", set: false });
+    expect(v.max).toEqual({ value: "900 px", amount: 900, source: "set", set: true });
   });
 
-  test("a minimum set below the floor (a column that gained a bigger floor) reads as the floor", () => {
+  test("a minimum set below the floor (a column that gained a bigger floor) reads as the floor, still set (its ↺ clears it)", () => {
     const r: Row = { tiles: [shell("a")], columns: [col("ca", ["a"], { min: { value: 50, unit: "cells" } })] };
-    expect(inspect(r, state({ focus: "a" }), wide, "ca", facts())!.min).toEqual({ value: "60 cols", source: "type floor" });
+    expect(inspect(r, state({ focus: "a" }), wide, "ca", facts())!.min).toEqual({ value: "60 cols", amount: 60, source: "type floor", set: true });
   });
 
   test("the floors are this client's: other floors show as the type floor, and a minimum below them comes back when they are lowered", () => {
@@ -67,11 +69,11 @@ describe("the column", () => {
     const big = { width: 4000, height: 800, cell, floors };
     const r: Row = { tiles: [shell("a"), viewer("v")], columns: [col("ca", ["a"], { min: { value: 70, unit: "cells" } }), col("cv", ["v"])] };
     const a = inspect(r, state({ focus: "a" }), big, "ca", facts())!;
-    expect(a.min).toEqual({ value: "100 cols", source: "type floor" });
-    expect(inspect(r, state({ focus: "a" }), big, "cv", facts())!.min).toEqual({ value: "1000 px", source: "type floor" });
+    expect(a.min).toEqual({ value: "100 cols", amount: 100, source: "type floor", set: true });
+    expect(inspect(r, state({ focus: "a" }), big, "cv", facts())!.min).toEqual({ value: "1000 px", amount: 1000, source: "type floor", set: false });
     const low = { ...big, floors: { terminal: 50, viewer: 400 } };
-    expect(inspect(r, state({ focus: "a" }), low, "ca", facts())!.min).toEqual({ value: "70 cols", source: "set by drag" });
-    expect(inspect(r, state({ focus: "a" }), low, "cv", facts())!.min).toEqual({ value: "400 px", source: "type floor" });
+    expect(inspect(r, state({ focus: "a" }), low, "ca", facts())!.min).toEqual({ value: "70 cols", amount: 70, source: "set", set: true });
+    expect(inspect(r, state({ focus: "a" }), low, "cv", facts())!.min).toEqual({ value: "400 px", amount: 400, source: "type floor", set: false });
   });
 
   test("its place in the auto-fold order: folds Nth, never while focused, already a spine", () => {

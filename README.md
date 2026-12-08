@@ -150,7 +150,7 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   - A column's right edge: wider sets its minimum and stops before anything would have to fold; narrower sets its maximum. A double-click clears both. The last column has no edge.
   - The line between stacked tiles sets their heights, down to 12 rows.
   - Escape cancels any drag. A drop is written once, and other clients follow it.
-- **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from, where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
+- **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from (type a number to set one for every client, ↺ to clear just that one, an empty maximum for none), where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
 - **Keys** (`Ctrl+B ?` lists them all):
 
   | Key | Does |

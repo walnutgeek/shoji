@@ -5,6 +5,7 @@
 // an edge clears the column's limits.
 import { type Arrangement, type ClientState, type Column, type Row, type Screen } from "../layout/columns";
 import { beginDrag, dragTo, dragWrite, handles, hitArea, reset, type Drag, type EdgeWrite, type Handle } from "../layout/edges";
+import { setLimit, type LimitKind } from "../layout/width-limits";
 import { hideOverlay, onEscape, showOverlay } from "./overlay";
 import { el } from "./sidebar";
 
@@ -133,6 +134,22 @@ export class Edges {
     if (this.drag || !space || !r || !s || !sc) return;
     const out = reset(r, s, sc, column);
     if (!out.write) return;
+    this.host.show(out.layout.state);
+    this.save(space, out.layout.columns, out.write);
+  }
+
+  /**
+   * Sets a column's minimum or maximum (null: clears it), typed in the inspector: shown now and
+   * written to the doc, as a drag's write. One the rules refuse changes nothing (the field said why).
+   */
+  setLimit(column: string, which: LimitKind, value: number | null): void {
+    const space = this.host.space();
+    const r = this.host.row();
+    const s = this.host.state();
+    const sc = this.host.screen();
+    if (this.drag || !space || !r || !s || !sc) return;
+    const out = setLimit(r, s, sc, column, which, value);
+    if ("problem" in out || !out.write) return;
     this.host.show(out.layout.state);
     this.save(space, out.layout.columns, out.write);
   }

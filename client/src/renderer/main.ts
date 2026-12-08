@@ -30,6 +30,7 @@ import { BINDINGS, cancel, idle, isSettingsKey, press, spaceTarget, type Command
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Floors, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
+import { limitProblem } from "../layout/width-limits";
 import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
 import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
@@ -558,6 +559,22 @@ const inspector = new Inspector({
   },
   // As a double-click on the column's edge: shown here at once, then written.
   reset: (column) => edges.reset(column),
+  limitProblem: (column, which, value) => {
+    const s = screen();
+    return space && s ? limitProblem(rowOf(space), s, column, which, value) : "nothing shown";
+  },
+  // As a drag of the column's edge: shown here at once, then written.
+  setLimit: (column, which, value) => edges.setLimit(column, which, value),
+  // As for the settings: the keyboard comes to this page while you type, and goes back to the focused tile after.
+  typing: () => {
+    if (!viewerKeyboard) return;
+    viewerKeyboard = false;
+    viewerApi.focus(null);
+  },
+  doneTyping: () => {
+    const t = layout?.focus ? tiles.get(keyOf(layout.focus)) : undefined;
+    if (t) giveKeyboard(t);
+  },
 });
 
 /** The handles on column edges and between stacked tiles (ticket 04): drags followed live here, written to the doc once. */
