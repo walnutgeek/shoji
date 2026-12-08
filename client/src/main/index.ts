@@ -273,8 +273,8 @@ Object.assign(globalThis as object, {
   shojiViewers: () => byTileId(Object.assign({}, ...[...viewers.values()].map((v) => v.info()))),
   shojiViewerContents: (tileId: string) => [...viewers.values()].map((v) => v.contents(tileId.includes("/") ? tileId : (v.tiles().find((k) => splitRef(k).id === tileId) ?? ""))).find(Boolean),
   // Which tiles this window holds a terminal link for.
-  shojiAttached: () => [...terminalLinks.keys()].map((k) => splitRef(k).id),
-  shojiAttachedKeys: () => [...terminalLinks.keys()],
+  shojiTerminalLinks: () => [...terminalLinks.keys()].map((k) => splitRef(k).id),
+  shojiTerminalLinkKeys: () => [...terminalLinks.keys()],
   // Which boxes' gateway feeds are being read (ticket 22).
   shojiFeeds: () => Object.fromEntries([...boxes.values()].map((b) => [b.name, b.feedUp])),
 });

@@ -48,7 +48,7 @@ const selected = (p: Page = page) => p.locator("[data-testid=space][data-selecte
 const state = (p: Page = page): Promise<SpaceView[]> => spaces(p);
 const spaceOf = async (project: string) => (await state()).find((s) => s.project === project)!;
 /** Tile ids the window's main process holds a terminal link for. */
-const attached = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiAttached: () => string[] }).shojiAttached().sort());
+const terminalLinks = (): Promise<string[]> => app.evaluate(() => (globalThis as unknown as { shojiTerminalLinks: () => string[] }).shojiTerminalLinks().sort());
 const sizeOf = async (address: string) => (await rt.get(address))?.size;
 
 test("the sidebar creates spaces: a directory completed from the box, its agent kind; a missing directory is refused", async () => {
@@ -140,7 +140,7 @@ test("only the shown space and the one used just before it stay attached; switch
   await expect(selected()).toContainText("gamma-project");
   const beta = await spaceOf("beta-project");
   const gamma = await spaceOf("gamma-project");
-  await expect.poll(async () => (await attached()).includes(gamma.tiles[0]!.id)).toBe(true);
+  await expect.poll(async () => (await terminalLinks()).includes(gamma.tiles[0]!.id)).toBe(true);
   // gamma shown, alpha used just before it: both attached, beta never shown since alpha.
   await entry("beta-project").click();
   await expect(selected()).toContainText("beta-project");
@@ -148,7 +148,7 @@ test("only the shown space and the one used just before it stay attached; switch
   await expect(selected()).toContainText("gamma-project");
   // Now: gamma shown, beta kept; alpha detached.
   const ids = (s: SpaceView) => s.tiles.map((t) => t.id);
-  await expect.poll(attached).toEqual([...ids(beta), ...ids(gamma)].sort());
+  await expect.poll(terminalLinks).toEqual([...ids(beta), ...ids(gamma)].sort());
   // hc agrees: alpha's terminals have no viewer, so they are at hc's headless size.
   for (const t of alpha.tiles) await expect.poll(() => sizeOf(t.address!)).toEqual(HEADLESS);
   for (const t of [...beta.tiles, ...gamma.tiles]) expect(await sizeOf(t.address!)).not.toEqual(HEADLESS);
@@ -162,7 +162,7 @@ test("only the shown space and the one used just before it stay attached; switch
   expect(text).toMatch(/^row-1$/m);
   expect(text).toMatch(/^row-150$/m);
   expect(text.indexOf("row-1\n")).toBeLessThan(text.indexOf("row-150"));
-  await expect.poll(attached).toEqual([...ids(alpha), ...ids(gamma)].sort());
+  await expect.poll(terminalLinks).toEqual([...ids(alpha), ...ids(gamma)].sort());
   for (const t of beta.tiles) await expect.poll(() => sizeOf(t.address!)).toEqual(HEADLESS);
   // Its terminals are back at their tiles' sizes.
   const cols = await page.evaluate((id) => window.shojiTerms[id]!.cols, shell.id);
