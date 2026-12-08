@@ -28,6 +28,14 @@ _Avoid_: Pane, window, split, tab
 One to three tiles stacked top to bottom in a space's main area; a space's tiles form a row of columns. Columns are shared by every client; whether one is folded is per client.
 _Avoid_: Stack, group, split
 
+**Floor**:
+The narrowest a tile type lets its column be (one width for terminals, one for viewers); a column's floor is the largest of its tiles'. Nothing goes below it.
+_Avoid_: Default width, minimum window size
+
+**Width limits**:
+A column's minimum and maximum width, set by you and shared by every client. An unset minimum is the floor; an unset maximum is none. A column shown alone fills the room whatever its maximum.
+_Avoid_: Size constraints, bounds
+
 **Folded**:
 The state of a column that you have reduced to a spine in its place in the row; its tiles are still alive.
 _Avoid_: Minimized, parked, hidden, closed, collapsed
@@ -85,6 +93,10 @@ _Avoid_: Poll, choice dialog
 **Feedback**:
 What a human sends back to an agent from a viewer: an answer to a review, a selection, or a comment.
 _Avoid_: Response, reply, input
+
+**Attachment**:
+A file a human hands to a terminal tile, such as a screenshot or a recording, that lands on that tile's box and is referred to there by its path. Unlike feedback, it answers nothing; it lasts only as long as the terminal.
+_Avoid_: Upload, paste, file drop
 
 **Nudge**:
 A short line typed into an agent's terminal telling it that feedback is waiting.
