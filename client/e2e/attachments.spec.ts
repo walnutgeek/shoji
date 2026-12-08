@@ -1,0 +1,178 @@
+// Attachments (tickets 15 and 16): pasting an image or copied files into a terminal tile, or
+// dropping files on it, puts them beside its terminal and types their paths; text pastes as
+// before. The main process's clipboard reads are stubbed for the spec, so it never touches the
+// clipboard of the machine running it; a paste event and a drop are made in the page.
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { findHc, shortTempDir } from "../test/hc";
+import { appHcEnv, createSpace, launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, typeInto, zoomToFit } from "./app";
+
+const hc = findHc();
+test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
+test.describe.configure({ mode: "serial" });
+
+let app: ElectronApplication;
+let page: Page;
+let dir: string;
+let filesDir: string;
+
+const MB = 1024 * 1024;
+/** A 1x1 PNG. */
+const PNG = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")];
+
+test.beforeAll(async () => {
+  dir = shortTempDir("shoji-att-");
+  const projectDir = join(realpathSync(dir), "att-project");
+  filesDir = join(realpathSync(dir), "files");
+  mkdirSync(projectDir);
+  mkdirSync(join(filesDir, "a folder"), { recursive: true });
+  writeFileSync(join(filesDir, "notes one.txt"), "first file\n");
+  writeFileSync(join(filesDir, "two.bin"), Buffer.from([0, 1, 2, 255]));
+  writeFileSync(join(filesDir, "big.mov"), Buffer.alloc(11 * MB));
+  ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }));
+  const est = await minimums(page);
+  const size = { width: Math.ceil(row(est, 1) * 1.1), height: Math.ceil(est.height * 1.4) };
+  await zoomToFit(app, page, size.width, size.height);
+  await setMainSize(app, page, size.width, size.height);
+  await createSpace(page, projectDir, { agent: "claude" });
+  await page.getByTestId("add-shell").click();
+  await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
+});
+
+test.afterAll(async () => {
+  await app?.close();
+  if (dir) {
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const shell = () => page.locator(`${SHOWN_TILES}[data-type=shell]`);
+const screen = () => screenOf(page, shell());
+const status = () => shell().getByTestId("attach-status");
+
+/** Stubs what the main process reads from the clipboard: its text, and data by type. */
+async function clipboardHolds(text: string, data: Record<string, string | number[]>): Promise<void> {
+  await app.evaluate(({ clipboard }, { text, data }) => {
+    const blob = (v: string | number[]) => new Blob([typeof v === "string" ? v : new Uint8Array(v)]);
+    const item = { types: Object.keys(data), getType: async (t: string) => blob(data[t]!) };
+    clipboard.read = async () => (Object.keys(data).length ? [item] : []) as never;
+    clipboard.readText = async () => text;
+  }, { text, data });
+}
+
+/**
+ * Types `printf` and a marker before the cursor, to show what gets typed after it on Enter. The
+ * marker is split in two quoted halves, so only the output has it whole.
+ */
+async function startLine(marker: string): Promise<void> {
+  await typeInto(page, shell(), `clear; printf '${marker[0]}''${marker.slice(1)}'; printf '<%s>' `);
+}
+
+/** The paths printed for a line started with `startLine(marker)`. */
+async function printed(marker: string): Promise<string[]> {
+  const m = (await screen()).match(new RegExp(`${marker}((?:<[^>]*>)*)`, "g"))?.at(-1) ?? "";
+  return [...m.slice(marker.length).matchAll(/<([^>]*)>/g)].map((x) => x[1]!);
+}
+
+test("Ctrl+V with only an image on the clipboard attaches it as paste-HHMMSS.png and types its path", async () => {
+  await clipboardHolds("", { "image/png": PNG });
+  await startLine("IMG");
+  await page.keyboard.press("Control+V");
+  await expect.poll(screen).toMatch(/paste-\d{6}\.png $/m);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => printed("IMG")).toHaveLength(1);
+  const [path] = await printed("IMG");
+  expect(path).toMatch(/\/paste-\d{6}\.png$/);
+  expect([...readFileSync(path!)]).toEqual(PNG);
+  await expect(status()).toBeHidden();
+});
+
+test("Ctrl+V with text on the clipboard still sends ^V, even with an image there too", async () => {
+  await clipboardHolds("some text", { "text/plain": "some text", "image/png": PNG });
+  // One raw byte, shown in hex: ^V is 16.
+  await typeInto(page, shell(), "clear; stty -icanon -iexten -echo; head -c 1 | od -An -tx1; stty sane\n");
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Control+V");
+  await expect.poll(screen).toMatch(/^ 16$/m);
+});
+
+test("a paste event with text pastes the text as before, without asking for an attachment", async () => {
+  await clipboardHolds("echo pasted-$((2*3))", { "text/plain": "echo pasted-$((2*3))", "image/png": PNG });
+  await typeInto(page, shell(), "clear; ");
+  const id = await shell().getAttribute("data-tile-id");
+  await page.evaluate((id) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", "echo pasted-$((2*3))");
+    const textarea = window.shojiTerms[id!]!.textarea!;
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, id);
+  await expect.poll(screen).toContain("echo pasted-$((2*3))");
+  await page.keyboard.press("Enter");
+  await expect.poll(screen).toMatch(/^pasted-6$/m);
+});
+
+test("a paste event (Cmd+V, Ctrl+Shift+V, the menu) with only an image attaches it too", async () => {
+  await clipboardHolds("", { "image/png": PNG });
+  await startLine("EVT");
+  const id = await shell().getAttribute("data-tile-id");
+  await page.evaluate((id) => {
+    const textarea = window.shojiTerms[id!]!.textarea!;
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
+  }, id);
+  await expect.poll(screen).toMatch(/paste-\d{6}\.png $/m);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => printed("EVT")).toHaveLength(1);
+  expect([...readFileSync((await printed("EVT"))[0]!)]).toEqual(PNG);
+});
+
+test("copied files are attached in order; a folder and a file over 8 MB are skipped, saying why", async () => {
+  const names = ["notes one.txt", "big.mov", "a folder", "two.bin"];
+  const uris = names.map((n) => pathToFileURL(join(filesDir, n)).href).join("\r\n");
+  // Nautilus's text names the files: not text to paste.
+  await clipboardHolds(names.map((n) => join(filesDir, n)).join("\n"), { "text/uri-list": uris });
+  await startLine("FILES");
+  await page.keyboard.press("Control+V");
+  await expect(status()).toHaveText("big.mov is 11 MB; attachments are limited to 8 MB · a folder is a folder; attach files instead");
+  await expect.poll(screen).toMatch(/two\.bin $/m);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => printed("FILES")).toHaveLength(2);
+  const [one, two] = await printed("FILES");
+  // hc puts a space in a name as `_`.
+  expect(one).toMatch(/\/notes_one\.txt$/);
+  expect(readFileSync(one!, "utf8")).toBe("first file\n");
+  expect([...readFileSync(two!)]).toEqual([0, 1, 2, 255]);
+  // The note goes after a few seconds.
+  await expect(status()).toBeHidden({ timeout: 10_000 });
+});
+
+/** Drops files made in the page (name, bytes) on the shell tile, after dragging them over it. */
+async function drop(files: { name: string; size?: number; text?: string }[]): Promise<void> {
+  const id = await shell().getAttribute("data-tile-id");
+  await page.evaluate(({ id, files }) => {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(new File([f.text ?? new Uint8Array(f.size ?? 0)], f.name));
+    const target = document.querySelector(`[data-tile-id="${id}"] .term`)!;
+    target.dispatchEvent(new DragEvent("dragenter", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    (window as { dropHighlighted?: boolean }).dropHighlighted = target.closest("[data-tile-id]")!.classList.contains("file-drop");
+    target.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, { id, files });
+}
+
+test("files dropped on a terminal tile are attached and their paths typed, the big one skipped", async () => {
+  await startLine("DROP");
+  await drop([{ name: "dropped.txt", text: "dropped bytes" }, { name: "huge.bin", size: 9 * MB }, { name: "it's here.md", text: "# hi" }]);
+  expect(await page.evaluate(() => (window as { dropHighlighted?: boolean }).dropHighlighted)).toBe(true);
+  await expect(shell()).not.toHaveClass(/file-drop/);
+  await expect(status()).toHaveText("huge.bin is 9 MB; attachments are limited to 8 MB");
+  await expect.poll(screen).toMatch(/here\.md'? $/m);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => printed("DROP")).toHaveLength(2);
+  const [a, b] = await printed("DROP");
+  expect(readFileSync(a!, "utf8")).toBe("dropped bytes");
+  expect(b).toMatch(/here\.md$/);
+  expect(readFileSync(b!, "utf8")).toBe("# hi");
+});

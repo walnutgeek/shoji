@@ -40,6 +40,7 @@ import { spineLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { takeCopies } from "./clipboard";
+import { takeAttachments } from "./attach";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector } from "./inspector";
@@ -962,7 +963,9 @@ function tileHeader(box: string, tile: TileView, extra: HTMLElement[]) {
 function mount(box: string, tile: TileView): TermUi {
   const usage = el("span", { class: "usage-badge", "data-testid": "usage-badge" });
   usage.hidden = true;
-  const { key, header, label, status, agent, controls, badge, pin } = tileHeader(box, tile, [usage]);
+  const attaching = el("span", { class: "attach-status", "data-testid": "attach-status", "aria-live": "polite" });
+  attaching.hidden = true;
+  const { key, header, label, status, agent, controls, badge, pin } = tileHeader(box, tile, [usage, attaching]);
   const termEl = el("div", { class: "term" });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   // A box that's down: its tiles can't attach until it's back.
@@ -987,9 +990,12 @@ function mount(box: string, tile: TileView): TermUi {
   }
   fit.fit();
   term.onData((data) => tileApi.input(key, data));
+  // Pastes and file drops hand files over as attachments (attach.ts); Ctrl+V is its key.
+  const pasteKey = takeAttachments({ root, term, key, line: attaching, tile: tileApi, clipboard: window.shoji.clipboard });
   // Shift+Enter: xterm sends a plain \r, the same as Enter, so agents submit. ESC CR is what
   // Claude Code and pi read as a new line (what their terminal setup binds Shift+Enter to).
   term.attachCustomKeyEventHandler((e) => {
+    if (!pasteKey(e)) return false;
     if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return true;
     if (e.type === "keydown") {
       e.preventDefault(); // no keypress after it, which xterm would send as \r

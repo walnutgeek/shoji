@@ -208,10 +208,31 @@ export interface ViewerApi {
   onUsed(cb: (key: string) => void): void;
 }
 
-/** The system clipboard, written from the main process. */
+/**
+ * A file a paste hands over, read by the main process: its name and size, and its bytes unless it
+ * is a folder or over the 8 MB an attachment can be (then it is only named, to say so), or it
+ * couldn't be read (`error` says why).
+ */
+export interface PastedFile {
+  name: string;
+  size: number;
+  folder?: boolean;
+  bytes?: Uint8Array;
+  error?: string;
+}
+
+/**
+ * What a paste in a terminal tile hands over (ticket 15): `text` and `nothing` paste as before (the
+ * renderer has the text already, or sends Ctrl+V's byte); `files` and `image` are attached.
+ */
+export type Pasted = { kind: "text" | "nothing" } | { kind: "files" | "image"; files: PastedFile[] };
+
+/** The system clipboard, through the main process. */
 export interface ClipboardApi {
   /** Puts `text` on the clipboard (on Linux, the primary selection too): a terminal program's OSC 52 copy. */
   write(text: string): void;
+  /** What a paste you made in a terminal tile hands over. Asked only on your paste: nothing on a box can ask. */
+  pasted(): Promise<Pasted>;
 }
 
 /**

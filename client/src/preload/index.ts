@@ -63,6 +63,7 @@ const api: ShojiApi = {
   },
   clipboard: {
     write: (text) => ipcRenderer.send("clipboard:write", text),
+    pasted: () => ipcRenderer.invoke("clipboard:pasted"),
   },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
