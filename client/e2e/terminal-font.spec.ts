@@ -1,13 +1,17 @@
-// The terminal font in the built client (ticket 21): with no settings file a terminal is in the
-// bundled JetBrains Mono at 14; a new size or line height in the settings dialog re-fits open
+// The terminal font in the built client (tickets 21, 22): with no settings file a terminal is in
+// the bundled JetBrains Mono at 14; a new size or line height in the settings dialog re-fits open
 // terminals at once (their cols and rows change, the pty gets the resize, the layout's cell
-// follows); a font that isn't installed falls back to the system's monospace font, and nothing
-// breaks, a restart included. Same setup as settings.spec.ts: scratch local hc, stand-in agent,
+// follows); the font field's dropdown lists JetBrains Mono first, then this machine's monospace
+// fonts, and picking one applies it at once; a font that isn't installed says so in the field,
+// falls back to the system's monospace font, and nothing breaks, a restart included. Which fonts
+// are installed differs between machines (and CI may have only one or two), so the dropdown is
+// checked for its first entry and order, and a second entry is picked only if there is one. Same setup as settings.spec.ts: scratch local hc, stand-in agent,
 // headless.
 import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
+import { orderFonts } from "../src/settings/font-list";
 import { launchApp, createSpace, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, appHcEnv, typeInto, zoomToFit } from "./app";
 
 const hc = findHc();
@@ -63,6 +67,9 @@ async function set(key: string, value: string): Promise<void> {
   await expect(dialog()).toBeHidden();
 }
 
+const fontField = () => dialog().getByTestId("setting-terminal.font");
+const options = () => fontField().getByTestId("font-option");
+
 /** The pty's size as the shell sees it matches the xterm's. */
 async function ptyMatches(): Promise<void> {
   const { rows, cols } = await termOf();
@@ -111,9 +118,61 @@ test("a new line height re-fits too: fewer rows, as many cols, a taller cell", a
   await ptyMatches();
 });
 
-test("a font that isn't installed falls back to monospace; the terminal still works, after a restart too", async () => {
+test("the font dropdown lists JetBrains Mono first, then the installed monospace fonts; picking one applies it at once", async () => {
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(dialog()).toBeVisible();
+  await expect(fontField().getByTestId("font-list")).toBeHidden();
+  await fontField().getByTestId("font-open").click();
+  await expect(fontField().getByTestId("font-list")).toBeVisible();
+  await expect(options().first()).toHaveAttribute("data-font", "JetBrains Mono");
+  await expect(options().first()).toContainText("bundled");
+  // Each entry is drawn in its own font.
+  expect(await options().first().evaluate((li) => getComputedStyle(li).fontFamily)).toBe('"JetBrains Mono", monospace');
+  // The list is filled in once the fonts are counted; then no name is in it twice.
+  await expect(fontField().getByTestId("font-list")).toHaveAttribute("aria-busy", "false");
+  const fonts = await options().evaluateAll((lis) => lis.map((li) => li.getAttribute("data-font")!));
+  expect(new Set(fonts.map((f) => f.toLowerCase())).size).toBe(fonts.length);
+  // In the dropdown's order: the bundled one, the popular ones installed, the rest A to Z.
+  expect(fonts).toEqual(orderFonts(fonts.slice(1)));
+  const listed = await page.evaluate(() => typeof window.queryLocalFonts);
+  test.info().annotations.push({ type: "fonts", description: `queryLocalFonts: ${listed}; listed: ${fonts.join(", ")}` });
+  await expect(fontField().getByTestId("font-note")).toBeHidden();
+
+  // Typing narrows the list to the names holding what is typed.
+  await fontField().getByTestId("field-input").fill("jetbr");
+  await expect.poll(() => options().evaluateAll((lis) => lis.map((li) => li.getAttribute("data-font")!))).toEqual(fonts.filter((f) => f.toLowerCase().includes("jetbr")));
+  // ArrowDown and Enter pick the highlighted entry (the first).
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(fontField().getByTestId("font-list")).toBeHidden();
+  await expect(fontField().getByTestId("field-input")).toHaveValue("JetBrains Mono");
+  await expect(fontField().getByTestId("field-error")).toBeHidden();
+
+  const other = fonts[1];
+  if (other === undefined) {
+    test.info().annotations.push({ type: "skipped", description: "no installed monospace font besides the bundled one here, so none to pick" });
+  } else {
+    await fontField().getByTestId("font-open").click();
+    await options().nth(1).click();
+    await expect(fontField().getByTestId("font-list")).toBeHidden();
+    await expect(fontField().getByTestId("field-input")).toHaveValue(other);
+    await expect.poll(() => page.evaluate(async () => (await window.shoji.settings.get())["terminal.font"])).toBe(other);
+    await expect.poll(async () => (await termOf()).fontFamily).toBe(`"${other}", monospace`);
+    await expect(fontField().getByTestId("font-note")).toBeHidden();
+    await ptyMatches();
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toBeHidden();
+});
+
+test("a font that isn't installed says so in the field and falls back to monospace; the terminal still works, after a restart too", async () => {
   await set("terminal.font", "No Such Font 21");
   await expect.poll(async () => (await termOf()).fontFamily).toBe('"No Such Font 21", monospace');
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(fontField().getByTestId("font-note")).toHaveText("not installed — using the fallback");
+  await expect(fontField().getByTestId("field-input")).toHaveValue("No Such Font 21");
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toBeHidden();
   const c = await cell();
   expect(c.width).toBeGreaterThan(0);
   expect(c.height).toBeGreaterThan(0);

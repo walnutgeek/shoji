@@ -47,6 +47,7 @@ import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
 import { SettingsStore } from "./settings";
 import { handleSettings } from "./settings-ipc";
+import { grantLocalFonts } from "./permissions";
 
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
@@ -588,6 +589,7 @@ handleSettings(new SettingsStore(configBase));
 
 void app.whenReady().then(() => {
   app.dock?.setIcon(nativeImage.createFromPath(ICON));
+  grantLocalFonts((wc) => viewers.has(wc));
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

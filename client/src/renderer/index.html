@@ -211,6 +211,18 @@
       .input-field .reset:hover { background: #3a3a3a; }
       .input-field .reset[hidden], .input-field .field-error[hidden] { display: none; }
       .input-field .field-error { flex-basis: 100%; color: #f48771; font-size: 12px; }
+      /* The font field (ticket 22): the text box with a ▾, and under it a list of the installed monospace fonts, each in its own font; a note when the saved font isn't installed. */
+      .font-field .font-box { position: relative; display: inline-flex; align-items: baseline; gap: 2px; }
+      .font-field .font-open { font: inherit; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; border-radius: 3px; }
+      .font-field .font-open:hover { background: #3a3a3a; }
+      .font-field .font-list[hidden] { display: none; }
+      .font-field .font-list { position: absolute; top: 100%; left: 0; right: 0; z-index: 1; margin: 2px 0 0; padding: 2px 0; list-style: none; max-height: 14em; overflow-y: auto; background: #1e1e1e; border: 1px solid #555; border-radius: 3px; box-shadow: 0 4px 12px #000a; }
+      .font-field .font-list li { padding: 2px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+      .font-field .font-list li:hover, .font-field .font-list li[aria-selected=true] { background: #3a3a3a; }
+      .font-field .font-list li.current { color: #9cc2ff; }
+      .font-field .font-list .tag { font: 11px system-ui, sans-serif; color: #999; margin-left: 6px; }
+      .input-field .field-note[hidden] { display: none; }
+      .input-field .field-note { flex-basis: 100%; color: #d7ba7d; font-size: 12px; }
       #picker[hidden] { display: none; }
       #picker { position: fixed; inset: 0; margin: auto; width: max-content; min-width: 220px; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
       #picker h2 { font-size: 14px; margin: 0 0 8px; }

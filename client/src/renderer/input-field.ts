@@ -1,6 +1,7 @@
-// A typed-in field (tickets 18, 20): a text box, a ↺ reset shown only when there is something to
+// A typed-in field (tickets 18, 20, 22): a text box, a ↺ reset shown only when there is something to
 // reset, and an inline error. The number field (`number-field.ts`) and the text field
-// (`text-field.ts`) are this with their own idea of what the text means.
+// (`text-field.ts`) are this with their own idea of what the text means; the font field
+// (`font-field.ts`) is the text field with a list to pick from.
 //
 // Every change is live: what you type is checked (`check`) a moment after you stop, or at once on
 // Enter or on leaving the field, and committed (`commit`) when it passes. One that doesn't shows its
@@ -49,10 +50,11 @@ export interface InputKind<V> {
 /** One typed-in field: append `el` where it goes, and call `update` when its value changes. */
 export class InputField<V> {
   readonly el: HTMLElement;
-  private readonly input: HTMLInputElement;
+  protected readonly input: HTMLInputElement;
   private readonly resetButton: HTMLButtonElement;
   private readonly error: HTMLElement;
-  private value: V;
+  /** The value now (the last committed, or from elsewhere). */
+  protected value: V;
   /** Whether you typed since the field last showed its value: what you typed stays until you leave it. */
   private edited = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -102,6 +104,13 @@ export class InputField<V> {
   focus(): void {
     this.input.focus();
     this.input.select();
+  }
+
+  /** Puts `text` in the box as if typed, and checks and commits it at once (a pick from a list). */
+  protected type(text: string): void {
+    this.input.value = text;
+    this.edited = true;
+    this.settle();
   }
 
   private typing(): boolean {

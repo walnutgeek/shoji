@@ -14,7 +14,7 @@ export interface TermFont {
 }
 
 /** A font name as a CSS string: in double quotes, with any quote or backslash in it escaped. */
-function cssString(name: string): string {
+export function cssString(name: string): string {
   return `"${name.replace(/[\\"]/g, (c) => `\\${c}`).replace(/\n/g, "\\A ")}"`;
 }
 

@@ -1,15 +1,18 @@
-// The settings dialog (tickets 18, 20): this client's own settings (`settings/settings.ts`), from
+// The settings dialog (tickets 18, 20, 22): this client's own settings (`settings/settings.ts`), from
 // the gear in the sidebar footer or Ctrl+, (Cmd+, on macOS). A small modal over the tiles, in two
 // sections: Layout (the floors) and Terminal (font, size, line height, copy on select). Each field
 // sets its setting as you type or click, so there is no Save, and each has its own ↺ back to the
 // default; Escape or a click outside closes it. A number is a number field (`number-field.ts`), a
-// name a text field (`text-field.ts`), on/off a checkbox (`checkbox-field.ts`). Which fields go
+// name a text field (`text-field.ts`), the font a text field with the installed fonts to pick from
+// (`font-field.ts`), on/off a checkbox (`checkbox-field.ts`). Which fields go
 // where, in what words, is `settings/form.ts`. It opens and closes through `popup` (popups.ts), so
 // a viewer tile under it shows its snapshot.
 import type { SettingsApi } from "../shared/api";
 import { SETTING_SECTIONS, settingField } from "../settings/form";
 import { settingProblem, type SettingKey, type Settings } from "../settings/settings";
 import { CheckboxField } from "./checkbox-field";
+import { FontField } from "./font-field";
+import { fontRenders, localFonts } from "./local-fonts";
 import { NumberField } from "./number-field";
 import { TextField } from "./text-field";
 import { onEscape } from "./overlay";
@@ -147,6 +150,10 @@ export class SettingsDialog {
       }
       case "text": {
         const field = new TextField({ ...common, value: f.value, maxLength: f.maxLength, validate: (v) => settingProblem(key, v) });
+        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<string>(s, key)) };
+      }
+      case "font": {
+        const field = new FontField({ ...common, value: f.value, maxLength: f.maxLength, validate: (v) => settingProblem(key, v), fonts: localFonts, renders: fontRenders });
         return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<string>(s, key)) };
       }
       case "checkbox": {

@@ -44,8 +44,8 @@ describe("one field for the settings now", () => {
     expect(settingField(defaultSettings(), "terminal.lineHeight")).toEqual({ control: "number", value: 1, unit: "", decimals: 1, reset: false });
   });
 
-  test("the font: a text field with its limit", () => {
-    expect(settingField(defaultSettings(), "terminal.font")).toEqual({ control: "text", value: "JetBrains Mono", maxLength: 100, reset: false });
+  test("the font: a font field (a text field with the installed fonts to pick from), with its limit", () => {
+    expect(settingField(defaultSettings(), "terminal.font")).toEqual({ control: "font", value: "JetBrains Mono", maxLength: 100, reset: false });
   });
 
   test("copy on select: a checkbox", () => {

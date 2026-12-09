@@ -1,10 +1,11 @@
-// The settings dialog's fields (tickets 18, 20): its sections, which settings each shows in what
+// The settings dialog's fields (tickets 18, 20, 22): its sections, which settings each shows in what
 // order and words, and what each field shows for the settings now. Pure;
 // `renderer/settings-dialog.ts` draws it.
 //
 // **Layout** has the floors; **Terminal** has the font, its size and line height, and copy on
 // select. Each setting's kind says how it is edited: a number field (whole, or with its step's
-// decimals), a text field, or a checkbox.
+// decimals), a text field, or a checkbox. The font is a text field with the installed monospace
+// fonts to pick from (a font field).
 import { decimalsOf, SETTINGS, specOf, type SettingKey, type Settings } from "./settings";
 
 /** One section of the dialog: its heading and its fields, in order. */
@@ -36,11 +37,11 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
 /**
  * One field for the settings now: which control edits it, its value, and whether its reset shows
  * (only when the value isn't the default). A number field has its unit ("" for none) and how many
- * decimals it writes; a text field its longest.
+ * decimals it writes; a text or font field its longest.
  */
 export type SettingField =
   | { control: "number"; value: number; unit: string; decimals: number; reset: boolean }
-  | { control: "text"; value: string; maxLength: number; reset: boolean }
+  | { control: "text" | "font"; value: string; maxLength: number; reset: boolean }
   | { control: "checkbox"; value: boolean; reset: boolean };
 
 export function settingField(s: Settings, key: SettingKey): SettingField {
@@ -53,7 +54,7 @@ export function settingField(s: Settings, key: SettingKey): SettingField {
     case "stepped":
       return { control: "number", value: value as number, unit: spec.unit ?? "", decimals: decimalsOf(spec.step), reset };
     case "text":
-      return { control: "text", value: value as string, maxLength: spec.maxLength, reset };
+      return { control: key === "terminal.font" ? "font" : "text", value: value as string, maxLength: spec.maxLength, reset };
     case "onOff":
       return { control: "checkbox", value: value as boolean, reset };
   }
