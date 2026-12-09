@@ -79,14 +79,24 @@ async function ptyMatches(): Promise<void> {
 
 test("with no settings file a terminal renders in the bundled JetBrains Mono at 14", async () => {
   expect(existsSync(join(dir, "config", ".settings.json"))).toBe(false);
+  // With no terminal mounted yet the cell is measured from the font, as xterm measures it.
+  const measured = await cell();
   await createSpace(page, join(realpathSync(dir), "proj"));
   await page.getByTestId("add-shell").click();
   await expect(shell()).toBeVisible();
   expect(await termOf()).toMatchObject({ fontFamily: '"JetBrains Mono", monospace', fontSize: 14, lineHeight: 1 });
+  // The terminal lays out the same row height; the width as well, within xterm's DOM renderer's rounding (the WebGL one floors it).
+  const laid = await cell();
+  expect(laid.height).toBe(measured.height);
+  expect(Math.abs(laid.width - measured.width)).toBeLessThan(1);
   // The bundled face is loaded (from the build's fonts/, not an installed copy), and the page uses it.
   const faces = await page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family.replace(/"/g, ""), weight: f.weight, status: f.status })));
   expect(faces).toContainEqual({ family: "JetBrains Mono", weight: "400", status: "loaded" });
   expect(await page.evaluate(() => document.fonts.check('14px "JetBrains Mono"'))).toBe(true);
+  // The build put the faces and their licence beside the page.
+  for (const name of ["JetBrainsMono-Regular.woff2", "JetBrainsMono-Bold.woff2", "OFL.txt"]) {
+    expect(existsSync(join(import.meta.dirname, "..", "out", "renderer", "fonts", name)), name).toBe(true);
+  }
   await ptyMatches();
 });
 

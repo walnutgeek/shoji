@@ -35,8 +35,9 @@ test.beforeAll(async () => {
   ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }, "", { agents: { claude: REPORTER } }));
   rt = await connectBox("local", { kind: "local", command: (hc as { path: string }).path, env: scratchHcEnv(process.env, join(dir, "hc")) });
   const m = await minimums(page);
-  await zoomToFit(app, page, row(m, 1), Math.ceil(m.height * 1.5));
-  await setMainSize(app, page, row(m, 1), Math.ceil(m.height * 1.5));
+  // Two terminals side by side and the spine of a third (alpha's shell, folded once its second agent comes).
+  await zoomToFit(app, page, row(m, 1, 1), Math.ceil(m.height * 1.5));
+  await setMainSize(app, page, row(m, 1, 1), Math.ceil(m.height * 1.5));
 });
 
 test.afterAll(async () => {

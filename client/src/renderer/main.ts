@@ -32,7 +32,7 @@ import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileVie
 import { inspect, tileFacts } from "../layout/inspect";
 import { limitProblem } from "../layout/width-limits";
 import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
-import { fontToLoad, probeCell, probeStyle, sameFont, termFont, type TermFont } from "../settings/terminal-font";
+import { fontToLoad, hasFaceToLoad, measureFont, sameFont, termFont, xtermCell, type TermFont } from "../settings/terminal-font";
 import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
@@ -402,14 +402,15 @@ function rowOf(s: SpaceView): Row {
   return { columns, tiles };
 }
 
-let measured: Cell | null = null;
+/** The cell measured from the font (no terminal mounted), and the device pixel ratio it was measured at (a zoom changes it). */
+let measured: { cell: Cell; dpr: number } | null = null;
 /** The terminal font (a setting, ticket 21) every terminal has; null until the settings are read. */
 let font: TermFont | null = null;
 /**
  * The terminal font's cell in CSS px, as xterm itself lays it out (its renderer rounds to device
  * px, which differs between WebGL and DOM renderers). xterm has no public API for this, so it is
  * read from a mounted terminal's render dimensions, falling back to measuring the font (the
- * terminal font set, in a probe span).
+ * terminal font set) as xterm does (`xtermCell`).
  */
 function cell(): Cell {
   for (const t of tiles.values()) {
@@ -419,20 +420,27 @@ function cell(): Cell {
       if (c.width > 0 && c.height > 0) return { width: c.width, height: c.height };
     } catch {}
   }
-  if (measured) return measured;
+  const dpr = window.devicePixelRatio;
+  if (measured && measured.dpr === dpr) return measured.cell;
+  // As xterm measures its char (CharSizeService): a "W" on a canvas, the font's ascent plus descent for its height.
   const f = font ?? termFont(defaultSettings());
-  const probe = el("span", { style: probeStyle(f) }, "W".repeat(32));
-  document.body.append(probe);
-  const r = probe.getBoundingClientRect();
-  probe.remove();
-  measured = probeCell(r, 32, f);
-  return measured;
+  const ctx = new OffscreenCanvas(1, 1).getContext("2d")!;
+  ctx.font = measureFont(f);
+  const w = ctx.measureText("W");
+  measured = { cell: xtermCell({ width: w.width, height: w.fontBoundingBoxAscent + w.fontBoundingBoxDescent }, f.lineHeight, dpr), dpr };
+  return measured.cell;
 }
 
-/** How long a font may take to load before the terminals go on without it (in the fallback). */
+/** How long a font face may take to load before the terminals go on without it (in the fallback). */
 const FONT_WAIT_MS = 3000;
-/** Loads the font the settings name, so no cell is measured in the fallback first; one that never loads (or isn't there) doesn't hold anything up. */
-function loadFont(s: Settings): Promise<unknown> {
+/**
+ * Loads the font the settings name, so no cell is measured in the fallback first. Only a page
+ * @font-face (the bundled font) has anything to load, and only a slow one is waited for, up to
+ * `FONT_WAIT_MS`. An installed font, or one not there at all, needs nothing: null, so the caller
+ * goes on at once rather than a tick later.
+ */
+function loadFont(s: Settings): Promise<unknown> | null {
+  if (!hasFaceToLoad(s, [...document.fonts].map((f) => f.family))) return null;
   return Promise.race([document.fonts.load(fontToLoad(s)).catch(() => []), new Promise((done) => setTimeout(done, FONT_WAIT_MS))]);
 }
 
@@ -457,8 +465,9 @@ function applyFont(f: TermFont): void {
 let settingsSeen = 0;
 /**
  * The settings as read at start and after every change: a new floor lays the space out again at
- * once (settle folds or unfolds); a new terminal font is loaded first (nothing is laid out before
- * the first one is), then set on every terminal (`applyFont`) and the space laid out again.
+ * once (settle folds or unfolds); a new terminal font is loaded first if it has a face to load
+ * (nothing is laid out before the bundled font is), then set on every terminal (`applyFont`) and
+ * the space laid out again.
  */
 function takeSettings(s: Settings): void {
   setCopyOnSelect(s["terminal.copyOnSelect"]);
@@ -471,8 +480,9 @@ function takeSettings(s: Settings): void {
     relayout();
     markReady();
   };
-  if (sameFont(font, f)) take();
-  else void loadFont(s).then(take);
+  const loading = sameFont(font, f) ? null : loadFont(s);
+  if (loading) void loading.then(take);
+  else take();
 }
 settingsApi.get().then(takeSettings, (e: Error) => {
   report(new Error(`cannot read the settings: ${e.message}; using the defaults`));
