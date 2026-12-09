@@ -32,6 +32,7 @@ import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileVie
 import { inspect, tileFacts } from "../layout/inspect";
 import { limitProblem } from "../layout/width-limits";
 import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
+import { fontToLoad, probeCell, probeStyle, sameFont, termFont, type TermFont } from "../settings/terminal-font";
 import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
@@ -402,10 +403,13 @@ function rowOf(s: SpaceView): Row {
 }
 
 let measured: Cell | null = null;
+/** The terminal font (a setting, ticket 21) every terminal has; null until the settings are read. */
+let font: TermFont | null = null;
 /**
  * The terminal font's cell in CSS px, as xterm itself lays it out (its renderer rounds to device
  * px, which differs between WebGL and DOM renderers). xterm has no public API for this, so it is
- * read from a mounted terminal's render dimensions, falling back to measuring the font.
+ * read from a mounted terminal's render dimensions, falling back to measuring the font (the
+ * terminal font set, in a probe span).
  */
 function cell(): Cell {
   for (const t of tiles.values()) {
@@ -416,20 +420,59 @@ function cell(): Cell {
     } catch {}
   }
   if (measured) return measured;
-  const probe = el("span", { style: "position:absolute;visibility:hidden;white-space:pre;line-height:normal;font-family:monospace;font-size:14px" }, "W".repeat(32));
+  const f = font ?? termFont(defaultSettings());
+  const probe = el("span", { style: probeStyle(f) }, "W".repeat(32));
   document.body.append(probe);
   const r = probe.getBoundingClientRect();
   probe.remove();
-  measured = { width: r.width / 32, height: r.height };
+  measured = probeCell(r, 32, f);
   return measured;
 }
 
-/** The settings as read at start and after every change: a new floor lays the space out again at once (settle folds or unfolds). */
+/** How long a font may take to load before the terminals go on without it (in the fallback). */
+const FONT_WAIT_MS = 3000;
+/** Loads the font the settings name, so no cell is measured in the fallback first; one that never loads (or isn't there) doesn't hold anything up. */
+function loadFont(s: Settings): Promise<unknown> {
+  return Promise.race([document.fonts.load(fontToLoad(s)).catch(() => []), new Promise((done) => setTimeout(done, FONT_WAIT_MS))]);
+}
+
+/**
+ * Sets a new terminal font on every mounted terminal and re-fits each (which resizes its pty);
+ * the cell is measured again, and the caller lays the space out again (a larger cell can fold
+ * columns, as a higher floor does).
+ */
+function applyFont(f: TermFont): void {
+  font = f;
+  measured = null;
+  for (const t of tiles.values()) {
+    if (t.kind !== "terminal") continue;
+    t.term.options.fontFamily = f.fontFamily;
+    t.term.options.fontSize = f.fontSize;
+    t.term.options.lineHeight = f.lineHeight;
+    t.fit.fit();
+  }
+}
+
+/** Counts settings taken, so a font that loads after a newer change doesn't undo it. */
+let settingsSeen = 0;
+/**
+ * The settings as read at start and after every change: a new floor lays the space out again at
+ * once (settle folds or unfolds); a new terminal font is loaded first (nothing is laid out before
+ * the first one is), then set on every terminal (`applyFont`) and the space laid out again.
+ */
 function takeSettings(s: Settings): void {
-  floors = floorsOf(s);
   setCopyOnSelect(s["terminal.copyOnSelect"]);
-  relayout();
-  markReady();
+  const seen = ++settingsSeen;
+  const f = termFont(s);
+  const take = () => {
+    if (seen !== settingsSeen) return;
+    if (!sameFont(font, f)) applyFont(f);
+    floors = floorsOf(s);
+    relayout();
+    markReady();
+  };
+  if (sameFont(font, f)) take();
+  else void loadFont(s).then(take);
 }
 settingsApi.get().then(takeSettings, (e: Error) => {
   report(new Error(`cannot read the settings: ${e.message}; using the defaults`));
@@ -996,7 +1039,8 @@ function mount(box: string, tile: TileView): TermUi {
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
-  const term = new Terminal({ scrollback: SCROLLBACK, fontFamily: "monospace", fontSize: 14, allowProposedApi: true });
+  // In the terminal font set (ticket 21): nothing is mounted before the settings are read.
+  const term = new Terminal({ scrollback: SCROLLBACK, ...(font ?? termFont(defaultSettings())), allowProposedApi: true });
   const fit = new FitAddon();
   term.loadAddon(fit);
   const search = new SearchAddon();
