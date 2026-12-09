@@ -186,6 +186,8 @@ test("after a copy on select, pasting what was copied (a middle-click, Ctrl+Shif
   await typeInto(page, shell(), "clear; echo got-");
   // What the copy wrote is what a middle-click (Linux's primary selection) or Ctrl+Shift+V would paste.
   await pasteEvent(process.platform === "linux" ? after.selection.at(-1)! : after.clipboard.at(-1)!);
+  // The paste first asks the main process about files, so it lands a moment later: wait for it on the line.
+  await expect.poll(() => screenOf(page, shell())).toMatch(/echo got-pasteme/);
   await page.keyboard.press("Enter");
   await expect.poll(() => screenOf(page, shell())).toMatch(/^got-pasteme$/m);
   // The paste, and the typing, wrote nothing.

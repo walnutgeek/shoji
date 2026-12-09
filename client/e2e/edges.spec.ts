@@ -147,8 +147,8 @@ test("a double-click on the edge clears both limits", async () => {
   await edge.dblclick();
   await expect.poll(async () => (await columnOf(ids.agent)).min).toBeNull();
   expect((await columnOf(ids.agent)).max).toBeNull();
-  // Equal shares again.
-  await expect.poll(async () => Math.abs((await widthOf(page, ids.agent)) - (await widthOf(page, ids.s2)))).toBeLessThanOrEqual(2);
+  // Equal shares again (within a px each way, which a fractional zoom can stretch a little).
+  await expect.poll(async () => Math.abs((await widthOf(page, ids.agent)) - (await widthOf(page, ids.s2)))).toBeLessThanOrEqual(2 * PX);
 });
 
 test("a narrower drag sets the maximum and gives the room to the other columns", async () => {
