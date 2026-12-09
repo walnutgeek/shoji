@@ -4,12 +4,12 @@
 //
 // **Layout** has the floors; **Terminal** has the font, its size and line height, and copy on
 // select. Each setting's kind says how it is edited: a number field (whole, or with its step's
-// decimals), a text field, or a checkbox. The font is a text field with the installed monospace
-// fonts to pick from (a font field).
+// decimals), a text field, or a checkbox. A text setting whose spec says `control: "font"` (the
+// font) is a text field with the installed monospace fonts to pick from (a font field).
 import { decimalsOf, SETTINGS, specOf, type SettingKey, type Settings } from "./settings";
 
 /** One section of the dialog: its heading and its fields, in order. */
-export interface SettingSection {
+interface SettingSection {
   title: string;
   fields: readonly { key: SettingKey; label: string }[];
 }
@@ -54,7 +54,7 @@ export function settingField(s: Settings, key: SettingKey): SettingField {
     case "stepped":
       return { control: "number", value: value as number, unit: spec.unit ?? "", decimals: decimalsOf(spec.step), reset };
     case "text":
-      return { control: key === "terminal.font" ? "font" : "text", value: value as string, maxLength: spec.maxLength, reset };
+      return { control: spec.control ?? "text", value: value as string, maxLength: spec.maxLength, reset };
     case "onOff":
       return { control: "checkbox", value: value as boolean, reset };
   }

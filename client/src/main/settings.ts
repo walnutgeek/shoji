@@ -5,7 +5,7 @@
 // apart from the file; Electron is wired in `settings-ipc.ts`.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultSettings, isSettingKey, parseSettings, serializeSettings, SETTINGS, withSetting, type Settings } from "../settings/settings";
+import { checkSetting, defaultSettings, isSettingKey, parseSettings, serializeSettings, SETTINGS, withSetting, type Settings } from "../settings/settings";
 
 export const SETTINGS_SCHEMA = 1;
 
@@ -48,7 +48,7 @@ export class SettingsStore {
   /** Sets one setting, writes the file and tells the listeners; a bad key or value throws, and changes nothing. */
   set(key: string, value: unknown): Settings {
     if (!isSettingKey(key)) throw new Error("no such setting");
-    return this.change(withSetting(this.settings, key, value as never));
+    return this.change(withSetting(this.settings, key, checkSetting(key, value)));
   }
 
   /** Puts one setting back to its default (it leaves the file). */

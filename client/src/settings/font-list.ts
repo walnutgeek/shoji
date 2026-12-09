@@ -12,7 +12,7 @@ import { SETTINGS } from "./settings";
 export const BUNDLED_FONT = SETTINGS["terminal.font"].default;
 
 /** Popular terminal fonts, offered right after the bundled one when installed. */
-export const POPULAR_FONTS: readonly string[] = [
+const POPULAR_FONTS: readonly string[] = [
   "Fira Code",
   "Cascadia Code",
   "Source Code Pro",

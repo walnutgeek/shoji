@@ -9,7 +9,7 @@
 // a viewer tile under it shows its snapshot.
 import type { SettingsApi } from "../shared/api";
 import { SETTING_SECTIONS, settingField } from "../settings/form";
-import { settingProblem, type SettingKey, type Settings } from "../settings/settings";
+import { checkSetting, settingProblem, type SettingKey, type Settings } from "../settings/settings";
 import { CheckboxField } from "./checkbox-field";
 import { FontField } from "./font-field";
 import { fontRenders, localFonts } from "./local-fonts";
@@ -138,30 +138,29 @@ export class SettingsDialog {
     const common = {
       label,
       reset: f.reset,
-      commit: (v: unknown) => this.api.set(key, v as never),
+      // The field's value comes back untyped; checkSetting checks it for this key (as the main process does again).
+      commit: (v: unknown) => this.api.set(key, checkSetting(key, v)),
+      validate: (v: unknown) => settingProblem(key, v),
       onReset: () => void this.api.reset(key),
       resetTitle: "Back to the default",
       testid: `setting-${key}`,
     };
     switch (f.control) {
-      case "number": {
-        const field = new NumberField({ ...common, value: f.value, unit: f.unit, decimals: f.decimals, validate: (v) => settingProblem(key, v) });
-        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<number>(s, key)) };
-      }
-      case "text": {
-        const field = new TextField({ ...common, value: f.value, maxLength: f.maxLength, validate: (v) => settingProblem(key, v) });
-        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<string>(s, key)) };
-      }
-      case "font": {
-        const field = new FontField({ ...common, value: f.value, maxLength: f.maxLength, validate: (v) => settingProblem(key, v), fonts: localFonts, renders: fontRenders });
-        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<string>(s, key)) };
-      }
-      case "checkbox": {
-        const field = new CheckboxField({ ...common, value: f.value });
-        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<boolean>(s, key)) };
-      }
+      case "number":
+        return controlOf(new NumberField({ ...common, value: f.value, unit: f.unit, decimals: f.decimals }), key);
+      case "text":
+        return controlOf(new TextField({ ...common, value: f.value, maxLength: f.maxLength }), key);
+      case "font":
+        return controlOf(new FontField({ ...common, value: f.value, maxLength: f.maxLength, listFonts: localFonts, renders: fontRenders }), key);
+      case "checkbox":
+        return controlOf(new CheckboxField({ ...common, value: f.value }), key);
     }
   }
+}
+
+/** The dialog's hold on a drawn field for `key`: its element, its focus, and showing the settings now in it. */
+function controlOf<V>(field: { el: HTMLElement; focus(): void; update(value: V, reset: boolean): void }, key: SettingKey): Control {
+  return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<V>(s, key)) };
 }
 
 /** A field's value for the settings now, and whether its ↺ shows. */

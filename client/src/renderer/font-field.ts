@@ -12,7 +12,7 @@ import { TextField, type TextFieldOptions } from "./text-field";
 
 export interface FontFieldOptions extends TextFieldOptions {
   /** The fonts to offer, in order (asked when the field is made; `local-fonts.ts`). */
-  fonts(): Promise<string[]>;
+  listFonts(): Promise<string[]>;
   /** Whether a name draws a face of its own here, for a saved font the list leaves out. */
   renders(name: string): boolean;
 }
@@ -24,11 +24,11 @@ export class FontField extends TextField {
   private readonly list: HTMLElement;
   private readonly note: HTMLElement;
   /** The fonts to offer, once known (the list's aria-busy goes false); until then, the bundled one alone. */
-  private fonts: string[] | null = null;
+  private listed: string[] | null = null;
   /** What the open list shows now (empty while shut). */
   private shown: string[] = [];
   /** What the open list was narrowed to. */
-  private filtered = "";
+  private typedFilter = "";
   /** The highlighted entry in `shown`, or -1. */
   private active = -1;
   private readonly listId = `font-list-${++lists}`;
@@ -62,11 +62,11 @@ export class FontField extends TextField {
     // Before the field's own Enter (which commits what is typed): an Enter on a highlighted entry picks it instead.
     box.addEventListener("keydown", (e) => this.key(e), true);
 
-    void fontOpts.fonts().then((fonts) => {
-      this.fonts = fonts;
+    void fontOpts.listFonts().then((fonts) => {
+      this.listed = fonts;
       this.list.setAttribute("aria-busy", "false");
       this.showNote();
-      if (!this.list.hidden) this.openList(this.filtered);
+      if (!this.list.hidden) this.openList(this.typedFilter);
     });
   }
 
@@ -96,8 +96,8 @@ export class FontField extends TextField {
 
   /** Opens the list (or redraws it, open) on the fonts holding `typed`; it shuts when none do. */
   private openList(typed: string): void {
-    this.filtered = typed;
-    this.shown = filterFonts(this.fonts ?? orderFonts([]), typed);
+    this.typedFilter = typed;
+    this.shown = filterFonts(this.listed ?? orderFonts([]), typed);
     this.active = -1;
     this.list.replaceChildren(
       ...this.shown.map((name, i) => {
@@ -142,7 +142,7 @@ export class FontField extends TextField {
 
   /** The note under the field: shown once the fonts are known, when the saved font isn't here. */
   private showNote(): void {
-    const missing = this.fonts !== null && fontMissing(this.value, this.fonts, this.fontOpts.renders(this.value));
+    const missing = this.listed !== null && fontMissing(this.value, this.listed, this.fontOpts.renders(this.value));
     this.note.textContent = missing ? FONT_MISSING : "";
     this.note.hidden = !missing;
   }

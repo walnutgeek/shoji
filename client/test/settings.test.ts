@@ -4,7 +4,7 @@
 // the wrong kind is its default.
 import { describe, expect, test } from "vitest";
 import { FLOOR } from "../src/layout/limits";
-import { defaultSettings, floorsOf, isSettingKey, parseSettings, serializeSettings, settingProblem, SETTINGS, withSetting } from "../src/settings/settings";
+import { checkSetting, defaultSettings, floorsOf, isSettingKey, parseSettings, serializeSettings, settingProblem, SETTINGS, withSetting } from "../src/settings/settings";
 
 const DEFAULTS = {
   "floor.terminal": 60,
@@ -22,7 +22,7 @@ describe("the settings and their ranges", () => {
   });
 
   test("the terminal: font, size, line height, copy on select", () => {
-    expect(SETTINGS["terminal.font"]).toMatchObject({ kind: "text", default: "JetBrains Mono", maxLength: 100 });
+    expect(SETTINGS["terminal.font"]).toMatchObject({ kind: "text", default: "JetBrains Mono", maxLength: 100, control: "font" });
     expect(SETTINGS["terminal.fontSize"]).toMatchObject({ kind: "whole", default: 14, min: 8, max: 32, unit: "px" });
     expect(SETTINGS["terminal.lineHeight"]).toMatchObject({ kind: "stepped", default: 1, min: 1, max: 2, step: 0.1 });
     expect(SETTINGS["terminal.copyOnSelect"]).toMatchObject({ kind: "onOff", default: false });
@@ -150,5 +150,12 @@ describe("changing one setting", () => {
     expect(() => withSetting(s, "terminal.copyOnSelect", "on" as never)).toThrow("on or off");
     expect(() => withSetting(s, "floor.nope" as never, 60 as never)).toThrow("no such setting");
     expect(s).toEqual(defaultSettings());
+  });
+
+  test("an untyped value (over IPC, from a form) comes back typed when it may be set, else throws", () => {
+    expect(checkSetting("terminal.fontSize", 16)).toBe(16);
+    expect(checkSetting("terminal.copyOnSelect", true)).toBe(true);
+    expect(() => checkSetting("terminal.copyOnSelect", "on")).toThrow("on or off");
+    expect(() => checkSetting("terminal.font", " Hack")).toThrow("a name, up to 100 characters");
   });
 });
