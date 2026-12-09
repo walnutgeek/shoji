@@ -1,0 +1,132 @@
+// The terminal font in the built client (ticket 21): with no settings file a terminal is in the
+// bundled JetBrains Mono at 14; a new size or line height in the settings dialog re-fits open
+// terminals at once (their cols and rows change, the pty gets the resize, the layout's cell
+// follows); a font that isn't installed falls back to the system's monospace font, and nothing
+// breaks, a restart included. Same setup as settings.spec.ts: scratch local hc, stand-in agent,
+// headless.
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { findHc, shortTempDir } from "../test/hc";
+import { launchApp, createSpace, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, appHcEnv, typeInto, zoomToFit } from "./app";
+
+const hc = findHc();
+test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
+test.describe.configure({ mode: "serial" });
+
+let app: ElectronApplication;
+let page: Page;
+let dir: string;
+
+/** Room for the agent and a shell side by side even at 20 px (two 60-column floors of 12 px cells), zoomed out on a small screen. */
+const MAIN = { width: 1800, height: 700 };
+async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
+  const l = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 });
+  await zoomToFit(l.app, l.page, MAIN.width, MAIN.height);
+  await setMainSize(l.app, l.page, MAIN.width, MAIN.height);
+  return l;
+}
+
+test.beforeAll(async () => {
+  dir = shortTempDir("shoji-font-");
+  mkdirSync(join(realpathSync(dir), "proj"));
+  ({ app, page } = await launch());
+});
+
+test.afterAll(async () => {
+  await app?.close();
+  if (dir) {
+    stopHc((hc as { path: string }).path, appHcEnv(dir));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const dialog = () => page.getByTestId("settings");
+const field = (key: string) => dialog().getByTestId(`setting-${key}`).getByTestId("field-input");
+const shell = () => page.locator(`${SHOWN_TILES}[data-type=shell]`).first();
+const shellId = async () => (await shell().getAttribute("data-tile-id"))!;
+/** The shell's xterm: its font options and size. */
+const termOf = async () =>
+  page.evaluate((id) => {
+    const t = window.shojiTerms[id]!;
+    return { fontFamily: t.options.fontFamily, fontSize: t.options.fontSize, lineHeight: t.options.lineHeight, cols: t.cols, rows: t.rows };
+  }, await shellId());
+const cell = () => page.evaluate(() => window.shojiCell());
+
+/** Sets a setting in the dialog, as you would, and closes it. */
+async function set(key: string, value: string): Promise<void> {
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(dialog()).toBeVisible();
+  await field(key).fill(value);
+  await expect.poll(() => page.evaluate(async (k) => String((await window.shoji.settings.get())[k as "terminal.font"]), key)).toBe(value);
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toBeHidden();
+}
+
+/** The pty's size as the shell sees it matches the xterm's. */
+async function ptyMatches(): Promise<void> {
+  const { rows, cols } = await termOf();
+  await typeInto(page, shell(), "clear; stty size\n");
+  await expect.poll(() => screenOf(page, shell())).toMatch(new RegExp(`^${rows} ${cols}$`, "m"));
+}
+
+test("with no settings file a terminal renders in the bundled JetBrains Mono at 14", async () => {
+  expect(existsSync(join(dir, "config", ".settings.json"))).toBe(false);
+  await createSpace(page, join(realpathSync(dir), "proj"));
+  await page.getByTestId("add-shell").click();
+  await expect(shell()).toBeVisible();
+  expect(await termOf()).toMatchObject({ fontFamily: '"JetBrains Mono", monospace', fontSize: 14, lineHeight: 1 });
+  // The bundled face is loaded (from the build's fonts/, not an installed copy), and the page uses it.
+  const faces = await page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family.replace(/"/g, ""), weight: f.weight, status: f.status })));
+  expect(faces).toContainEqual({ family: "JetBrains Mono", weight: "400", status: "loaded" });
+  expect(await page.evaluate(() => document.fonts.check('14px "JetBrains Mono"'))).toBe(true);
+  await ptyMatches();
+});
+
+test("a new size re-fits open terminals at once: fewer cols and rows, the pty resized, a bigger cell", async () => {
+  const before = await termOf();
+  const was = await cell();
+  await expect(page.locator(SHOWN_TILES).filter({ visible: true })).toHaveCount(2);
+  await set("terminal.fontSize", "20");
+  await expect.poll(async () => (await termOf()).fontSize).toBe(20);
+  await expect.poll(async () => (await termOf()).cols).toBeLessThan(before.cols);
+  expect((await termOf()).rows).toBeLessThan(before.rows);
+  const now = await cell();
+  expect(now.width).toBeGreaterThan(was.width);
+  expect(now.height).toBeGreaterThan(was.height);
+  // Both still fit, so the shell's column is as wide as before.
+  await expect(page.locator(SHOWN_TILES).filter({ visible: true })).toHaveCount(2);
+  await ptyMatches();
+});
+
+test("a new line height re-fits too: fewer rows, as many cols, a taller cell", async () => {
+  const before = await termOf();
+  const was = await cell();
+  await set("terminal.lineHeight", "1.5");
+  await expect.poll(async () => (await termOf()).rows).toBeLessThan(before.rows);
+  expect(await termOf()).toMatchObject({ lineHeight: 1.5, cols: before.cols });
+  const now = await cell();
+  expect(now.width).toBeCloseTo(was.width, 5);
+  expect(now.height).toBeGreaterThan(was.height * 1.3);
+  await ptyMatches();
+});
+
+test("a font that isn't installed falls back to monospace; the terminal still works, after a restart too", async () => {
+  await set("terminal.font", "No Such Font 21");
+  await expect.poll(async () => (await termOf()).fontFamily).toBe('"No Such Font 21", monospace');
+  const c = await cell();
+  expect(c.width).toBeGreaterThan(0);
+  expect(c.height).toBeGreaterThan(0);
+  await ptyMatches();
+  await typeInto(page, shell(), "echo font-$((20+1))\n");
+  await expect.poll(() => screenOf(page, shell())).toMatch(/^font-21$/m);
+
+  // Starting with it set doesn't wait for a font that never loads.
+  await app.close();
+  const started = Date.now();
+  ({ app, page } = await launch());
+  expect(Date.now() - started).toBeLessThan(30_000);
+  await expect(shell()).toBeVisible();
+  expect(await termOf()).toMatchObject({ fontFamily: '"No Such Font 21", monospace', fontSize: 20, lineHeight: 1.5 });
+  await ptyMatches();
+});
