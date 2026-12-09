@@ -239,15 +239,16 @@ export interface ClipboardApi {
 }
 
 /**
- * This client's settings (ticket 17), kept by the main process in `<config>/.settings.json`. The
- * keys, defaults and ranges are `SETTINGS` in `settings/settings.ts` (pure: a form imports it and
- * checks a value with `settingProblem` before it sets it).
+ * This client's settings (tickets 17, 20), kept by the main process in `<config>/.settings.json`.
+ * The keys, kinds (whole number, stepped number, text, on/off), defaults and ranges are `SETTINGS`
+ * in `settings/settings.ts` (pure: a form imports it and checks a value with `settingProblem`
+ * before it sets it). Every kind goes over IPC as it is.
  */
 export interface SettingsApi {
   /** Every setting's value; one not set is its default. */
   get(): Promise<Settings>;
   /** Sets one setting; gives every setting after. Rejects, changing nothing, when the key is unknown or the value out of range. */
-  set(key: SettingKey, value: number): Promise<Settings>;
+  set<K extends SettingKey>(key: K, value: Settings[K]): Promise<Settings>;
   /** Puts one setting back to its default; gives every setting after. */
   reset(key: SettingKey): Promise<Settings>;
   /** Every change, from any window, with every setting after it. */

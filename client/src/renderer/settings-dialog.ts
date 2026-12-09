@@ -1,13 +1,17 @@
-// The settings dialog (ticket 18): this client's own settings (`settings/settings.ts`), the floors
-// for now, from the gear in the sidebar footer or Ctrl+, (Cmd+, on macOS). A small modal over the
-// tiles: each field is a number field (`number-field.ts`) that sets its setting as you type, so
-// there is no Save; Escape or a click outside closes it. Which fields, in what words, is
-// `settings/form.ts`. It opens and closes through `popup` (popups.ts), so a viewer tile under it
-// shows its snapshot.
+// The settings dialog (tickets 18, 20): this client's own settings (`settings/settings.ts`), from
+// the gear in the sidebar footer or Ctrl+, (Cmd+, on macOS). A small modal over the tiles, in two
+// sections: Layout (the floors) and Terminal (font, size, line height, copy on select). Each field
+// sets its setting as you type or click, so there is no Save, and each has its own ↺ back to the
+// default; Escape or a click outside closes it. A number is a number field (`number-field.ts`), a
+// name a text field (`text-field.ts`), on/off a checkbox (`checkbox-field.ts`). Which fields go
+// where, in what words, is `settings/form.ts`. It opens and closes through `popup` (popups.ts), so
+// a viewer tile under it shows its snapshot.
 import type { SettingsApi } from "../shared/api";
-import { SETTING_FIELDS, settingField } from "../settings/form";
+import { SETTING_SECTIONS, settingField } from "../settings/form";
 import { settingProblem, type SettingKey, type Settings } from "../settings/settings";
+import { CheckboxField } from "./checkbox-field";
 import { NumberField } from "./number-field";
+import { TextField } from "./text-field";
 import { onEscape } from "./overlay";
 import { popup } from "./popups";
 import { el } from "./sidebar";
@@ -21,10 +25,17 @@ export interface SettingsDialogHooks {
   report(e: Error): void;
 }
 
+/** One drawn field, whatever its control: it shows the settings now and can take the keyboard. */
+interface Control {
+  el: HTMLElement;
+  take(s: Settings): void;
+  focus(): void;
+}
+
 export class SettingsDialog {
   readonly el: HTMLElement;
   /** While open: its fields, by setting. */
-  private fields: Map<SettingKey, NumberField> | null = null;
+  private fields: Map<SettingKey, Control> | null = null;
   /** Asked to open, and the settings not read yet: a close meanwhile cancels it. */
   private opening = false;
 
@@ -98,30 +109,56 @@ export class SettingsDialog {
   }
 
   private take(s: Settings): void {
-    for (const [key, field] of this.fields ?? []) {
-      const f = settingField(s, key);
-      field.update(f.value, f.reset);
-    }
+    for (const field of this.fields?.values() ?? []) field.take(s);
   }
 
   private draw(s: Settings): void {
     this.fields = new Map();
-    const rows = SETTING_FIELDS.map(({ key, label }) => {
-      const f = settingField(s, key);
-      const field = new NumberField({
-        label,
-        unit: f.unit,
-        value: f.value,
-        reset: f.reset,
-        validate: (v) => settingProblem(key, v),
-        commit: (v) => this.api.set(key, v!),
-        onReset: () => void this.api.reset(key),
-        resetTitle: "Back to the default",
-        testid: `setting-${key}`,
-      });
-      this.fields!.set(key, field);
-      return el("label", { class: "row" }, el("span", { class: "name" }, label), field.el);
-    });
-    this.el.replaceChildren(el("h2", {}, "Settings"), ...rows, el("p", {}, "For this client only. Changes apply as you type; Esc closes."));
+    const sections = SETTING_SECTIONS.map(({ title, fields }) =>
+      el(
+        "section",
+        { "data-testid": `settings-section-${title.toLowerCase()}` },
+        el("h3", {}, title),
+        ...fields.map(({ key, label }) => {
+          const field = this.control(s, key, label);
+          this.fields!.set(key, field);
+          return el("label", { class: "row" }, el("span", { class: "name" }, label), field.el);
+        }),
+      ),
+    );
+    this.el.replaceChildren(el("h2", {}, "Settings"), ...sections, el("p", {}, "For this client only. Changes apply as you type; Esc closes."));
   }
+
+  /** The field for one setting, by the control its kind wants (`settingField`). */
+  private control(s: Settings, key: SettingKey, label: string): Control {
+    const f = settingField(s, key);
+    const common = {
+      label,
+      reset: f.reset,
+      commit: (v: unknown) => this.api.set(key, v as never),
+      onReset: () => void this.api.reset(key),
+      resetTitle: "Back to the default",
+      testid: `setting-${key}`,
+    };
+    switch (f.control) {
+      case "number": {
+        const field = new NumberField({ ...common, value: f.value, unit: f.unit, decimals: f.decimals, validate: (v) => settingProblem(key, v) });
+        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<number>(s, key)) };
+      }
+      case "text": {
+        const field = new TextField({ ...common, value: f.value, maxLength: f.maxLength, validate: (v) => settingProblem(key, v) });
+        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<string>(s, key)) };
+      }
+      case "checkbox": {
+        const field = new CheckboxField({ ...common, value: f.value });
+        return { el: field.el, focus: () => field.focus(), take: (s) => field.update(...valueAndReset<boolean>(s, key)) };
+      }
+    }
+  }
+}
+
+/** A field's value for the settings now, and whether its ↺ shows. */
+function valueAndReset<V>(s: Settings, key: SettingKey): [V, boolean] {
+  const f = settingField(s, key);
+  return [f.value as V, f.reset];
 }

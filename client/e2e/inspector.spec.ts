@@ -279,7 +279,7 @@ test("the floors are this client's settings: a change shows at once, folds what 
   await expect.poll(autoFolded).toEqual([agentColumn]);
   await page.evaluate(() => window.shoji.settings.reset("floor.terminal"));
   await expect.poll(autoFolded).toEqual([]);
-  expect(await page.evaluate(() => window.shoji.settings.get())).toEqual({ "floor.terminal": 60, "floor.viewer": 640 });
+  expect(await page.evaluate(() => window.shoji.settings.get())).toMatchObject({ "floor.terminal": 60, "floor.viewer": 640 });
   // A value out of range is refused, and changes nothing.
   expect(await page.evaluate(() => window.shoji.settings.set("floor.terminal", 20).then(() => "set", (e: Error) => e.message))).toContain("40 to 200 cols");
   expect((await page.evaluate(() => window.shoji.settings.get()))["floor.terminal"]).toBe(60);

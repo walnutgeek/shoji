@@ -1,9 +1,8 @@
-// The number field (ticket 18): what its text means, what it shows when a value comes in, and the
-// settings dialog's fields. No DOM.
+// The number field (tickets 18, 20): what its text means and how it writes a value, whole or with
+// decimals (the line height). No DOM. The settings dialog's fields are in settings-form.test.ts.
 import { describe, expect, test } from "vitest";
 import { checkText, parseText, textOf } from "../src/forms/number-field";
-import { settingField, SETTING_FIELDS } from "../src/settings/form";
-import { defaultSettings, settingProblem } from "../src/settings/settings";
+import { settingProblem } from "../src/settings/settings";
 
 describe("parsing the field's text", () => {
   test("a whole number, with spaces around it, is a value", () => {
@@ -57,16 +56,28 @@ describe("how the field writes a value", () => {
   });
 });
 
-describe("the settings dialog's fields", () => {
-  test("two floors, labelled, in their units", () => {
-    expect(SETTING_FIELDS.map((f) => f.label)).toEqual(["Terminal floor", "Viewer floor"]);
-    const s = defaultSettings();
-    expect(settingField(s, "floor.terminal")).toEqual({ value: 60, unit: "cols", reset: false });
-    expect(settingField(s, "floor.viewer")).toEqual({ value: 640, unit: "px", reset: false });
+describe("a field with decimals (the line height)", () => {
+  const lineHeight = (v: number | null) => settingProblem("terminal.lineHeight", v);
+
+  test("a number with or without its decimals is a value", () => {
+    expect(parseText("1.2", false, 1)).toEqual({ type: "value", value: 1.2 });
+    expect(parseText(" 2 ", false, 1)).toEqual({ type: "value", value: 2 });
+    expect(parseText("1.", false, 1)).toEqual({ type: "value", value: 1 });
+    expect(parseText(".5", false, 1)).toEqual({ type: "value", value: 0.5 });
   });
 
-  test("the reset shows only when the value differs from its default", () => {
-    expect(settingField({ ...defaultSettings(), "floor.terminal": 70 }, "floor.terminal").reset).toBe(true);
-    expect(settingField({ ...defaultSettings(), "floor.terminal": 70 }, "floor.viewer").reset).toBe(false);
+  test("anything else is a problem, in words for a number", () => {
+    for (const t of ["", "abc", "1,2", "1e0", "1.2.3", ".", "1.2x"]) expect(parseText(t, false, 1)).toEqual({ type: "problem", problem: "a number" });
+  });
+
+  test("a number off the step goes to the rule, which refuses it", () => {
+    expect(checkText("1.25", { emptyIsNone: false, decimals: 1, validate: lineHeight })).toEqual({ problem: "1.0 to 2.0, in steps of 0.1" });
+    expect(checkText("1.3", { emptyIsNone: false, decimals: 1, validate: lineHeight })).toEqual({ commit: 1.3 });
+  });
+
+  test("written with its decimals", () => {
+    expect(textOf(1, 1)).toBe("1.0");
+    expect(textOf(1.5, 1)).toBe("1.5");
+    expect(textOf(null, 1)).toBe("");
   });
 });

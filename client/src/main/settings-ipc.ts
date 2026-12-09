@@ -1,6 +1,8 @@
 // This client's settings over IPC (ticket 17): the renderer reads them, sets or resets one, and
 // hears every change, wherever it came from, as `settings:changed` with all of them. Each window's
 // layout follows at once. A bad key or value rejects the call (with `settingProblem`'s words).
+// Values of every kind (numbers, text, on/off; ticket 20) go across as they are and are checked
+// by the store, never trusted from the renderer.
 import { BrowserWindow, ipcMain } from "electron";
 import type { SettingsStore } from "./settings";
 

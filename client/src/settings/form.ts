@@ -1,14 +1,60 @@
-// The settings dialog's fields (ticket 18): which settings it shows, in what order and words, and
-// what each field shows for the settings now. Pure; `renderer/settings-dialog.ts` draws it.
-import { SETTINGS, type SettingKey, type Settings } from "./settings";
+// The settings dialog's fields (tickets 18, 20): its sections, which settings each shows in what
+// order and words, and what each field shows for the settings now. Pure;
+// `renderer/settings-dialog.ts` draws it.
+//
+// **Layout** has the floors; **Terminal** has the font, its size and line height, and copy on
+// select. Each setting's kind says how it is edited: a number field (whole, or with its step's
+// decimals), a text field, or a checkbox.
+import { decimalsOf, SETTINGS, specOf, type SettingKey, type Settings } from "./settings";
 
-/** The dialog's fields, in order. */
-export const SETTING_FIELDS: readonly { key: SettingKey; label: string }[] = [
-  { key: "floor.terminal", label: "Terminal floor" },
-  { key: "floor.viewer", label: "Viewer floor" },
+/** One section of the dialog: its heading and its fields, in order. */
+export interface SettingSection {
+  title: string;
+  fields: readonly { key: SettingKey; label: string }[];
+}
+
+/** The dialog's sections, in order; every setting is in one. */
+export const SETTING_SECTIONS: readonly SettingSection[] = [
+  {
+    title: "Layout",
+    fields: [
+      { key: "floor.terminal", label: "Terminal floor" },
+      { key: "floor.viewer", label: "Viewer floor" },
+    ],
+  },
+  {
+    title: "Terminal",
+    fields: [
+      { key: "terminal.font", label: "Font" },
+      { key: "terminal.fontSize", label: "Size" },
+      { key: "terminal.lineHeight", label: "Line height" },
+      { key: "terminal.copyOnSelect", label: "Copy on select" },
+    ],
+  },
 ];
 
-/** One field for the settings now: its value, its unit, and whether its reset shows (only when the value isn't the default). */
-export function settingField(s: Settings, key: SettingKey): { value: number; unit: string; reset: boolean } {
-  return { value: s[key], unit: SETTINGS[key].unit, reset: s[key] !== SETTINGS[key].default };
+/**
+ * One field for the settings now: which control edits it, its value, and whether its reset shows
+ * (only when the value isn't the default). A number field has its unit ("" for none) and how many
+ * decimals it writes; a text field its longest.
+ */
+export type SettingField =
+  | { control: "number"; value: number; unit: string; decimals: number; reset: boolean }
+  | { control: "text"; value: string; maxLength: number; reset: boolean }
+  | { control: "checkbox"; value: boolean; reset: boolean };
+
+export function settingField(s: Settings, key: SettingKey): SettingField {
+  const spec = specOf(key);
+  const value = s[key];
+  const reset = value !== SETTINGS[key].default;
+  switch (spec.kind) {
+    case "whole":
+      return { control: "number", value: value as number, unit: spec.unit, decimals: 0, reset };
+    case "stepped":
+      return { control: "number", value: value as number, unit: spec.unit ?? "", decimals: decimalsOf(spec.step), reset };
+    case "text":
+      return { control: "text", value: value as string, maxLength: spec.maxLength, reset };
+    case "onOff":
+      return { control: "checkbox", value: value as boolean, reset };
+  }
 }

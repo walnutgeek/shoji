@@ -48,7 +48,7 @@ export class SettingsStore {
   /** Sets one setting, writes the file and tells the listeners; a bad key or value throws, and changes nothing. */
   set(key: string, value: unknown): Settings {
     if (!isSettingKey(key)) throw new Error("no such setting");
-    return this.change(withSetting(this.settings, key, value as number));
+    return this.change(withSetting(this.settings, key, value as never));
   }
 
   /** Puts one setting back to its default (it leaves the file). */

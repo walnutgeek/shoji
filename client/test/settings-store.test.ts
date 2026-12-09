@@ -39,12 +39,12 @@ describe("the settings file", () => {
   test("malformed or out-of-range values fall back to their defaults", () => {
     const base = tmp();
     writeFileSync(settingsPath(base), JSON.stringify({ schema: 1, "floor.terminal": 900, "floor.viewer": 1000 }));
-    expect(loadSettings(base)).toEqual({ "floor.terminal": 60, "floor.viewer": 1000 });
+    expect(loadSettings(base)).toEqual({ ...defaultSettings(), "floor.terminal": 60, "floor.viewer": 1000 });
   });
 
   test("written with only what differs from the defaults, in one step", () => {
     const base = join(tmp(), "nested");
-    saveSettings(base, { "floor.terminal": 72, "floor.viewer": 640 });
+    saveSettings(base, { ...defaultSettings(), "floor.terminal": 72, "floor.viewer": 640 });
     expect(onDisk(base)).toEqual({ schema: 1, "floor.terminal": 72 });
     expect(existsSync(settingsPath(base) + ".tmp")).toBe(false);
     saveSettings(base, defaultSettings());
@@ -57,8 +57,8 @@ describe("the store", () => {
     const base = tmp();
     writeFileSync(settingsPath(base), JSON.stringify({ "floor.viewer": 800 }));
     const store = new SettingsStore(base);
-    expect(store.get()).toEqual({ "floor.terminal": 60, "floor.viewer": 800 });
-    expect(store.set("floor.terminal", 90)).toEqual({ "floor.terminal": 90, "floor.viewer": 800 });
+    expect(store.get()).toEqual({ ...defaultSettings(), "floor.terminal": 60, "floor.viewer": 800 });
+    expect(store.set("floor.terminal", 90)).toEqual({ ...defaultSettings(), "floor.terminal": 90, "floor.viewer": 800 });
     expect(onDisk(base)).toEqual({ schema: 1, "floor.terminal": 90, "floor.viewer": 800 });
     expect(new SettingsStore(base).get()).toEqual(store.get());
   });
@@ -68,7 +68,7 @@ describe("the store", () => {
     const store = new SettingsStore(base);
     store.set("floor.terminal", 90);
     store.set("floor.viewer", 1000);
-    expect(store.reset("floor.terminal")).toEqual({ "floor.terminal": 60, "floor.viewer": 1000 });
+    expect(store.reset("floor.terminal")).toEqual({ ...defaultSettings(), "floor.terminal": 60, "floor.viewer": 1000 });
     expect(onDisk(base)).toEqual({ schema: 1, "floor.viewer": 1000 });
   });
 
@@ -95,12 +95,27 @@ describe("the store", () => {
     store.reset("floor.viewer");
     store.reset("floor.terminal");
     expect(heard).toEqual([
-      { "floor.terminal": 90, "floor.viewer": 640 },
-      { "floor.terminal": 60, "floor.viewer": 640 },
+      { ...defaultSettings(), "floor.terminal": 90, "floor.viewer": 640 },
+      { ...defaultSettings(), "floor.terminal": 60, "floor.viewer": 640 },
     ]);
     stop();
     store.set("floor.viewer", 700);
     expect(heard).toHaveLength(2);
+  });
+
+  test("text, stepped and on/off settings (ticket 20) are set, written and read back like the floors", () => {
+    const base = tmp();
+    const store = new SettingsStore(base);
+    store.set("terminal.font", "Hack");
+    store.set("terminal.lineHeight", 1.2);
+    store.set("terminal.copyOnSelect", true);
+    expect(onDisk(base)).toEqual({ schema: 1, "terminal.font": "Hack", "terminal.lineHeight": 1.2, "terminal.copyOnSelect": true });
+    expect(new SettingsStore(base).get()).toEqual(store.get());
+    expect(() => store.set("terminal.copyOnSelect", "yes")).toThrow("on or off");
+    expect(() => store.set("terminal.font", 12)).toThrow("a name");
+    expect(() => store.set("terminal.lineHeight", 1.25)).toThrow("in steps of 0.1");
+    store.reset("terminal.copyOnSelect");
+    expect(onDisk(base)).toEqual({ schema: 1, "terminal.font": "Hack", "terminal.lineHeight": 1.2 });
   });
 
   test("what get gives is a copy: changing it changes nothing", () => {

@@ -186,23 +186,27 @@
       .inspector section { border-top: 1px solid #3a3a3a; margin-top: 6px; }
       .inspector .actions { display: flex; gap: 8px; margin-top: 8px; }
       .inspector button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; cursor: pointer; }
-      /* The settings dialog (ticket 18): a small modal, like the help; a row per setting, each a number field. */
+      /* The settings dialog (tickets 18, 20): a small modal, like the help; two sections (Layout, Terminal), a row per setting. */
       .settings[hidden] { display: none; }
       .settings { position: fixed; inset: 0; z-index: 20; margin: auto; width: max-content; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
       .settings h2 { font-size: 14px; margin: 0 0 8px; }
+      .settings h3 { font-size: 12px; font-weight: 600; color: #9cc2ff; margin: 10px 0 2px; text-transform: uppercase; letter-spacing: 0.05em; }
       .settings .row { display: grid; grid-template-columns: 110px auto; align-items: baseline; margin: 6px 0; }
       .settings .row .name { color: #bbb; }
       .settings p { color: #999; margin: 8px 0 0; font-size: 12px; }
-      /* The number field (ticket 18): number, unit, ↺ reset, and an inline error on its own line. In the settings and the inspector. */
-      .number-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
-      .number-field input { width: 6ch; font: inherit; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; text-align: right; }
-      .number-field input:focus { outline: none; border-color: #9cc2ff; }
-      .number-field input[aria-invalid=true] { border-color: #f48771; }
-      .number-field .unit { color: #999; min-width: 7ch; }
-      .number-field .reset { font: inherit; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; border-radius: 3px; }
-      .number-field .reset:hover { background: #3a3a3a; }
-      .number-field .reset[hidden], .number-field .field-error[hidden] { display: none; }
-      .number-field .field-error { flex-basis: 100%; color: #f48771; font-size: 12px; }
+      /* The fields (tickets 18, 20): number (with its unit), text or checkbox, then ↺ reset, and an inline error on its own line. In the settings and the inspector. */
+      .input-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+      .input-field input[type=text] { font: inherit; background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; }
+      .number-field input[type=text] { width: 6ch; text-align: right; }
+      .text-field input[type=text] { width: 22ch; }
+      .checkbox-field input[type=checkbox] { margin: 0; accent-color: #4e7bbf; }
+      .input-field input:focus { outline: none; border-color: #9cc2ff; }
+      .input-field input[aria-invalid=true] { border-color: #f48771; }
+      .input-field .unit { color: #999; min-width: 7ch; }
+      .input-field .reset { font: inherit; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; border-radius: 3px; }
+      .input-field .reset:hover { background: #3a3a3a; }
+      .input-field .reset[hidden], .input-field .field-error[hidden] { display: none; }
+      .input-field .field-error { flex-basis: 100%; color: #f48771; font-size: 12px; }
       #picker[hidden] { display: none; }
       #picker { position: fixed; inset: 0; margin: auto; width: max-content; min-width: 220px; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
       #picker h2 { font-size: 14px; margin: 0 0 8px; }
