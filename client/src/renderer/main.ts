@@ -40,7 +40,7 @@ import { accountOfTile, isUnknownAgent } from "../space/agents";
 import { spineLabel, tileLabel } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
-import { takeCopies } from "./clipboard";
+import { setCopyOnSelect, takeCopies, takeSelections } from "./clipboard";
 import { takeAttachments } from "./attach";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
@@ -427,6 +427,7 @@ function cell(): Cell {
 /** The settings as read at start and after every change: a new floor lays the space out again at once (settle folds or unfolds). */
 function takeSettings(s: Settings): void {
   floors = floorsOf(s);
+  setCopyOnSelect(s["terminal.copyOnSelect"]);
   relayout();
   markReady();
 }
@@ -1025,6 +1026,7 @@ function mount(box: string, tile: TileView): TermUi {
   });
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
+  takeSelections(term, () => label.textContent || tile.type, window.shoji.clipboard);
   new ResizeObserver(() => fit.fit()).observe(termEl);
   // Your own input is use; terminal output never reaches these handlers.
   const mine = (f: () => void) => () => {

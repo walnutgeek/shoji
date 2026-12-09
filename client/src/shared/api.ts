@@ -229,8 +229,10 @@ export type Pasted = { kind: "text" | "nothing" } | { kind: "files" | "image"; f
 
 /** The system clipboard, through the main process. */
 export interface ClipboardApi {
-  /** Puts `text` on the clipboard (on Linux, the primary selection too): a terminal program's OSC 52 copy. */
+  /** Puts `text` on the clipboard (on Linux, the primary selection too): a terminal program's OSC 52 copy, or a selection with copy on select. */
   write(text: string): void;
+  /** Puts `text` in the primary selection alone (ticket 23: a selection, on Linux); off Linux, nothing. */
+  writePrimary(text: string): void;
   /**
    * What a paste you made in a terminal tile hands over. Asked only on your paste: nothing on a box
    * can ask. `text` is the paste event's own text, when there was an event; else the clipboard's counts.

@@ -2,6 +2,10 @@
 // naming the tile, without taking the keyboard; a read is never answered. The main process's
 // clipboard is stubbed for the spec, so it never touches the clipboard of the machine running
 // it; the stub records what Shoji wrote to the clipboard and to the primary selection.
+//
+// Copy on select (ticket 23): a selection dragged in a shell tile is copied when the button comes
+// up. On Linux the primary selection always gets it; the `terminal.copyOnSelect` box adds the
+// clipboard and the banner.
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -91,4 +95,72 @@ test("a read request is never answered: nothing comes back to the program", asyn
   expect(await screenOf(page, shell())).not.toMatch(/\^\[\]52|52;c;[A-Za-z0-9+/=]/);
   expect((await written()).clipboard).toHaveLength(2);
   await expect(banner()).toBeHidden();
+});
+
+const shellId = async () => (await shell().getAttribute("data-tile-id"))!;
+const selection = async () => page.evaluate((id) => window.shojiTerms[id]!.getSelection(), await shellId());
+const setCopyOnSelect = (on: boolean) => page.evaluate((on) => window.shoji.settings.set("terminal.copyOnSelect", on), on);
+
+/**
+ * Prints `word` on the shell's screen and drags across it with the mouse. `whileDown` runs with
+ * the button still down, the word selected.
+ */
+async function dragAcross(word: string, whileDown: () => Promise<void>): Promise<void> {
+  const id = await shellId();
+  // Printed in two halves, so the command line never holds the word itself.
+  const half = Math.floor(word.length / 2);
+  await typeInto(page, shell(), `printf '${word.slice(0, half)}%s\\n' ${word.slice(half)}\n`);
+  const find = () => page.evaluate(({ id, word }) => {
+    const t = window.shojiTerms[id]!;
+    const b = t.buffer.active;
+    for (let y = 0; y < t.rows; y++) {
+      const x = (b.getLine(b.viewportY + y)?.translateToString(true) ?? "").indexOf(word);
+      if (x >= 0) return { x, y, cols: t.cols, rows: t.rows };
+    }
+    return null;
+  }, { id, word });
+  await expect.poll(find).not.toBeNull();
+  const at = (await find())!;
+  const box = (await shell().locator(".xterm-screen").boundingBox())!;
+  const cw = box.width / at.cols;
+  const y = box.y + (at.y + 0.5) * (box.height / at.rows);
+  // From just inside the word's first cell to just inside its last: xterm rounds to the nearer cell edge.
+  await page.mouse.move(box.x + (at.x + 0.2) * cw, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + (at.x + word.length - 0.2) * cw, y, { steps: 5 });
+  await expect.poll(selection).toBe(word);
+  await whileDown();
+  await page.mouse.up();
+}
+
+test("with copy on select off, a selection leaves the clipboard as it was; on Linux the primary selection has it", async () => {
+  await expect(banner()).toBeHidden({ timeout: 5_000 });
+  await setCopyOnSelect(false);
+  const before = await written();
+  await dragAcross("pickme", async () => {
+    // Nothing while you drag.
+    await page.waitForTimeout(200);
+    expect(await written()).toEqual(before);
+  });
+  if (process.platform === "linux") await expect.poll(async () => (await written()).selection).toEqual([...before.selection, "pickme"]);
+  else await page.waitForTimeout(300);
+  expect((await written()).clipboard).toEqual(before.clipboard);
+  await expect(banner()).toBeHidden();
+});
+
+test("with copy on select on, a selection reaches the clipboard (on Linux the primary selection too) and shows the banner", async () => {
+  await setCopyOnSelect(true);
+  const before = await written();
+  await dragAcross("copyme", async () => {
+    await page.waitForTimeout(200);
+    expect(await written()).toEqual(before);
+  });
+  await expect.poll(async () => (await written()).clipboard).toEqual([...before.clipboard, "copyme"]);
+  if (process.platform === "linux") expect((await written()).selection).toEqual([...before.selection, "copyme"]);
+  await expect(banner()).toHaveText("Copied 6 characters from shell");
+  // A plain click clears the selection after it, and copies nothing.
+  await shell().locator(".term").click();
+  await expect.poll(selection).toBe("");
+  await page.waitForTimeout(300);
+  expect(await written()).toEqual({ clipboard: [...before.clipboard, "copyme"], selection: [...before.selection, ...(process.platform === "linux" ? ["copyme"] : [])] });
 });

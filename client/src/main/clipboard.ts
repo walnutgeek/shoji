@@ -1,4 +1,5 @@
-// The system clipboard. Written for OSC 52 copies from terminal tiles (ticket 19); read only when
+// The system clipboard. Written for OSC 52 copies from terminal tiles (ticket 19) and for copy on
+// select (ticket 23), which on Linux may write the primary selection alone; read only when
 // you paste in a terminal tile (ticket 15), to hand over its copied files or image as attachments.
 // Nothing on a box can ask for a read: an OSC 52 read is never answered, so no program there can
 // learn what you copied elsewhere.
@@ -10,12 +11,21 @@ import { decidePaste, fileUrlPath, parseGnomeCopied, parsePlistStrings, parseUri
 import { MAX_PUT_BYTES } from "../runtime/runtime";
 import type { Pasted, PastedFile } from "../shared/api";
 
+/** The renderer checked it already; a bad message from it is still never written. */
+const copyable = (text: unknown): text is string =>
+  typeof text === "string" && text !== "" && Buffer.byteLength(text, "utf8") <= MAX_COPY_BYTES;
+
 /** Puts `text` on the clipboard, and on Linux the primary selection too (middle-click paste). */
 export async function writeClipboard(text: unknown): Promise<void> {
-  // The renderer checked it already; a bad message from it is still never written.
-  if (typeof text !== "string" || text === "" || Buffer.byteLength(text, "utf8") > MAX_COPY_BYTES) return;
+  if (!copyable(text)) return;
+  await Promise.all([clipboard.writeText(text), writePrimary(text)]);
+}
+
+/** Puts `text` in the primary selection alone, leaving the clipboard as it is. Nothing off Linux, which has none. */
+export async function writePrimary(text: unknown): Promise<void> {
+  if (!copyable(text)) return;
   // `selection` is there only on Linux.
-  await Promise.all([clipboard.writeText(text), clipboard.selection?.writeText(text)]);
+  await clipboard.selection?.writeText(text);
 }
 
 /** How Electron names a format of the OS's own that isn't a web type. */
@@ -93,6 +103,9 @@ export async function pasted(eventText?: string, now = new Date()): Promise<Past
 export function handleClipboard(): void {
   ipcMain.on("clipboard:write", (_e, text: unknown) => {
     writeClipboard(text).catch((e) => console.warn("couldn't write the clipboard", e));
+  });
+  ipcMain.on("clipboard:writePrimary", (_e, text: unknown) => {
+    writePrimary(text).catch((e) => console.warn("couldn't write the primary selection", e));
   });
   ipcMain.handle("clipboard:pasted", (_e, text: unknown) => pasted(typeof text === "string" ? text : undefined));
 }
