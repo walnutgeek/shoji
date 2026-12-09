@@ -6,10 +6,10 @@
 // the button comes up, never while you drag. Where to is `selectCopy` (src/clipboard/select.ts):
 // on Linux the primary selection always, and with the `terminal.copyOnSelect` box the clipboard
 // too, with the same banner. Only a selection made by your press counts: a search's match, or a
-// selection left from before, is not copied.
+// selection left from before, is not copied; which press counts is `SelectPress`.
 import type { Terminal } from "@xterm/xterm";
 import { copiedText, parseOsc52 } from "../clipboard/osc52";
-import { selectCopy } from "../clipboard/select";
+import { SelectPress, selectCopy } from "../clipboard/select";
 import { popup } from "./popups";
 import type { ClipboardApi } from "../shared/api";
 
@@ -56,17 +56,27 @@ export function setCopyOnSelect(on: boolean): void {
   copyOnSelect = on;
 }
 
-/** The terminal a left button press began in, until its selection is settled; whether that press changed the selection. */
-let pressed: { term: Terminal; changed: boolean; copy: (text: string) => void } | null = null;
+/** A terminal tile as copy on select knows it: its xterm, and how a selection there is copied. */
+interface Selecting {
+  term: Terminal;
+  copy(text: string): void;
+}
 
-// One listener for every tile: the button may come up anywhere, even outside the window's tiles.
+/** The left press whose selection change counts, if any (`SelectPress`). */
+const press = new SelectPress<Selecting>();
+
+// One set of listeners for every tile: the button may come up anywhere, even outside the window's
+// tiles. Any press ends the last one first (a tile's own listener, after this one, starts a fresh
+// press there), and so does losing focus: a release outside the window may never come.
+window.addEventListener("mousedown", () => press.down(null), true);
+window.addEventListener("blur", () => press.cancel());
 window.addEventListener("mouseup", (e) => {
-  const p = pressed;
-  if (!p || e.button !== 0) return;
+  const settled = press.up(e.button === 0);
+  if (!settled) return;
   // xterm settles the selection in its own mouseup handler, which may run after this one.
   setTimeout(() => {
-    if (pressed === p) pressed = null;
-    if (p.changed) p.copy(p.term.getSelection());
+    const s = settled();
+    if (s) s.copy(s.term.getSelection());
   });
 }, true);
 
@@ -79,10 +89,11 @@ export function takeSelections(term: Terminal, label: () => string, clipboard: C
     else if (d.primary) clipboard.writePrimary(text);
     if (d.banner) show(copiedText(text, label()));
   };
+  const me: Selecting = { term, copy };
   term.element?.addEventListener("mousedown", (e) => {
-    if (e.button === 0) pressed = { term, changed: false, copy };
+    if (e.button === 0) press.down(me);
   }, true);
-  term.onSelectionChange(() => {
-    if (pressed?.term === term) pressed.changed = true;
-  });
+  // Only a selection made with the mouse is copied. xterm makes no selection from the keyboard
+  // itself, and copying every selection change would copy each search match too.
+  term.onSelectionChange(() => press.changed(me));
 }

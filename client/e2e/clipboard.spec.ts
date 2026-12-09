@@ -5,7 +5,8 @@
 //
 // Copy on select (ticket 23): a selection dragged in a shell tile is copied when the button comes
 // up. On Linux the primary selection always gets it; the `terminal.copyOnSelect` box adds the
-// clipboard and the banner.
+// clipboard and the banner. What it copied pastes back as it should (the paste a middle-click or
+// Ctrl+Shift+V makes), and the paste copies nothing.
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -163,4 +164,31 @@ test("with copy on select on, a selection reaches the clipboard (on Linux the pr
   await expect.poll(selection).toBe("");
   await page.waitForTimeout(300);
   expect(await written()).toEqual({ clipboard: [...before.clipboard, "copyme"], selection: [...before.selection, ...(process.platform === "linux" ? ["copyme"] : [])] });
+});
+
+/** Makes a paste event on the shell's terminal carrying `text`, as a middle-click (the primary selection) or Ctrl+Shift+V does. */
+async function pasteEvent(text: string): Promise<void> {
+  await page.evaluate(({ id, text }) => {
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    window.shojiTerms[id]!.textarea!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, { id: await shellId(), text });
+}
+
+test("after a copy on select, pasting what was copied (a middle-click, Ctrl+Shift+V) types it, and copies nothing more", async () => {
+  await expect(banner()).toBeHidden({ timeout: 5_000 });
+  // A paste asks the main process whether it is files or an image: nothing of the kind here.
+  await app.evaluate(({ clipboard }) => void (clipboard.read = async () => [] as never));
+  await setCopyOnSelect(true);
+  await dragAcross("pasteme", async () => {});
+  await expect.poll(async () => (await written()).clipboard.at(-1)).toBe("pasteme");
+  const after = await written();
+  await typeInto(page, shell(), "clear; echo got-");
+  // What the copy wrote is what a middle-click (Linux's primary selection) or Ctrl+Shift+V would paste.
+  await pasteEvent(process.platform === "linux" ? after.selection.at(-1)! : after.clipboard.at(-1)!);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => screenOf(page, shell())).toMatch(/^got-pasteme$/m);
+  // The paste, and the typing, wrote nothing.
+  await page.waitForTimeout(300);
+  expect(await written()).toEqual(after);
 });
