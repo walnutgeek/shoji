@@ -12,14 +12,16 @@ let
   #   "key": ["name@version", "", { meta }, "sha512-..."],
   # An empty second field is the npm registry; a package from anywhere else doesn't match and fails below.
   # The `.` stands for the `[` and no brackets or braces are matched: regex engines differ on escaping them.
+  # The meta has trailing commas too, as in `"cpu": [ "x64", "arm64", ]`; they're dropped before fromJSON.
   entry = builtins.match ''[[:space:]]*"([^"]+)": ."([^"]+)@([^@"]+)", "", (.*), "(sha512-[^"]+)".*'';
+  json = s: builtins.fromJSON (lib.replaceStrings [ ", ]" ", }" ",]" ",}" ] [ " ]" " }" "]" "}" ] s);
   packages = lib.listToAttrs (map
     (m: {
       name = builtins.elemAt m 0;
       value = {
         name = builtins.elemAt m 1;
         version = builtins.elemAt m 2;
-        meta = builtins.fromJSON (builtins.elemAt m 3);
+        meta = json (builtins.elemAt m 3);
         hash = builtins.elemAt m 4;
       };
     })

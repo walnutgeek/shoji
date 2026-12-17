@@ -33,9 +33,6 @@ test.beforeAll(() => {
   dir = shortTempDir("shoji-gw-");
   env = scratchHcEnv(process.env, join(dir, "hc"));
   gatewayHome = join(dir, "hc", "shoji");
-  // The gateway's store, whatever this shell's SHOJI_HOME: the terminal gets the core's env.
-  env.SHOJI_HOME = gatewayHome;
-  env.SHOJI_HERDR = "/bin/false";
   ssh = fakeSsh((hc as { path: string }).path, env, dir);
 });
 
@@ -60,7 +57,9 @@ test("offline at startup the window shows reconnecting; once the box answers, it
   ({ app, page } = await launchApp(dir, "unused", { width: 1600, height: 900 }, "", {
     box: "devbox",
     ssh: ssh.path,
-    gateway: { argv: [bun, CLI, "gateway", "--supervise", "--port", String(port)], port },
+    // The gateway's store, whatever this shell's SHOJI_HOME. In argv: since hc 0.1.23 a terminal
+    // gets a fresh login environment, not the core's.
+    gateway: { argv: ["env", `SHOJI_HOME=${gatewayHome}`, "SHOJI_HERDR=/bin/false", bun, CLI, "gateway", "--supervise", "--port", String(port)], port },
     noWait: true,
   }));
   const banner = page.getByTestId("box-reconnecting");

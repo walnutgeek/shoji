@@ -560,13 +560,13 @@ function relayout(): void {
   if (!space || !spaceBox || !s || !loaded.has(spaceBox)) return apply();
   const r = rowOf(space);
   adopt(spaceBox, space, r);
-  if (legacy) {
-    layout = migrate(legacy, r.columns);
-    legacy = null;
-  }
+  // Followed from, not taken as, `layout`: then `commit` saves it even when `follow` changes
+  // nothing, and the old layout is gone from the saved file.
+  const from = legacy ? migrate(legacy, r.columns) : layout;
+  legacy = null;
   const agents = agentTiles(space);
   for (const id of reopened) agents.add(id);
-  let next = follow(r, lastRow, layout, s, { mine, agents }, Date.now());
+  let next = follow(r, lastRow, from, s, { mine, agents }, Date.now());
   for (const t of r.tiles) {
     mine.delete(t.id);
     reopened.delete(t.id);
