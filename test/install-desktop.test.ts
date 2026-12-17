@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 
 // scripts/install-desktop.sh's AppArmor advice, from copies of the checkout (the script and the icons),
 // with a stand-in sysctl and profile directory: never the real /etc or ~/.local/share.
+// The script is Linux only: it refuses to run on macOS.
+const linux = test.skipIf(process.platform !== "linux");
 const ROOT = join(import.meta.dir, "..");
 let work: string;
 
@@ -51,7 +53,7 @@ function paste(out: string, b: ReturnType<typeof box>) {
   return m![2]!;
 }
 
-test("restricted, no profile: prints a profile for this checkout and its worktrees", () => {
+linux("restricted, no profile: prints a profile for this checkout and its worktrees", () => {
   const repo = checkout(join(work, "a", "shoji"));
   const b = box("1");
   const out = run(repo, b);
@@ -63,7 +65,7 @@ test("restricted, no profile: prints a profile for this checkout and its worktre
   expect(out).not.toContain("--no-sandbox");
 });
 
-test("once the profile is in, a rerun (or one from a worktree under the checkout) prints no advice", () => {
+linux("once the profile is in, a rerun (or one from a worktree under the checkout) prints no advice", () => {
   const repo = checkout(join(work, "b", "shoji"));
   const b = box("1");
   paste(run(repo, b), b);
@@ -72,7 +74,7 @@ test("once the profile is in, a rerun (or one from a worktree under the checkout
   expect(run(tree, b)).not.toContain("apparmor");
 });
 
-test("a moved checkout prints the commands again, with the new path", () => {
+linux("a moved checkout prints the commands again, with the new path", () => {
   const b = box("1");
   const old = checkout(join(work, "c", "shoji"));
   paste(run(old, b), b);
@@ -84,13 +86,13 @@ test("a moved checkout prints the commands again, with the new path", () => {
   expect(run(checkout(join(work, "c", "shoji-moved2")), b)).toContain("sudo tee");
 });
 
-test("unrestricted or no such sysctl: no advice", () => {
+linux("unrestricted or no such sysctl: no advice", () => {
   const repo = checkout(join(work, "d", "shoji"));
   expect(run(repo, box("0"))).not.toContain("apparmor");
   expect(run(repo, box(null))).not.toContain("apparmor");
 });
 
-test("--remove prints how to remove the profile only when one is installed", () => {
+linux("--remove prints how to remove the profile only when one is installed", () => {
   const repo = checkout(join(work, "e", "shoji"));
   const b = box("1");
   expect(run(repo, b, "--remove")).not.toContain("apparmor");
