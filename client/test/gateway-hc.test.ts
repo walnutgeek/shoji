@@ -53,8 +53,6 @@ describe.skipIf("missing" in hc || !bun)("the gateway as an hc terminal", () => 
   async function box() {
     const scratch = scratchHc(path);
     const home = join(scratch.dir, "shoji");
-    scratch.env.SHOJI_HOME = home;
-    scratch.env.SHOJI_HERDR = "/bin/false";
     const port = await freeLocalPort();
     const pidFile = join(home, "gateway.pid");
     const seen = new Set<number>();
@@ -69,7 +67,9 @@ describe.skipIf("missing" in hc || !bun)("the gateway as an hc terminal", () => 
       // In case one outlived its terminal: only a pid that is still this repo's gateway.
       for (const pid of seen) if (isGateway(pid)) process.kill(pid, "SIGKILL");
     });
-    return { scratch, home, port, argv: [bun, CLI, "gateway", "--supervise", "--port", String(port)], gatewayPid };
+    // In argv: since hc 0.1.23 a terminal gets a fresh login environment, not the core's.
+    const env = ["env", `SHOJI_HOME=${home}`, "SHOJI_HERDR=/bin/false"];
+    return { scratch, home, port, argv: [...env, bun, CLI, "gateway", "--supervise", "--port", String(port)], gatewayPid };
   }
 
   async function connect(transport: Transport, opts: ConnectOptions = FAST): Promise<BoxRuntime> {
