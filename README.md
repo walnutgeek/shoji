@@ -135,6 +135,8 @@ SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local
 
 On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away.
 
+On Ubuntu 24.04 and later, the client aborts at start with `The SUID sandbox helper binary was found, but is not configured correctly`. Ubuntu denies user namespaces to programs without an AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns = 1`), and Electron's sandbox needs them. When this applies, `install-desktop.sh` prints the commands that install a profile allowing them for this checkout's Electron and for worktrees under the checkout. Run them once, and again after moving the checkout (the script prints them again). `--remove` prints how to take the profile away. Don't use `--no-sandbox` instead, since the client renders what agents send. Don't set the sysctl to `0` either: that turns the protection off for every program.
+
 One window reaches several boxes. Add one with **+ box** at the bottom of the sidebar (an ssh host, or `local`); the × on a box's header forgets it on this client and touches nothing on the box. Each box has its own header, spaces, unplaced list, gateway and connection, and a box that's down never blocks the others. The list, collapsed boxes and each box's last new-space directory are remembered in `~/.config/shoji/.boxes.json`; `SHOJI_BOX` overrides the list without changing it.
 
 ### Layout

@@ -2,6 +2,7 @@
 # Add Shoji to this Linux desktop's app launcher: a shoji.desktop entry that runs the client from
 # this checkout (`bun run start`: build, then run), and the icon in the user's hicolor theme.
 # Rerun it after moving the checkout. `--remove` takes both away again.
+# Where Ubuntu restricts user namespaces (24.04+), it also prints the AppArmor profile Electron's sandbox needs.
 # Usage: scripts/install-desktop.sh [--remove]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -44,3 +45,45 @@ fi
 
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -qtf "$icons" || true
+
+# Ubuntu 24.04+ denies user namespaces to programs without an AppArmor profile, and Electron's sandbox
+# then aborts (setuid_sandbox_host.cc: chrome-sandbox "is not configured correctly"). The fix is a profile
+# that grants this checkout's Electron `userns`, worktrees under the checkout included. Installing it
+# needs root, so this only prints the commands. The overrides are for the tests.
+userns="${SHOJI_USERNS_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}"
+profiles="${SHOJI_APPARMOR_DIR:-/etc/apparmor.d}"
+profile="$profiles/shoji-electron"
+electron=client/node_modules/electron/dist/electron
+if [[ "${1:-}" == --remove ]]; then
+  if [[ -f "$profile" ]]; then
+    cat <<EOF
+
+The AppArmor profile for Shoji's Electron is still installed. To remove it too, run:
+
+sudo apparmor_parser -R $profile
+sudo rm $profile
+EOF
+  fi
+elif [[ "$(cat "$userns" 2>/dev/null)" == 1 ]]; then
+  # The checkout the installed profile covers: its path, before the {,/**}/client/... suffix.
+  covered=$(sed -n "s|^profile shoji-electron \"\(.*\){,/\*\*}/$electron\".*|\1|p" "$profile" 2>/dev/null || true)
+  if [[ -z "$covered" || ( "$repo" != "$covered" && "$repo" != "$covered"/* ) ]]; then
+    cat <<EOF
+
+This system restricts user namespaces (kernel.apparmor_restrict_unprivileged_userns = 1), so
+Electron's sandbox can't start and the client aborts. To allow it for this checkout's Electron
+(and worktrees under it), run these once, and again after moving the checkout:
+
+sudo tee $profile >/dev/null <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile shoji-electron "$repo{,/**}/$electron" flags=(unconfined) {
+  userns,
+  include if exists <local/shoji-electron>
+}
+PROFILE
+sudo apparmor_parser -r $profile
+EOF
+  fi
+fi
