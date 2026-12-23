@@ -26,7 +26,9 @@ if (native) process.stdout.write("\\x1b]7501;state=" + native + ":app=pi\\x1b\\\
   for (const e of events) {
     const [name, title] = e.split("=");
     const event = { type: name, title, messages: [{ role: "assistant", stopReason: "stop" }] };
-    for (const h of handlers[name] ?? []) await h(event, { mode: "tui" });
+    const sessionManager = { getSessionId: () => process.env.STAND_IN_SESSION, getSessionFile: () => "/s.jsonl" };
+    if (name === "session_start" && title) process.env.STAND_IN_SESSION = title;
+    for (const h of handlers[name] ?? []) await h(event, { mode: "tui", sessionManager });
     // Each step's report lands before the next (the extension first asks hc), so the test sees them in order.
     await new Promise((r) => setTimeout(r, 300));
   }
@@ -78,5 +80,14 @@ describe.skipIf("missing" in hc)("pi's status extension in an hc terminal", () =
   test("a pi that reports its own status is left to it", async () => {
     const said = await pi("working", ["session_start", "agent_start", "agent_end", "agent_settled"]);
     expect(said).toEqual([{ state: "working", app: "pi", kind: null, message: null }]);
+  });
+
+  test("pi's session id is on its terminal, follows /new, and is still there once pi has ended", async () => {
+    const argv = (...events: string[]) => ["env", `SHOJI_HC=${path}`, process.execPath, script, pathToFileURL(EXTENSION).href, "working", ...events];
+    const t = await rt.run({ argv: argv("session_start=0199-a", "agent_start", "session_start=0199-b") });
+    await expect.poll(() => rt.read(t.address), { timeout: 15_000 }).toContain("events-fired");
+    expect((await rt.get(t.address))?.labels["shoji-session"]).toBe("pi:0199-b");
+    await rt.kill(t.address);
+    expect((await rt.get(t.address))?.labels["shoji-session"]).toBe("pi:0199-b");
   });
 });

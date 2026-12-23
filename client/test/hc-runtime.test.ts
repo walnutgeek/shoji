@@ -134,6 +134,23 @@ describe.skipIf("missing" in hc)("hc runtime adapter", () => {
     await box.kill(parent.address);
   });
 
+  test("a terminal's labels: given to run, set from inside it, and kept once it has finished", async () => {
+    const path = (hc as { path: string }).path;
+    expect((await box.run({ argv: ["true"] })).labels).toEqual({});
+    const t = await box.run({ argv: ["sh", "-c", `read -r _; '${path}' label $HC_TERMINAL_ID b=two=2; exit 3`], labels: { a: "1", b: "x:y z" } });
+    expect(t.labels).toEqual({ a: "1", b: "x:y z" });
+    expect((await box.get(t.address))?.labels).toEqual({ a: "1", b: "x:y z" });
+    const line = await box.attach(t.address, { cols: 80, rows: 24 }, { onData() {}, onEnd() {} });
+    line.input("\r");
+    await expect.poll(async () => (await box.get(t.address))?.state).toBe("finished");
+    expect(await box.get(t.address)).toMatchObject({ exitCode: 3, labels: { a: "1", b: "two=2" } });
+    const snaps: TerminalInfo[][] = [];
+    const stop = box.watch({ onSnapshot: (ts) => snaps.push(ts), onEvent: () => {} });
+    await expect.poll(() => snaps.length).toBe(1);
+    expect(snaps[0]!.find((x) => x.address === t.address)?.labels).toEqual({ a: "1", b: "two=2" });
+    stop();
+  });
+
   test("attach paints the current screen first, then carries input and output", async () => {
     const t = await box.run({ argv: ["sh"], size: { cols: 80, rows: 24 } });
     const a = await watch(t.address);

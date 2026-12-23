@@ -11,6 +11,7 @@ function fakePi(deps: Partial<StatusDeps> = {}) {
   const handlers = new Map<string, ((e: unknown, ctx: unknown) => unknown)[]>();
   const wrote: string[] = [];
   const asked: string[] = [];
+  const labels: string[][] = [];
   shojiStatus(
     { on: (name, h) => handlers.set(name, [...(handlers.get(name) ?? []), h]) },
     {
@@ -18,6 +19,9 @@ function fakePi(deps: Partial<StatusDeps> = {}) {
       tty: true,
       write: (s) => wrote.push(s),
       ask: async (id) => (asked.push(id), null),
+      label: async (id, pairs) => void labels.push([id, ...pairs]),
+      pid: 4242,
+      alive: () => false,
       ...deps,
     },
   );
@@ -25,6 +29,7 @@ function fakePi(deps: Partial<StatusDeps> = {}) {
     handlers,
     wrote,
     asked,
+    labels,
     async fire(name: string, event: unknown = {}, ctx: unknown = { mode: "tui" }) {
       for (const h of handlers.get(name) ?? []) await h({ type: name, ...(event as object) }, ctx);
       await new Promise((r) => setTimeout(r, 5)); // reports go out on a promise chain
@@ -144,4 +149,63 @@ test("the wire format: base64 fields, no ':' inside them, the message trimmed", 
   expect(reportedByOther("not json")).toBe(false);
   expect(reportedByOther(JSON.stringify({ status: { state: "done", msg: "shoji-hook" } }))).toBe(false);
   expect(reportedByOther(JSON.stringify({ status: { state: "done", app: "claude-code" } }))).toBe(true);
+});
+
+const inSession = (id: unknown, mode = "tui", file: string | undefined = "/s.jsonl") => ({ mode, sessionManager: { getSessionId: () => id, getSessionFile: () => file } });
+const holding = (labels: object, more: object = {}) => async () => JSON.stringify({ address: "t3", state: "live", labels, status: null, ...more });
+const reported = (id: string) => ["t3", `shoji-session=pi:${id}`, "shoji-session-pid=4242"];
+
+test("it reports pi's session id, at startup and after /new and /resume, also while pi reports its own status", async () => {
+  const pi = fakePi({ ask: holding({}, { status: { app: "pi", state: "working" } }) });
+  await pi.fire("session_start", { reason: "startup" }, inSession("0199-a"));
+  await pi.fire("agent_start", {}, inSession("0199-a"));
+  expect(pi.labels).toEqual([reported("0199-a")]); // once
+  await pi.fire("session_start", { reason: "new" }, inSession("0199-b"));
+  await pi.fire("session_start", { reason: "resume" }, inSession("0199-a"));
+  expect(pi.labels.slice(1)).toEqual([reported("0199-b"), reported("0199-a")]);
+  expect(pi.wrote).toEqual([]);
+  // One the client put there when it resumed: pi makes it its own.
+  const resumed = fakePi({ ask: holding({ "shoji-session": "pi:0199-a" }) });
+  await resumed.fire("session_start", {}, inSession("0199-a"));
+  expect(resumed.labels).toEqual([reported("0199-a")]);
+});
+
+test("a nested pi's id is left out, and one that can't be resumed", async () => {
+  const main = { "shoji-session": "claude:main", "shoji-session-pid": "77" };
+  const nested = fakePi({ ask: holding(main), alive: (pid) => pid === 77 });
+  await nested.fire("session_start", {}, inSession("0199-n"));
+  expect(nested.labels).toEqual([]);
+  const after = fakePi({ ask: holding(main) }); // that agent has ended
+  await after.fire("session_start", {}, inSession("0199-n"));
+  expect(after.labels).toEqual([reported("0199-n")]);
+  const same = fakePi({ ask: holding({ ...main, "shoji-session-pid": "4242" }), alive: () => true }); // /new reloads the extension in the same pi
+  await same.fire("session_start", {}, inSession("0199-n"));
+  expect(same.labels).toEqual([reported("0199-n")]);
+
+  for (const [mode, tty] of [["rpc", true], ["json", true], ["print", false]] as const) {
+    const pi = fakePi({ tty, ask: holding({}) });
+    await pi.fire("session_start", {}, inSession("0199-a", mode));
+    expect(pi.labels).toEqual([]);
+  }
+  const ended = fakePi({ ask: holding({}, { state: "finished" }) });
+  await ended.fire("session_start", {}, inSession("0199-a"));
+  const unsaved = fakePi({ ask: holding({}) }); // --no-session
+  await unsaved.fire("session_start", {}, { mode: "tui", sessionManager: { getSessionId: () => "0199-a", getSessionFile: () => undefined } });
+  const odd = fakePi({ ask: holding({}) });
+  for (const id of ["", "-x", "a b", "a/b", 7, undefined]) await odd.fire("session_start", {}, inSession(id));
+  expect([ended.labels, unsaved.labels, odd.labels]).toEqual([[], [], []]);
+});
+
+test("a label that fails is tried again with the next run, and never reaches pi", async () => {
+  let fail = true;
+  const labels: string[][] = [];
+  const pi = fakePi({ ask: holding({}), label: async (id, pairs) => { if (fail) throw new Error("spawn ENOENT"); labels.push([id, ...pairs]); } });
+  await pi.fire("session_start", {}, inSession("0199-a"));
+  expect(pi.wrote).toEqual([osc("idle")]);
+  fail = false;
+  await pi.fire("agent_start", {}, inSession("0199-a"));
+  expect(labels).toEqual([reported("0199-a")]);
+  const broken = fakePi({ ask: holding({}) });
+  await broken.fire("session_start", {}, { mode: "tui", get sessionManager() { throw new Error("stale ctx"); } });
+  expect(broken.wrote).toEqual([osc("idle")]);
 });

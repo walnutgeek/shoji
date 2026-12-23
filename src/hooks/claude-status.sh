@@ -11,6 +11,8 @@
 # - A claude that reports status itself (it asks the terminal `OSC 7501;?` and hc answers) is left
 #   to do so: once hc holds a report that isn't this hook's (this hook's carry msg "shoji-hook"),
 #   the hook stays quiet, so the two never contradict each other.
+# - Whatever the status, it keeps claude's session id on the terminal, as hc labels, for Shoji to
+#   resume that session once claude has ended (see track_session).
 # Test seams: SHOJI_STATUS_TTY (write here instead), SHOJI_HC (the herdr-core to ask).
 
 if [ -z "${HC_TERMINAL_ID:-}" ]; then
@@ -24,6 +26,51 @@ payload=$(tr -d '\n')
 field() {
   printf '%s' "$payload" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"
 }
+
+hc=${SHOJI_HC:-$HOME/.local/bin/herdr-core}
+now=
+[ -x "$hc" ] && now=$("$hc" get "$HC_TERMINAL_ID" --json 2>/dev/null)
+
+# Labels the terminal `shoji-session=claude:<id>` and `shoji-session-pid=<claude's pid>`, when the
+# id isn't there yet: it changes with /clear and /resume. An agent that claude itself starts (`claude
+# -p` in its shell tool) runs this hook too, in the same terminal, with an id of its own. That one is
+# left out, by two signs: the agent whose pid is on the terminal still runs, and is another process;
+# and an agent started by an agent's tool has no terminal of its own (tty `?`).
+track_session() {
+  # A finished terminal keeps its last id: hc would still take a label from a nested agent left behind.
+  case $now in *'"state":"live"'*) ;; *) return ;; esac
+  # The payload's first session_id is claude's own (a tool's input can hold another), and it is near
+  # the start: a long tool result isn't searched.
+  id=$(printf '%.4096s' "$payload")
+  id=${id#*'"session_id"'}
+  case $id in :\"* | ': "'*) ;; *) return ;; esac
+  id=${id#*\"}
+  id=${id%%\"*}
+  case $id in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*) return ;; esac
+  [ ${#id} -le 128 ] || return
+
+  owner=
+  case $now in *'"shoji-session-pid":"'*) owner=${now#*'"shoji-session-pid":"'}; owner=${owner%%\"*} ;; esac
+  case $owner in *[!0-9]*) owner= ;; esac
+  if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    case $now in *"\"shoji-session\":\"claude:$id\""*) return ;; esac
+  else
+    owner=
+  fi
+
+  # Claude is the nearest parent that isn't the shell it starts hooks with.
+  set -f # a tty of `?` is no pattern
+  pid=$PPID i=0
+  while :; do
+    set -- $(ps -o ppid= -o tty= -o comm= -p "$pid" 2>/dev/null)
+    [ $# -ge 3 ] && [ $i -lt 8 ] || return
+    case ${3##*/} in sh | bash | dash | zsh | ksh | fish | busybox) pid=$1 i=$((i + 1)) ;; *) break ;; esac
+  done
+  case $2 in '?' | '??' | -) return ;; esac
+  [ -z "$owner" ] || [ "$owner" = "$pid" ] || return
+  "$hc" label "$HC_TERMINAL_ID" "shoji-session=claude:$id" "shoji-session-pid=$pid" >/dev/null 2>&1
+}
+track_session
 
 kind=
 case $(field hook_event_name) in
@@ -40,13 +87,10 @@ case $(field hook_event_name) in
   *) exit 0 ;;
 esac
 
-hc=${SHOJI_HC:-$HOME/.local/bin/herdr-core}
-if [ -x "$hc" ] && now=$("$hc" get "$HC_TERMINAL_ID" --json 2>/dev/null); then
-  case $now in
-    *'"status":{'*)
-      case $now in *'"msg":"shoji-hook"'*) ;; *) exit 0 ;; esac ;;
-  esac
-fi
+case $now in
+  *'"status":{'*)
+    case $now in *'"msg":"shoji-hook"'*) ;; *) exit 0 ;; esac ;;
+esac
 
 # msg is base64 on the wire: "shoji-hook".
 report="$(printf '\033]7501;state=%s%s:app=claude-code:msg=c2hvamktaG9vaw==\033\\' "$state" "$kind")"

@@ -37,6 +37,8 @@ export interface RunOptions {
    * never shows in the terminal's argv. Keep values out of logs: they may be secrets.
    */
   env?: Record<string, string>;
+  /** Labels it has from the start (`TerminalInfo.labels`). */
+  labels?: Record<string, string>;
 }
 
 /** What runs in a terminal's foreground right now: its process group leader. */
@@ -89,6 +91,12 @@ export interface TerminalInfo {
    * execs, not the shell); null when unknown.
    */
   argv: string[] | null;
+  /**
+   * Free-form `key: value` marks on it, set when it was run or later by any program on the box (so
+   * check what you read), and kept once it has finished. As of when this was read: no event follows
+   * a change, so `get` it for the current ones.
+   */
+  labels: Record<string, string>;
 }
 
 /** A doc's value (opaque JSON, null when never written or deleted) and its version (0 when never written). */

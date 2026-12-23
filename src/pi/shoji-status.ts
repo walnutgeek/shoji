@@ -18,6 +18,10 @@
 // - A pi that reports status by itself is left to do so: once hc holds a report that isn't one of
 //   Shoji's (ours carry title "shoji-pi", the claude hook's msg "shoji-hook"), it stays quiet.
 //   pi 0.85.1 doesn't report by itself.
+// - Whatever the status, it keeps pi's session id on the terminal, as the hc labels
+//   `shoji-session=pi:<id>` and `shoji-session-pid=<pi's pid>`, for Shoji to resume that session
+//   once pi has ended. It changes with /new, /resume and a fork. A pi started by another agent in
+//   the same terminal leaves that agent's id: its pid is on the terminal, and it still runs.
 // Self-contained (no imports from pi), so it loads in any pi with extensions. Test seams: the
 // second argument of shojiStatus; SHOJI_HC (the herdr-core to ask).
 import { execFile } from "node:child_process";
@@ -38,6 +42,11 @@ export interface StatusDeps {
   write(seq: string): void;
   /** `herdr-core get <id> --json`'s output, or null when hc can't be asked. */
   ask(id: string): Promise<string | null>;
+  /** `herdr-core label <id> <key=value>…`; rejects when it fails. */
+  label(id: string, pairs: string[]): Promise<void>;
+  /** pi's own, and whether another process runs. */
+  pid: number;
+  alive(pid: number): boolean;
 }
 
 export const MARK = "shoji-pi";
@@ -62,6 +71,27 @@ export function reportedByOther(get: string): boolean {
   return s.title !== MARK && s.msg !== "shoji-hook";
 }
 
+/** The session `ctx` is in, if it can be resumed by id: saved (not `--no-session`), with a plain id. */
+function sessionId(ctx: any): string | null {
+  try {
+    const id = ctx.sessionManager.getSessionId();
+    return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) && ctx.sessionManager.getSessionFile() ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether pi (`pid`) may put its session on the terminal, by hc's record of it (`get --json`): it is live, and no other agent that still runs is on it. */
+export function ownsTerminal(get: string, pid: number, alive: (pid: number) => boolean): boolean {
+  try {
+    const t = JSON.parse(get);
+    const owner = Number(t.labels?.["shoji-session-pid"]);
+    return t.state === "live" && !(owner > 0 && owner !== pid && alive(owner));
+  } catch {
+    return false;
+  }
+}
+
 export function shojiStatus(pi: PiEvents, deps: StatusDeps = defaultDeps()): void {
   const id = deps.env.HC_TERMINAL_ID;
   if (!id) return;
@@ -71,6 +101,7 @@ export function shojiStatus(pi: PiEvents, deps: StatusDeps = defaultDeps()): voi
   let settled: Word = "idle"; // what a prompt outside a run goes back to
   let ended: { stopReason?: string; errorMessage?: string } | undefined; // the last run's last reply
   let last = "";
+  let session: string | null = null; // the one on the terminal
   let chain: Promise<void> = Promise.resolve();
 
   // Reports go out one at a time, in order; each first asks hc whether pi speaks for itself.
@@ -90,17 +121,34 @@ export function shojiStatus(pi: PiEvents, deps: StatusDeps = defaultDeps()): voi
     });
   };
 
+  const track = (ctx: unknown) => {
+    const now = on ? sessionId(ctx) : null;
+    if (!now || now === session) return;
+    chain = chain.then(async () => {
+      try {
+        const get = await deps.ask(id);
+        if (get === null || !ownsTerminal(get, deps.pid, deps.alive)) return;
+        await deps.label(id, [`shoji-session=pi:${now}`, `shoji-session-pid=${deps.pid}`]);
+        session = now;
+      } catch {
+        // Tried again with the next run.
+      }
+    });
+  };
+
   pi.on("session_start", (_e, ctx) => {
     on = ctx?.mode === "tui" || (ctx?.mode === "print" && deps.tty);
     running = false;
     settled = "idle";
     last = "";
     say("idle");
+    track(ctx);
   });
-  pi.on("agent_start", () => {
+  pi.on("agent_start", (_e, ctx) => {
     running = true;
     ended = undefined;
     say("working");
+    track(ctx);
   });
   pi.on("agent_end", (e) => {
     const msgs: any[] = Array.isArray(e?.messages) ? e.messages : [];
@@ -122,15 +170,24 @@ export function shojiStatus(pi: PiEvents, deps: StatusDeps = defaultDeps()): voi
 
 function defaultDeps(): StatusDeps {
   const env = process.env;
+  const hc = (...args: string[]) =>
+    new Promise<string>((resolve, reject) => {
+      const path = env.SHOJI_HC || join(env.HOME || homedir(), ".local", "bin", "herdr-core");
+      execFile(path, args, { timeout: 2000 }, (err, out) => (err ? reject(err) : resolve(String(out))));
+    });
   return {
     env,
     tty: process.stdout.isTTY === true,
     write: (seq) => process.stdout.write(seq),
-    ask(id) {
-      const hc = env.SHOJI_HC || join(env.HOME || homedir(), ".local", "bin", "herdr-core");
-      return new Promise((resolve) => {
-        execFile(hc, ["get", id, "--json"], { timeout: 2000 }, (err, out) => resolve(err ? null : String(out)));
-      });
+    ask: (id) => hc("get", id, "--json").catch(() => null),
+    label: async (id, pairs) => void (await hc("label", id, ...pairs)),
+    pid: process.pid,
+    alive(pid) {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
     },
   };
 }

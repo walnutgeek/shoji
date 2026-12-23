@@ -43,6 +43,7 @@ interface HcTerminal {
   status?: unknown;
   parent?: string | null;
   argv?: unknown;
+  labels?: unknown;
 }
 
 interface SubscribeResult {
@@ -126,6 +127,7 @@ export class HcBoxRuntime implements BoxRuntime {
     if (options.size) params.size = { cols: options.size.cols, rows: options.size.rows };
     // On top of the core's environment (hc's `terminal.run` env), never in argv.
     if (options.env && Object.keys(options.env).length) params.env = { ...options.env };
+    if (options.labels) params.labels = { ...options.labels };
     try {
       return this.info(await conn.call<HcTerminal>("terminal.run", params));
     } catch (e) {
@@ -259,6 +261,7 @@ export class HcBoxRuntime implements BoxRuntime {
       status: programStatus(t.status),
       parent: typeof t.parent === "string" && t.parent ? this.qualify(t.parent) : null,
       argv: Array.isArray(t.argv) && t.argv.every((a) => typeof a === "string") ? startedProgram(t.argv as string[]) : null,
+      labels: isRecord(t.labels) ? Object.fromEntries(Object.entries(t.labels).filter((l): l is [string, string] => typeof l[1] === "string")) : {},
     };
   }
 

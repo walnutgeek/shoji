@@ -10,6 +10,7 @@ const term = (over: Partial<TerminalInfo> = {}): TerminalInfo => ({
   size: { cols: 80, rows: 24 },
   pid: 100,
   foreground: { pid: 100, name: "bash" },
+  labels: {},
   reason: null,
   exitCode: null,
   status: null,
