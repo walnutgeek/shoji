@@ -1,6 +1,6 @@
 // The `shoji` doc's shape and the changes made to it: pure, no hc.
 import { describe, expect, test } from "vitest";
-import { addSpace, addTile, addTileColumn, adoptColumns, clearWidthLimits, columnUnit, emptyDoc, isNewerDoc, moveColumn, moveTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, SCHEMA, setHeights, setPinned, setWidthLimits, BASE_AGENTS, spaceColumns, spaceEntry, spaceName, type BoxTerminal, type Column, type ShojiDoc, type TerminalTile } from "../src/space/doc";
+import { addSpace, addTile, addTileColumn, adoptColumns, clearWidthLimits, columnUnit, emptyDoc, isNewerDoc, moveColumn, moveTile, parseDoc, placeTerminals, placeUnplaced, removeSpace, removeTile, renameSpace, restartTile, SCHEMA, setHeights, setPinned, setWidthLimits, BASE_AGENTS, spaceColumns, spaceEntry, spaceName, type BoxTerminal, type Column, type ShojiDoc, type TerminalTile } from "../src/space/doc";
 
 const space = { id: "s1", dir: "/home/u/w/app", project: "app", agent: "claude" as const };
 
@@ -184,6 +184,8 @@ describe("terminals agents start, and the unplaced list", () => {
   test("one that runs an agent's program is an agent tile", () => {
     const doc = placeTerminals(box(), [...known, term("t5", "t3", { agent: true })], newId);
     expect(doc.spaces[1]!.tiles.map((t) => [(t as TerminalTile).terminal, t.type, t.pinned])).toEqual([["t3", "agent", true], ["t5", "agent", false]]);
+    // Which entry isn't known, and the doc says so: once its terminal is gone, nothing else tells it was started by another.
+    expect(doc.spaces[1]!.tiles[1]).toMatchObject({ entry: null });
   });
 
   test("siblings keep the order they started in; a child of a child goes right after its parent", () => {
@@ -233,9 +235,47 @@ describe("terminals agents start, and the unplaced list", () => {
     const out = placeUnplaced(doc, "t9", "s1", { id: "mine", type: "shell" }, "a");
     expect(out.spaces[0]!.tiles.map((t) => [t.id, (t as TerminalTile).terminal, t.pinned])).toEqual([["a", "t1", true], ["mine", "t9", false], ["b", "t2", false]]);
     expect(out.unplaced).toEqual(["t8"]);
+    expect(placeUnplaced(doc, "t9", "s1", { id: "mine", type: "agent", entry: null }).spaces[0]!.tiles.at(-1)).toMatchObject({ id: "mine", entry: null });
     // Already in a space (another client was first), or no such space: nothing changes.
     expect(placeUnplaced(out, "t9", "s2", { id: "again", type: "shell" })).toBe(out);
     expect(placeUnplaced(doc, "t9", "nope", { id: "m", type: "shell" })).toBe(doc);
+  });
+});
+
+describe("starting a finished tile again: a new terminal under the same tile", () => {
+  const col = { id: "c1", tiles: ["a", "b"], heights: [0.3, 0.7], min: { value: 90, unit: "cells" as const }, max: null };
+  function box(): ShojiDoc {
+    const tiles = [
+      { id: "a", type: "agent" as const, terminal: "t1", order: 0, pinned: true, entry: "ultra", badge: 2 },
+      { id: "b", type: "shell" as const, terminal: "t2", order: 1, pinned: false },
+    ];
+    return adoptColumns(addSpace(emptyDoc(), { ...space, tiles }), "s1", [col]);
+  }
+
+  test("only the terminal changes: id, place, pin, entry, column and unknown fields stay", () => {
+    const doc = restartTile(box(), "a", "t1", "t9");
+    expect(doc.spaces[0]!.tiles).toEqual([{ id: "a", type: "agent", terminal: "t9", replaced: "t1", order: 0, pinned: true, entry: "ultra", badge: 2 }, box().spaces[0]!.tiles[1]]);
+    expect(doc.spaces[0]!.columns).toEqual([col]);
+    expect(doc.schema).toBe(box().schema);
+  });
+
+  test("the first one wins: a tile no longer on the terminal that finished is left alone; so is one gone, or a viewer", () => {
+    const won = restartTile(box(), "a", "t1", "t9");
+    expect(restartTile(won, "a", "t1", "t10")).toBe(won);
+    expect(restartTile(won, "gone", "t1", "t10")).toBe(won);
+    const viewer = addTile(box(), "s1", { id: "v", type: "viewer", pinned: false });
+    expect(restartTile(viewer, "v", "t1", "t10")).toBe(viewer);
+  });
+
+  test("the old terminal, until it is removed, isn't placed again as its parent's tile; a live one of that address is", () => {
+    const doc = restartTile(box(), "b", "t2", "t9");
+    const at = (live: boolean): BoxTerminal[] => [
+      { terminal: "t1", parent: null, live: true, agent: true },
+      { terminal: "t9", parent: null, live: true, agent: false },
+      { terminal: "t2", parent: "t1", live, agent: false },
+    ];
+    expect(placeTerminals(doc, at(false), () => "n")).toBe(doc);
+    expect(placeTerminals(doc, at(true), () => "n").spaces[0]!.tiles).toHaveLength(3);
   });
 });
 

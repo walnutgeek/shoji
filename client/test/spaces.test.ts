@@ -468,6 +468,166 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     expect(await rt.get(space.tiles[0]!.address!)).toBeNull();
   });
 
+  test("an agent added by hand from the unplaced list is the entry its argv says; one that could be two is not known, and never started again", async () => {
+    const rt = await client();
+    const standIn = { claude: ["sh", "-c", "exec sleep 601"], pi: ["sh", "-c", "exec sleep 602"] };
+    const box = await spaces(rt, { settleMs: 50, agents: standIn });
+    const same = await spaces(undefined, { settleMs: 50, agents: { claude: standIn.claude, pi: standIn.claude } });
+    const space = await box.createSpace({ dir: project("by-hand"), agent: "claude" });
+    const [own, other, unsure] = await Promise.all([standIn.claude, standIn.pi, standIn.claude].map((argv) => rt.run({ argv })));
+    await expect.poll(() => same.unplaced().length).toBe(3);
+    expect((await box.placeTerminal(own!.address, space.id)).agentEntry).toBe("claude");
+    expect((await box.placeTerminal(other!.address, space.id)).agentEntry).toBe("pi");
+    const tile = await same.placeTerminal(unsure!.address, space.id);
+    expect(tile).toMatchObject({ type: "agent", agentEntry: null });
+    await rt.kill(unsure!.address);
+    await rt.remove(unsure!.address);
+    await expect.poll(() => same.spaces()[0]!.tiles.find((t) => t.id === tile.id)?.status.state).toBe("missing");
+    await expect(same.restartTile(tile.id)).rejects.toThrow(/isn't known/);
+  });
+
+  describe("starting a finished tile again", () => {
+    /** Every terminal on the box now, by its box-relative address. */
+    const onBox = (rt: BoxRuntime) =>
+      new Promise<string[]>((resolve) => {
+        const stop = rt.watch({ onSnapshot: (ts) => (queueMicrotask(() => stop()), resolve(ts.map((t) => t.address.split("/")[1]!).sort())), onEvent: () => {} });
+      });
+    /** Ends at once while the file is there; runs on without it. */
+    const flagged = (flag: string) => ["sh", "-c", `echo ran-$SHOJI_WHO; [ -e '${flag}' ] && exit 3; exec sleep 600`];
+
+    test("the tile keeps its id, place, width and pin for every client; the new terminal runs its entry there, the old one is removed", async () => {
+      const rt = await client();
+      const flag = join(projects, "again.flag");
+      writeFileSync(flag, "");
+      const entries: SpacesOptions["entries"] = {
+        start: async (name) => (name === "ultra" || name === "plain" ? { argv: flagged(flag), env: { SHOJI_WHO: name } } : null),
+        kindOf: () => null,
+        entryOf: () => null,
+      };
+      const a = await spaces(rt, { entries });
+      const b = await spaces(undefined, { entries });
+      const dir = project("again");
+      const space = await a.createSpace({ dir, agent: "plain" });
+      const other = await a.addAgent(space.id, { agent: "ultra" });
+      await a.adoptColumns(space.id, [{ id: "c", tiles: [space.tiles[0]!.id, other.id], heights: [0.4, 0.6], min: { value: 90, unit: "cells" }, max: null }]);
+      await a.setPinned(other.id, true);
+      const at = (s: BoxSpaces, id: string) => s.spaces()[0]?.tiles.find((t) => t.id === id);
+      await expect.poll(() => at(b, other.id)).toMatchObject({ status: { state: "finished", exitCode: 3 }, pinned: true });
+      const before = a.spaces()[0]!;
+
+      rmSync(flag);
+      const again = await a.restartTile(other.id, { finished: other.terminal! });
+      expect(again).toMatchObject({ id: other.id, type: "agent", pinned: true, order: 1, entry: "ultra", agentEntry: "ultra", status: { state: "live" } });
+      expect(again.terminal).not.toBe(other.terminal);
+      await expect.poll(() => at(b, other.id)).toMatchObject({ terminal: again.terminal, status: { state: "live" }, pinned: true });
+      expect(a.spaces()[0]!.columns).toEqual(before.columns);
+      expect(b.spaces()[0]!.columns).toEqual(before.columns);
+      await expect.poll(() => rt.read(again.address!)).toContain("ran-ultra");
+      expect(await onBox(rt)).toEqual([space.tiles[0]!.terminal, again.terminal].sort());
+      expect(a.unplaced()).toEqual([]);
+      // Asked again about the terminal that is gone (a second press): nothing more starts.
+      expect((await b.restartTile(other.id, { finished: other.terminal! })).terminal).toBe(again.terminal);
+      await expect(a.restartTile(other.id, {})).rejects.toThrow(/still running/);
+      expect((await onBox(rt)).length).toBe(2);
+    });
+
+    test("a shell tile gets the box's shell in the space's directory, also when its terminal was killed or is gone from the box", async () => {
+      const rt = await client();
+      const box = await spaces(rt);
+      const dir = project("shell-again");
+      const space = await box.createSpace({ dir, agent: "shell" });
+      const id = space.tiles[0]!.id;
+      const status = () => box.spaces()[0]!.tiles[0]!.status;
+      await rt.kill(space.tiles[0]!.address!);
+      await expect.poll(status).toEqual({ state: "finished", reason: "killed", exitCode: null });
+      const second = await box.restartTile(id);
+      await rt.kill(second.address!);
+      await rt.remove(second.address!);
+      await expect.poll(status).toEqual({ state: "missing" });
+      const third = await box.restartTile(id);
+      expect(third).toMatchObject({ id, type: "shell", pinned: true, status: { state: "live" } });
+      const line = await rt.attach(third.address!, { cols: 200, rows: 24 }, { onData() {}, onEnd() {} });
+      line.input("pwd\r");
+      await expect.poll(() => rt.read(third.address!), { timeout: 10_000 }).toMatch(new RegExp(`^${dir}$`, "m"));
+      expect(await onBox(rt)).toEqual([third.terminal]);
+    });
+
+    test("two clients at once leave one new terminal, and both get it", async () => {
+      const flag = join(projects, "race.flag");
+      writeFileSync(flag, "");
+      const [ra, rb] = [await client(), await client()];
+      // Each client's write waits until both have started a terminal, so they really race.
+      let started = 0;
+      const racing = (rt: BoxRuntime): BoxRuntime => {
+        const r: BoxRuntime = Object.create(rt);
+        r.run = async (o) => {
+          const t = await rt.run(o);
+          started++;
+          await expect.poll(() => started, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+          return t;
+        };
+        return r;
+      };
+      const agents = { claude: flagged(flag) };
+      const setup = await spaces(undefined, { agents });
+      const space = await setup.createSpace({ dir: project("race"), agent: "claude" });
+      const id = space.tiles[0]!.id;
+      const a = await spaces(racing(ra), { agents });
+      const b = await spaces(racing(rb), { agents });
+      for (const s of [a, b]) await expect.poll(() => s.spaces()[0]?.tiles[0]?.status.state).toBe("finished");
+      rmSync(flag);
+      const [ta, tb] = await Promise.all([a.restartTile(id), b.restartTile(id)]);
+      expect(started).toBe(2);
+      expect(ta.terminal).toBe(tb.terminal);
+      expect(await onBox(ra)).toEqual([ta.terminal]);
+      await new Promise((r) => setTimeout(r, 200));
+      for (const s of [a, b, setup]) {
+        expect(s.spaces()[0]!.tiles.map((t) => [t.id, t.terminal])).toEqual([[id, ta.terminal]]);
+        expect(s.unplaced()).toEqual([]);
+      }
+    });
+
+    test("a start that fails says why, and leaves the finished terminal and its screen: entry or program or directory gone, or a refused write", async () => {
+      const rt = await client();
+      const programs: Record<string, string[] | null> = { a: ["sh", "-c", "echo last-words; exit 1"] };
+      const entries: SpacesOptions["entries"] = { start: async (n) => (programs[n] ? { argv: programs[n], env: {} } : null), kindOf: () => null, entryOf: () => null };
+      let refuse = false;
+      const flaky: BoxRuntime = Object.create(rt);
+      flaky.setDoc = (...args) => (refuse ? Promise.reject(new Error("disk full")) : rt.setDoc(...args));
+      const box = await spaces(flaky, { entries });
+      const dir = project("fails");
+      const space = await box.createSpace({ dir, agent: "a" });
+      const [tile] = space.tiles;
+      await expect.poll(() => box.spaces()[0]!.tiles[0]!.status.state).toBe("finished");
+      programs.a = null;
+      await expect(box.restartTile(tile!.id)).rejects.toThrow("unknown agent a");
+      programs.a = ["shoji-no-such-agent"];
+      await expect(box.restartTile(tile!.id)).rejects.toThrow("shoji-no-such-agent isn't found on the box");
+      programs.a = ["sleep", "600"];
+      refuse = true;
+      await expect(box.restartTile(tile!.id)).rejects.toThrow("disk full");
+      refuse = false;
+      rmSync(dir, { recursive: true });
+      await expect(box.restartTile(tile!.id)).rejects.toThrow(`no directory ${dir} on the box`);
+      expect(box.spaces()[0]!.tiles[0]).toMatchObject({ terminal: tile!.terminal, status: { state: "finished", exitCode: 1 } });
+      expect(await rt.read(tile!.address!)).toContain("last-words");
+      expect(await onBox(rt)).toEqual([tile!.terminal]);
+    });
+
+    test("a tile closed meanwhile keeps nothing running, whichever comes first", async () => {
+      const rt = await client();
+      const box = await spaces(rt, { agents: { claude: ["true"] } });
+      const other = await spaces();
+      const space = await box.createSpace({ dir: project("closed"), agent: "shell" });
+      const { id, address } = space.tiles[0]!;
+      await rt.kill(address!);
+      await expect.poll(() => other.spaces()[0]?.tiles[0]?.status.state).toBe("finished");
+      await Promise.allSettled([box.restartTile(id), other.closeTile(id)]);
+      await expect.poll(() => box.spaces()[0]!.tiles).toEqual([]);
+      expect(await onBox(rt)).toEqual([]);
+    });
+  });
+
   test("a program that ends before the box answers `run` still shows as finished", async () => {
     // On a slow line, hc's created and finished events can beat run's reply: hold the reply back.
     const rt = await client();

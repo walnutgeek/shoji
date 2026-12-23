@@ -27,6 +27,7 @@ import {
   removeSpace,
   removeTile,
   renameSpace,
+  restartTile,
   SCHEMA,
   setHeights,
   setPinned,
@@ -47,7 +48,7 @@ import {
   type TileDrop,
   type TileType,
 } from "./doc";
-import { kindOfArgv, tileEntry, type AgentStart } from "./agents";
+import { entryOfArgv, kindOfArgv, tileEntry, type AgentStart } from "./agents";
 import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
@@ -77,8 +78,8 @@ export interface TileView {
   program: string | null;
   /** The tile whose terminal started this one's (an agent's sub-agent, dev server, ...), in any space; null for none. */
   parent: string | null;
-  /** An agent tile of an entry other than its space's (`TerminalTile.entry`); absent otherwise. */
-  entry?: string;
+  /** An agent tile of an entry other than its space's, or null for one not known (`TerminalTile.entry`); absent otherwise. */
+  entry?: string | null;
   /** The entry an agent tile runs, for its title (`tileEntry`); null when that can't be known, and for other tiles. */
   agentEntry: string | null;
 }
@@ -154,6 +155,8 @@ export class BoxSpaces {
   private readonly withViewer: boolean;
   /** Terminals that just started, kept out of the unplaced list until they settle. */
   private settling = new Map<TerminalAddress, ReturnType<typeof setTimeout>>();
+  /** Tiles being started again by this client, by tile id: asked again meanwhile, it is the same start. */
+  private restarting = new Map<string, Promise<TileView>>();
   private placeTimer: ReturnType<typeof setTimeout> | null = null;
   private opened = false;
   private closed = false;
@@ -166,6 +169,7 @@ export class BoxSpaces {
     this.entries = options.entries ?? {
       start: async (name) => (AGENT_KINDS.find((k) => k === name) ? { argv: programs[name as AgentKind], env: {} } : null),
       kindOf: (argv) => kindOfArgv(argv, AGENT_KINDS.map((kind) => ({ kind, argv: programs[kind] }))),
+      entryOf: (argv) => entryOfArgv(argv, AGENT_KINDS.map((name) => ({ name, start: { argv: programs[name], env: {} } }))),
     };
     this.newId = options.newId ?? (() => randomUUID().slice(0, 8));
     this.settleMs = options.settleMs ?? 3000;
@@ -193,8 +197,8 @@ export class BoxSpaces {
               reject(e);
             });
           } else {
-            s.changed();
-            read.catch(() => {});
+            // Told once the doc is read too: a tile started again elsewhere meanwhile would look gone.
+            read.catch(() => {}).then(() => s.changed());
           }
         },
         onEvent: (e) => {
@@ -250,14 +254,18 @@ export class BoxSpaces {
    * then follow it into the space.
    */
   async placeTerminal(terminal: string, spaceId: string, opts: { id?: string; after?: string } = {}): Promise<TileView> {
-    if (!findSpace(this.doc, spaceId)) throw new Error(`no space ${spaceId}`);
+    const space = findSpace(this.doc, spaceId);
+    if (!space) throw new Error(`no space ${spaceId}`);
     const address = `${this.rt.box}/${this.relative(terminal)}`;
     const info = this.terminals.get(address) ?? (await this.rt.get(address));
     if (!info) throw new Error(`no terminal ${terminal} on the box`);
     const id = opts.id ?? this.newId();
     // An agent tile when it runs one of the box's entries (any kind, wrappers too), else a shell tile.
     const type = this.entries.kindOf(info.argv) ? "agent" : "shell";
-    const doc = await this.update((d) => placeUnplaced(d, this.relative(address), spaceId, { id, type }, opts.after));
+    // Its entry as the doc keeps it: left out when it is the space's (which a parent's child never is taken for).
+    const ran = type === "agent" ? this.entries.entryOf(info.argv) : undefined;
+    const entry = ran === undefined || (ran !== null && ran === spaceEntry(space) && !info.parent) ? {} : { entry: ran };
+    const doc = await this.update((d) => placeUnplaced(d, this.relative(address), spaceId, { id, type, ...entry }, opts.after));
     const tile = findSpace(doc, spaceId)?.tiles.find((x) => x.id === id);
     if (!tile) throw new Error(`${terminal} is already in a space`);
     return this.view(tile);
@@ -413,6 +421,61 @@ export class BoxSpaces {
   }
 
   /**
+   * Starts a finished tile again (its terminal finished, or is gone from the box) under the same
+   * tile: its own entry's agent, or the box's shell, in the space's directory. The old terminal is
+   * removed once the new one is in the doc; when anything fails, it stays as it was and this throws
+   * why. The first client wins: another's terminal is ended, and both get the winner's tile.
+   * `finished`: the terminal the caller saw finish; if the tile is on another by now, nothing starts.
+   */
+  restartTile(tileId: string, opts: { size?: Size; finished?: string } = {}): Promise<TileView> {
+    const running = this.restarting.get(tileId);
+    if (running) return running;
+    const run = this.restart(tileId, opts).finally(() => this.restarting.delete(tileId));
+    this.restarting.set(tileId, run);
+    return run;
+  }
+
+  private async restart(tileId: string, opts: { size?: Size; finished?: string }): Promise<TileView> {
+    const tile = this.tile(tileId);
+    if (!isTerminalTile(tile)) throw new Error("a viewer has nothing to start again");
+    const finished = tile.terminal;
+    if (opts.finished !== undefined && opts.finished !== finished) return this.view(tile);
+    const { dir } = this.doc.spaces.find((s) => s.tiles.includes(tile))!;
+    const { agentEntry } = this.view(tile);
+    if ((await this.rt.get(this.address(tile)))?.state === "live") throw new Error("it is still running");
+    if (tile.type === "agent" && !agentEntry) throw new Error("which agent ran here isn't known");
+    const start = agentEntry ? await this.startOf(agentEntry) : null;
+    // The login shell starts whether or not it finds the program: asked first, so a missing one leaves the old screen.
+    if (start && !(await this.finds(start.argv[0]!))) throw new Error(`${start.argv[0]} isn't found on the box`);
+    const t = await this.rt.run({ argv: start?.argv, env: start?.env, cwd: dir, size: opts.size, loginShell: true }).catch(async (e) => {
+      await resolveProject(this.rt, dir); // a directory that is gone reads as the shell not found: this says which
+      throw e;
+    });
+    this.learn(t);
+    const terminal = this.relative(t.address);
+    const doc = await this.update((d) => restartTile(d, tileId, finished, terminal)).catch(async (e) => {
+      await this.end(t.address);
+      throw e;
+    });
+    const now = doc.spaces.flatMap((s) => s.tiles).find((x) => x.id === tileId);
+    if (!now || !isTerminalTile(now) || now.terminal !== terminal) {
+      await this.end(t.address); // another client was first, or closed the tile
+      if (!now) throw new Error("the tile was closed meanwhile");
+      return this.view(now);
+    }
+    // Left on the box if this fails: the doc says it was replaced, so it never comes back as a tile.
+    await this.end(this.address(tile)).catch(() => {});
+    return this.view(now);
+  }
+
+  /** Whether the box's login shell finds the program; true when it can't be asked (`sh`, asked too, isn't found either). */
+  private async finds(program: string): Promise<boolean> {
+    if (program.includes("/") && !program.startsWith("/")) return true; // relative to the space's directory
+    const found = await this.rt.findPrograms([program, "sh"]).catch((): string[] => []);
+    return found.includes(program) || !found.includes("sh");
+  }
+
+  /**
    * Whether closing the tile needs a yes first: while a program other than the tile's shell runs
    * in it (any running agent, or a command started from the shell).
    */
@@ -436,10 +499,14 @@ export class BoxSpaces {
   async closeTile(tileId: string, opts: { cell?: Cell } = {}): Promise<void> {
     const tile = this.tile(tileId);
     if (isTerminalTile(tile)) await this.end(this.address(tile));
+    let last: Tile | undefined;
     await this.update((doc) => {
       const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
+      last = s?.tiles.find((t) => t.id === tileId);
       return s ? removeTile(doc, s.id, tileId, opts.cell) : doc;
     });
+    // Another client started it again meanwhile: that terminal goes with the tile too.
+    if (last && isTerminalTile(tile) && isTerminalTile(last) && last.terminal !== tile.terminal) await this.end(this.address(last));
   }
 
   /**

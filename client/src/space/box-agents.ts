@@ -5,7 +5,7 @@
 // adapter only; the parsing and starting rules are `agents.ts`.
 import type { BoxRuntime } from "../runtime/runtime";
 import { retryableOnce } from "../shared/once";
-import { BOX_CONFIG_PATH, checkOf, choiceOf, DEFAULT_PROGRAMS, DETECTED_KINDS, detectedEntries, kindOfArgv, parseBoxConfig, startOf, type AgentChoice, type AgentEntry, type AgentStart, type BoxConfig, type EntryKind, type KindPrograms, type NamedStart } from "./agents";
+import { BOX_CONFIG_PATH, checkOf, choiceOf, DEFAULT_PROGRAMS, DETECTED_KINDS, detectedEntries, entryOfArgv, kindOfArgv, parseBoxConfig, startOf, type AgentChoice, type AgentEntry, type AgentStart, type BoxConfig, type EntryKind, type KindPrograms, type NamedStart } from "./agents";
 
 export interface BoxAgentsOptions {
   /** The program each kind runs when an entry gives none (`SHOJI_AGENTS`); default `claude`, `pi`. */
@@ -22,6 +22,8 @@ export interface AgentStarter {
   start(name: string): Promise<AgentStart | null>;
   /** The kind a terminal runs, from its argv (`kindOfArgv`); null: not an agent. */
   kindOf(argv: readonly string[] | null): EntryKind | null;
+  /** The one entry a terminal can be running, from its argv (`entryOfArgv`); null when that can't be told. */
+  entryOf(argv: readonly string[] | null): string | null;
 }
 
 export class BoxAgents implements AgentStarter {
@@ -100,6 +102,11 @@ export class BoxAgents implements AgentStarter {
     const home = this.homeNow ?? "~";
     const starts = this.entries().map((e) => ({ kind: e.kind, argv: startOf(e, home, this.programs).argv }));
     return kindOfArgv(argv, [...starts, ...DETECTED_KINDS.map((k) => ({ kind: k, argv: this.programs[k] }))]);
+  }
+
+  entryOf(argv: readonly string[] | null): string | null {
+    const home = this.homeNow ?? "~";
+    return entryOfArgv(argv, this.entries().map((e) => ({ name: e.name, start: startOf(e, home, this.programs) })));
   }
 
   /** Each change of the entries or the problem; returns an unsubscribe. */

@@ -89,10 +89,17 @@ export interface TerminalTile extends TileBase {
   terminal: string;
   /**
    * An agent tile started from an entry other than its space's own (your choice in the + tile dialog): that
-   * entry's name, for its usage badge (ticket 28). Absent: the space's entry. Older clients keep it
-   * (tiles are copied whole), so no schema change.
+   * entry's name, for its usage badge (ticket 28). Null: which entry isn't known (an agent another
+   * agent started, or one added by hand that could be several), so it is never started again as the
+   * wrong one. Absent: the space's entry. Older clients keep it (tiles are copied whole), so no
+   * schema change.
    */
-  entry?: string;
+  entry?: string | null;
+  /**
+   * The finished terminal this tile had before it was started again (`restartTile`): placing leaves
+   * it alone until it is removed. Older clients keep it too.
+   */
+  replaced?: string;
 }
 
 /** A tile showing the gateway's viewer page for the space's project (ticket 12): no terminal behind it. */
@@ -246,6 +253,17 @@ export function setPinned(doc: ShojiDoc, spaceId: string, tileId: string, pinned
 }
 
 /**
+ * Starts a finished tile again: `terminal`, just started, takes the place of `finished` under the
+ * same tile, which keeps its id, place, width and pin. A tile not on `finished` (any more: another
+ * client was first) is left alone.
+ */
+export function restartTile(doc: ShojiDoc, tileId: string, finished: string, terminal: string): ShojiDoc {
+  const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId && isTerminalTile(t) && t.terminal === finished));
+  if (!s) return doc;
+  return mapSpace(doc, s.id, (x) => ({ ...x, tiles: x.tiles.map((t) => (t.id === tileId ? ({ ...t, terminal, replaced: finished } as TerminalTile) : t)) }));
+}
+
+/**
  * Removes the tile. With columns stored, its column loses it: the tile's height share goes to the
  * others in proportion, and a column left empty is removed. A column left with only viewers has
  * its width limits converted to px with `cell`, the caller's cell size (without one they keep
@@ -281,8 +299,10 @@ export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: (
   let next = doc;
   const where = () => new Map(next.spaces.flatMap((s) => s.tiles.filter(isTerminalTile).map((t) => [t.terminal, { space: s, tile: t }] as const)));
   let placed = where();
+  // Finished terminals whose tiles were started again: about to be removed, not to be placed.
+  const replaced = new Set(doc.spaces.flatMap((s) => s.tiles.flatMap((t) => (isTerminalTile(t) && t.replaced ? [t.replaced] : []))));
   for (const t of byNumber) {
-    if (placed.has(t.terminal) || !t.parent) continue;
+    if (placed.has(t.terminal) || !t.parent || (!t.live && replaced.has(t.terminal))) continue;
     const parent = placed.get(t.parent);
     if (!parent) continue;
     // After the parent and the tiles right behind it that descend from it: siblings keep their order.
@@ -291,7 +311,7 @@ export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: (
       if (!isTerminalTile(x) || !descends(x.terminal, t.parent)) break;
       after = x;
     }
-    next = addTile(next, parent.space.id, { id: newId(), type: t.agent ? "agent" : "shell", terminal: t.terminal, pinned: false }, after.id);
+    next = addTile(next, parent.space.id, { id: newId(), type: t.agent ? "agent" : "shell", terminal: t.terminal, pinned: false, ...(t.agent ? { entry: null } : {}) }, after.id);
     placed = where();
   }
   const live = new Map(terminals.map((t) => [t.terminal, t]));
@@ -305,8 +325,9 @@ export function placeTerminals(doc: ShojiDoc, terminals: BoxTerminal[], newId: (
 /**
  * You add an unplaced terminal to a space: as a tile right after `after` (the focused tile), and
  * out of the unplaced list. A terminal already in a space, or a space that isn't there, changes nothing.
+ * `entry`: an agent tile's, as the doc keeps it (`TerminalTile.entry`).
  */
-export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, tile: { id: string; type: TerminalTileType }, after?: string): ShojiDoc {
+export function placeUnplaced(doc: ShojiDoc, terminal: string, spaceId: string, tile: Pick<TerminalTile, "id" | "type" | "entry">, after?: string): ShojiDoc {
   if (!findSpace(doc, spaceId) || doc.spaces.some((s) => s.tiles.some((t) => isTerminalTile(t) && t.terminal === terminal))) return doc;
   const next = addTile(doc, spaceId, { ...tile, terminal, pinned: false }, after);
   return { ...next, unplaced: next.unplaced.filter((x) => x !== terminal) };

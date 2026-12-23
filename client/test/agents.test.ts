@@ -1,7 +1,7 @@
 // Agent entries (ticket 27): a box's `~/.config/shoji/box.json`, what a box offers without one,
 // and how an entry starts. Pure: no hc, DOM or Electron.
 import { describe, expect, test } from "vitest";
-import { accountOfTile, agentRow, checkOf, choiceOf, tileEntry, detectedEntries, DETECTED_KINDS, expandHome, isUnknownAgent, kindOfArgv, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
+import { accountOfTile, agentRow, checkOf, choiceOf, tileEntry, detectedEntries, DETECTED_KINDS, entryOfArgv, expandHome, isUnknownAgent, kindOfArgv, parseBoxConfig, startOf, type AgentEntry } from "../src/space/agents";
 import type { SpaceView, TileView } from "../src/shared/api";
 
 const programs = { claude: ["claude"], pi: ["pi"] };
@@ -42,6 +42,30 @@ describe("tileEntry: the entry an agent tile runs", () => {
   test("not known for one another terminal started, unless it has its own", () => {
     expect(tileEntry({ type: "agent" }, { agent: "ultra" }, true)).toBeNull();
     expect(tileEntry({ type: "agent", entry: "claude" }, { agent: "ultra" }, true)).toBe("claude");
+  });
+
+  test("not known for one its doc says isn't, whatever its space runs", () => {
+    expect(tileEntry({ type: "agent", entry: null }, { agent: "ultra" })).toBeNull();
+  });
+});
+
+describe("entryOfArgv: the one entry a terminal placed by hand can be", () => {
+  const starts = [
+    { name: "claude", start: { argv: ["claude"], env: {} } },
+    { name: "aider", start: { argv: ["aider", "--no-auto-commits"], env: {} } },
+    { name: "pi", start: { argv: ["/opt/pi/bin/pi"], env: {} } },
+  ];
+  test("the only entry whose start it is, more arguments allowed after", () => {
+    expect(entryOfArgv(["/usr/bin/claude", "--resume"], starts)).toBe("claude");
+    expect(entryOfArgv(["pi"], starts)).toBe("pi");
+  });
+  test("null when two entries start the same way (they differ by env, which a terminal doesn't show), or none does", () => {
+    expect(entryOfArgv(["claude"], [...starts, { name: "claude-ultra", start: { argv: ["claude"], env: { CLAUDE_CONFIG_DIR: "/h/.ultra" } } }])).toBeNull();
+    expect(entryOfArgv(["aider"], starts)).toBeNull();
+    // Its own variables may make it another account's.
+    expect(entryOfArgv(["env", "CLAUDE_CONFIG_DIR=/x", "claude"], starts)).toBeNull();
+    expect(entryOfArgv(null, starts)).toBeNull();
+    expect(entryOfArgv(["x"], [{ name: "none", start: { argv: [], env: {} } }])).toBeNull();
   });
 });
 

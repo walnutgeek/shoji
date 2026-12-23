@@ -176,6 +176,17 @@ export function kindOfArgv(argv: readonly string[] | null, starts: readonly Kind
   return DETECTED_KINDS.find((k) => DEFAULT_PROGRAMS[k][0] === program) ?? null;
 }
 
+/**
+ * The entry a terminal added by hand runs: the only one of `starts` whose argv its own is or begins
+ * with, the program compared by basename. Null when none is, or several are (two accounts of one
+ * program differ by env, which a terminal doesn't show), or it sets variables of its own (`env …`).
+ */
+export function entryOfArgv(argv: readonly string[] | null, starts: readonly NamedStart[]): string | null {
+  if (!argv?.length) return null;
+  const could = starts.filter(({ start }) => start.argv.length > 0 && start.argv.every((w, i) => (i === 0 ? basename(w) === basename(argv[0]!) : w === argv[i])));
+  return could.length === 1 ? could[0]!.name : null;
+}
+
 /** `argv` past a leading `env [-u X] [-C dir] [VAR=…]`. */
 function behindEnv(argv: readonly string[]): readonly string[] {
   if (basename(argv[0] ?? "") !== "env") return argv;
@@ -215,12 +226,14 @@ export function isUnknownAgent(space: { agent: string }, choices: readonly Agent
 
 /**
  * The entry an agent tile runs: its own (`entry`, your choice in the + tile dialog), else its space's;
- * null for a shell or viewer tile. Also null when it can't be known: a tile whose terminal another
- * one started (`started`, an agent's `hc run`) may run any entry, or none.
+ * null for a shell or viewer tile. Also null when it can't be known: the doc says so (`entry` null),
+ * or, in a doc from before it did, a tile whose terminal another one started (`started`, an agent's
+ * `hc run`) may run any entry, or none.
  */
-export function tileEntry(tile: { type: string; entry?: string }, space: { agent: string }, started = false): string | null {
+export function tileEntry(tile: { type: string; entry?: string | null }, space: { agent: string }, started = false): string | null {
   if (tile.type !== "agent") return null;
-  return tile.entry ?? (started || space.agent === SHELL ? null : space.agent);
+  if (tile.entry !== undefined) return tile.entry;
+  return started || space.agent === SHELL ? null : space.agent;
 }
 
 /** The account reading of the entry a tile runs (`tileEntry`), from its box's state; null for none or not read yet. Never logged. */
