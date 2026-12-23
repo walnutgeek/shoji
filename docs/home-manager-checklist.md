@@ -37,13 +37,13 @@ After the first switch:
 ## 2. A second activation changes nothing
 
 ```sh
-snap() { ls -li ~/.local/bin/shoji ~/.local/bin/show ~/.local/bin/herdr-core ~/.claude/settings.json ~/.pi/agent/extensions/shoji-status.ts
-         shasum -a 256 ~/.local/bin/shoji ~/.claude/settings.json ~/.pi/agent/extensions/shoji-status.ts; }
+snap() { ls -li ~/.local/bin/shoji ~/.local/bin/show ~/.local/bin/herdr-core ~/.claude/settings.json ~/.pi/agent/extensions/shoji-status.ts ~/.local/share/shoji/claude-status.sh
+         shasum -a 256 ~/.local/bin/shoji ~/.claude/settings.json ~/.pi/agent/extensions/shoji-status.ts ~/.local/share/shoji/claude-status.sh; }
 snap > /tmp/before; <switch again, same input>; snap > /tmp/after; diff /tmp/before /tmp/after
 ```
 
-- [ ] `diff` prints nothing: same inodes (no copy, no rename), same contents. (`~/.local/share/shoji/claude-status.sh` is rewritten with the same content each time; that's expected.)
-- [ ] The activation output says hc is already installed and the pi extension is already there.
+- [ ] `diff` prints nothing: same inodes (no copy, no rename), same contents, the hook script included.
+- [ ] The activation output is install-local's report with every step `ok`, ending `nothing changed: shoji <rev> and hc <pin> are already set up here`.
 - [ ] The running gateway's pid (`cat ~/.local/share/shoji/gateway.pid`) is unchanged, and so are hc's terminals.
 
 ## 3. Bumping the input replaces the running gateway on the next `show`
@@ -75,7 +75,7 @@ $pkg/share/shoji/install-hc.sh <an older hc version, e.g. one below $(cat $pkg/s
 
 Then start a long-running terminal in the client (say `top`, or a shell with history), and switch:
 
-- [ ] The activation output says `hc updated to <pin>` (Linux) or the `Herdr Core.app` install and core restart (macOS).
+- [ ] install-local's `hc` line in the activation output says `hc updated to <pin>` (Linux) or the `Herdr Core.app` install and core restart (macOS).
 - [ ] `~/.local/bin/herdr-core --version` prints the pin.
 - [ ] The terminal from before is still running, with its scrollback, and the client reconnects to it.
 - [ ] A terminal opened after the upgrade gets your usual PATH and shell. (The core restarts from inside the activation, whose PATH is narrower; check it doesn't leak into new terminals.)
@@ -94,6 +94,6 @@ With `programs.shoji.app.enable = true` too (and `targets.darwin.copyApps` on, a
 
 ## Failure cases worth one look
 
-- [ ] Offline: the switch finishes, with a warning that installing hc failed.
-- [ ] A `~/.claude/settings.json` managed by home-manager (a link into the store): the switch finishes, with a warning from `install-claude-hooks`.
+- [ ] Offline: the switch finishes; install-local's `hc` line says `failed`, then a warning that it couldn't do every step.
+- [ ] A `~/.claude/settings.json` managed by home-manager (a link into the store): the switch finishes, install-local's `claude-hooks` line says `failed`, then the same warning.
 - [ ] `home-manager switch -n` (dry run) prints the commands and changes nothing.

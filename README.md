@@ -114,11 +114,10 @@ home-manager.users.me = {
 
 On each activation it:
 
-- copies the package's `shoji` to `~/.local/bin/shoji` (only when it differs, renamed over the old one as `install.sh` does) and links `show` to it;
 - links the kit skill into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`, replacing plain copies `install.sh` left there;
-- runs `shoji install-claude-hooks`, `shoji install-pi-extension`, and the package's `install-hc.sh` with its pinned version.
+- runs the package's `shoji install-local` ([what install-local does](#what-install-local-does)): it copies the package's `shoji` to `~/.local/bin/shoji` (a copy, not a link; only when that isn't the same build already, renamed over the old one) and links `show` to it, installs the status hooks and the pi extension, and hc at the pinned version. It finds the skill links current and leaves them.
 
-hc stays outside the store, in `~/.local/bin`: `install-hc.sh` leaves it alone when it is already the pinned version, and upgrades it with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`). On NixOS the downloaded `herdr-core` has to run as is; the script refuses one that doesn't. A hooks or hc step that fails (offline, or a `settings.json` home-manager made read-only) prints a warning and doesn't fail the switch. A second activation changes nothing.
+hc stays outside the store, in `~/.local/bin`: install-local leaves it alone when it is already the pinned version (or newer), and upgrades it with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`). On NixOS the downloaded `herdr-core` has to run as is; install-local refuses one that doesn't. A hooks or hc step that fails (offline, or a `settings.json` home-manager made read-only) prints a warning and doesn't fail the switch; only a binary that didn't get into `~/.local/bin` does. A second activation changes nothing.
 
 **Upgrade:** update the `shoji` input and switch. The new binary's build id is the new flake revision. The next `show` sees the running gateway's build id differ and replaces it; so does a running supervisor, because it reruns `~/.local/bin/shoji`, which the copy replaced. (Through a link, the supervisor would rerun its old store path and put the old gateway back.)
 

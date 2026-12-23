@@ -143,7 +143,7 @@ jobs:
           nix build --impure -L -f nix/hm-check.nix -o hm
           # With its own bash: macOS's /bin/bash is 3.2, older than what home-manager writes.
           "$(sed -n '1s/^#! *\([^ ]*\).*/\1/p' hm/activate)" -n hm/activate
-          grep -qF 'install-claude-hooks' hm/activate
+          grep -qF '/bin/shoji" install-local' hm/activate
           test -f hm/home-files/.claude/skills/shoji-kit/SKILL.md
           test -f hm/home-files/.agents/skills/shoji-kit/SKILL.md
       # On macOS the app is among those copyApps copies to ~/Applications/Home Manager Apps.
