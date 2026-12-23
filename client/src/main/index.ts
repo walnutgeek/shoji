@@ -264,6 +264,20 @@ function listChanged(): void {
 
 /** Attached terminal tiles, by tile key (`box/tileId`). */
 const terminalLinks = new Map<string, TerminalLink>();
+/** The latest attach (or detach) asked for each tile: a link an older one still brings is detached again. */
+const attaching = new Map<string, number>();
+function nextAttach(key: string): number {
+  const n = (attaching.get(key) ?? 0) + 1;
+  attaching.set(key, n);
+  return n;
+}
+/** Detaches the tile's terminal, also one still being attached. */
+async function detachTile(key: string): Promise<void> {
+  nextAttach(key);
+  const a = terminalLinks.get(key);
+  terminalLinks.delete(key);
+  await a?.detach();
+}
 const watchers = new Set<WebContents>();
 /** Each window's viewer tiles (`WebContentsView`s, by tile key), by the window's renderer. */
 const viewers = new Map<WebContents, Viewers>();
@@ -459,12 +473,7 @@ ipcMain.handle("spaces:rename", async (_e, box: string, spaceId: string, name: s
 ipcMain.handle("spaces:remove", async (_e, box: string, spaceId: string) => {
   const s = await spacesOf(box);
   const space = s.spaces().find((x) => x.id === spaceId);
-  for (const t of space?.tiles ?? []) {
-    const key = refKey(box, t.id);
-    const a = terminalLinks.get(key);
-    terminalLinks.delete(key);
-    await a?.detach();
-  }
+  for (const t of space?.tiles ?? []) await detachTile(refKey(box, t.id));
   await s.removeSpace(spaceId);
 });
 ipcMain.handle("spaces:add-shell", async (_e, box: string, spaceId: string, opts: TileOpts = {}) => {
@@ -516,12 +525,13 @@ function gone(e: unknown): boolean {
 }
 
 ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: AttachOptions) => {
+  const n = nextAttach(key);
   const { box, tile } = await tileOf(key);
   const rt = await box.runtime();
   await terminalLinks.get(key)?.detach();
   const sender = e.sender;
   const send = (channel: string, ...args: unknown[]) => {
-    if (!sender.isDestroyed()) sender.send(channel, key, ...args);
+    if (!sender.isDestroyed()) sender.send(channel, key, tile.address, ...args);
   };
   let a: TerminalLink;
   try {
@@ -539,18 +549,14 @@ ipcMain.handle("tile:attach", async (e, key: string, size: Size, options?: Attac
     if (gone(err)) return false;
     throw err;
   }
-  if (box.closed) {
+  if (box.closed || attaching.get(key) !== n) {
     await a.detach();
     return false;
   }
   terminalLinks.set(key, a);
   return true;
 });
-ipcMain.handle("tile:detach", async (_e, key: string) => {
-  const a = terminalLinks.get(key);
-  terminalLinks.delete(key);
-  await a?.detach();
-});
+ipcMain.handle("tile:detach", (_e, key: string) => detachTile(key));
 ipcMain.handle("tile:read", async (_e, key: string) => {
   const { box, tile } = await tileOf(key);
   try {
@@ -575,10 +581,18 @@ ipcMain.handle("tile:close-check", async (_e, key: string) => {
   const { box, id } = splitRef(key);
   return (await spacesOf(box)).closeCheck(id);
 });
+ipcMain.handle("tile:restart", async (_e, key: string, finished: string, size: Size): Promise<{ error: string | null }> => {
+  const { box, id } = splitRef(key);
+  try {
+    await (await spacesOf(box)).restartTile(id, { finished, size });
+    return { error: null };
+  } catch (err) {
+    // Not a rejection: that would reach the strip behind Electron's own words.
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+});
 ipcMain.handle("tile:close", async (_e, key: string, cell?: Cell) => {
-  const a = terminalLinks.get(key);
-  terminalLinks.delete(key);
-  await a?.detach();
+  await detachTile(key);
   const { box, id } = splitRef(key);
   await (await spacesOf(box)).closeTile(id, { cell });
 });

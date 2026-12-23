@@ -179,6 +179,7 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   - Escape cancels any drag. A drop is written once, and other clients follow it.
 - **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from (type a number to set one for every client, ↺ to clear just that one, an empty maximum for none), where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
 - **+ tile** (at the bottom of the sidebar, or `Ctrl+B A`) lists what a new tile can be: the space's own agent, the box's other agents, a shell or a viewer. It opens over the place the new column goes, marked by a line. Click a row or press its key; Escape or a click outside closes it.
+- **A finished tile** (its program exited, crashed or was killed, or its terminal is gone from the box) keeps its last screen, with a strip under it to start again in the same tile or close it. An agent whose entry isn't known or isn't listed any more can only be closed.
 - **Keys** (`Ctrl+B ?`, or the **?** at the bottom of the sidebar, lists them all):
 
   | Key | Does |
@@ -190,6 +191,8 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   | `Ctrl+B u` | unfold the column you folded last |
   | `Ctrl+B t` | pin or unpin the focused tile (its column auto-folds last) |
   | `Ctrl+B x` | close the focused tile |
+  | `Ctrl+B R` | in a finished agent tile: start a new session in it |
+  | `Ctrl+B r` | in a finished shell tile: start a new shell in it |
   | `Ctrl+,` (`Cmd+,` on macOS) | the settings |
 
 - **Settings** (the gear at the bottom of the sidebar, or `Ctrl+,`): this client's terminal floor (columns) and viewer floor (px). A change applies as you type; a value out of range is refused beside the field and the last good one stays. ↺ puts a field back to its default. Escape or a click outside closes it. They are kept in `~/.config/shoji/.settings.json`.

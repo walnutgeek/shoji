@@ -36,6 +36,8 @@ export type Command =
   | { type: "unfold" }
   | { type: "pin" }
   | { type: "close" }
+  /** Starts the focused tile again, once its program has ended (`restartKey` in src/space/finished.ts). */
+  | { type: "restart"; key: "r" | "R" }
   | { type: "space"; to: "next" | "previous" | number }
   | { type: "search" }
   | { type: "help" }
@@ -78,6 +80,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["u"], help: "unfold the column you folded last", command: run({ type: "unfold" }) },
   { keys: ["t"], help: "pin or unpin the focused tile (its column auto-folds last)", command: run({ type: "pin" }) },
   { keys: ["x"], help: "close the focused tile (asks first while a program runs)", command: run({ type: "close" }) },
+  { keys: ["R"], help: "in a finished agent tile: start a new session in it", command: run({ type: "restart", key: "R" }) },
+  { keys: ["r"], help: "in a finished shell tile: start a new shell in it", command: run({ type: "restart", key: "r" }) },
   { keys: ["n", "N"], help: "next space", command: run({ type: "space", to: "next" }) },
   { keys: ["p", "P"], help: "previous space", command: run({ type: "space", to: "previous" }) },
   { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], help: "jump to space 1–9", command: (k) => ({ type: "space", to: Number(k) }) },

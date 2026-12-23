@@ -22,6 +22,14 @@ const cmd = (k: KeyPress): Command | null => {
   return o.type === "command" ? o.command : null;
 };
 
+describe("starting a finished tile again", () => {
+  test("R starts a new session, r starts again; without the prefix they reach the terminal", () => {
+    expect(cmd(key("R", { shift: true }))).toEqual({ type: "restart", key: "R" });
+    expect(cmd(key("r"))).toEqual({ type: "restart", key: "r" });
+    expect(run(key("r"), key("R", { shift: true })).out.map((o) => o.consume)).toEqual([false, false]);
+  });
+});
+
 describe("the prefix", () => {
   test("Ctrl+B arms the prefix and never reaches the terminal", () => {
     const { out, state } = run(PREFIX);

@@ -143,6 +143,15 @@
       .tile .confirm button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; }
       .tile .term { flex: 1; min-height: 0; position: relative; }
       .tile .term > .xterm { position: absolute; inset: 2px; }
+      /* The finished strip, under a terminal whose program ended: it wraps in a narrow tile. */
+      .tile .finished-strip { flex: none; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 6px; background: #2d2d2d; border-top: 1px solid #444; }
+      .tile .finished-strip[hidden] { display: none; }
+      .tile .finished-strip .actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+      .tile .finished-strip button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; cursor: pointer; white-space: nowrap; }
+      .tile .finished-strip button:hover { background: #3a3a3a; color: #fff; }
+      .tile .finished-strip kbd { font: 11px system-ui, sans-serif; color: #9cc2ff; margin-left: 6px; }
+      .tile .finished-strip .starting { color: #999; }
+      .tile .finished-strip .why { flex-basis: 100%; color: #f48771; overflow-wrap: anywhere; }
       /* A viewer tile's body: its view (over this page) covers it; the note shows only without one. */
       .tile .viewer-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box; color: #888; text-align: center; }
       /* A popup over the viewer tile (ticket 25): its view steps aside for a dimmed snapshot of it, or an empty dimmed body. */

@@ -2,8 +2,9 @@
 // columns (shared in the doc) laid out by the column engine (`src/layout/columns.ts`): shown
 // columns, and spines for folded and auto-folded ones in their place. Each live tile is an
 // xterm.js (WebGL renderer) attached through the runtime adapter; a finished one shows its last
-// screen and exit status. Only the shown space's tiles and those of the space used just before it
-// stay attached (`src/space/attached-spaces.ts`). The engine's state (folds, focus, use, badges) is this
+// screen, and under it the finished strip (`finished-strip.ts`), which offers to start it again
+// under the same tile: then the tile has a new terminal, and its xterm starts over. Only the shown
+// space's tiles and those of the space used just before it stay attached (`src/space/attached-spaces.ts`). The engine's state (folds, focus, use, badges) is this
 // client's own, by column id (saved per box through `window.shoji.layout`, never in the shared
 // doc); only your own input events here count as use. How the state follows the row, arrivals
 // included, is `src/layout/follow.ts`.
@@ -39,6 +40,7 @@ import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { columnIdFor, spaceEntry } from "../space/doc";
 import { accountOfTile, isUnknownAgent } from "../space/agents";
+import { finishedStrip, restartKey, type FinishedBox } from "../space/finished";
 import { spineLabel, tileLabel, windowTitle } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
@@ -51,6 +53,7 @@ import { TileDialog } from "./tile-dialog";
 import { SettingsDialog } from "./settings-dialog";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
+import { FinishedStripUi } from "./finished-strip";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -92,9 +95,13 @@ interface TermUi extends TileParts {
   term: Terminal;
   fit: FitAddon;
   search: SearchAddon;
+  /** The terminal it shows (`box/t7`): another one once the tile is started again, and events from the old one are ignored. */
+  address: string | null;
   attached: boolean;
-  /** The last screen and exit status have been written (once the program ended). */
+  /** Its program ended and its last screen is written. */
   ended: boolean;
+  /** Under the terminal once its program ended. */
+  strip: FinishedStripUi;
 }
 
 /**
@@ -169,23 +176,28 @@ function termUi(key: string | null | undefined): TermUi | undefined {
   return t?.kind === "terminal" ? t : undefined;
 }
 
-tileApi.onData((key, bytes) => {
+tileApi.onData((key, address, bytes) => {
   const t = termUi(key);
+  if (t && t.address !== address) return; // its link is over: nothing to acknowledge
   // Acknowledge output once xterm has written it: that is hc's credit flow control.
   if (t) t.term.write(bytes, () => tileApi.consumed(key, bytes.byteLength));
   else tileApi.consumed(key, bytes.byteLength);
 });
-tileApi.onEnd((key, ended) => {
+tileApi.onEnd((key, address, ended) => {
   const t = termUi(key);
-  if (!t) return;
+  if (!t || t.address !== address) return;
   t.attached = false;
   if (ended.reason === "detached" || ended.reason === "closed") return;
-  t.ended = true;
-  t.term.write(`\r\n\x1b[2m[${ended.reason}${ended.exitCode === null ? "" : ` ${ended.exitCode}`}]\x1b[0m\r\n`);
+  t.ended = true; // the tile's next state says how, in its finished strip
+  // Found gone on reattaching after a dropped line: it won't say "connected" itself.
+  t.overlay.classList.toggle("shown", links.get(t.box)?.link === "reconnecting");
 });
 // While the line is down the screen stays as it was, dimmed under a "reconnecting" overlay;
 // hc's first paint after reattaching brings it up to date.
-tileApi.onLink((key, state) => termUi(key)?.overlay.classList.toggle("shown", state === "reconnecting"));
+tileApi.onLink((key, address, state) => {
+  const t = termUi(key);
+  if (t?.address === address) t.overlay.classList.toggle("shown", state === "reconnecting");
+});
 
 // --- Boxes: the list, each one's line and state ---------------------------------------------------
 
@@ -1040,11 +1052,17 @@ function mount(box: string, tile: TileView): TermUi {
   attaching.hidden = true;
   const { key, header, label, status, agent, controls, badge, pin } = tileHeader(box, tile, [usage, attaching]);
   const termEl = el("div", { class: "term" });
+  const strip = new FinishedStripUi((what) => {
+    if (box !== spaceBox) return;
+    if (what === "close") void closeTile(key);
+    else if (what === "restart") startAgain(key);
+    else userFocusTitle(tile.id);
+  });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   // A box that's down: its tiles can't attach until it's back.
   overlay.classList.toggle("shown", links.get(box)?.link === "reconnecting");
   termEl.append(overlay);
-  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, header, termEl);
+  const root = el("section", { class: "tile", "data-testid": "tile", "data-tile-id": tile.id, "data-box": box, "data-type": tile.type }, header, termEl, strip.root);
   root.style.display = "none"; // until the layout places it
   main.append(root);
 
@@ -1093,7 +1111,7 @@ function mount(box: string, tile: TileView): TermUi {
   root.addEventListener("paste", mine(() => userTouch(tile.id)), true);
   root.addEventListener("wheel", mine(() => userTouch(tile.id)), { capture: true, passive: true });
 
-  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, controls, badge, pin, usage, overlay, term, fit, search, attached: false, ended: false };
+  const t: TermUi = { kind: "terminal", box, key, el: root, label, status, agent, controls, badge, pin, usage, overlay, term, fit, search, address: tile.address, attached: false, ended: false, strip };
   tiles.set(key, t);
   window.shojiTerms[tile.id] = term;
   return t;
@@ -1161,13 +1179,56 @@ function update(box: string, tile: TileView, t: TileUi): void {
     t.el.dataset.state = "live";
     return;
   }
+  if (tile.address !== t.address) takeTerminal(tile, t);
   t.label.textContent = tileLabel(tile, parent?.terminal);
   t.status.textContent = statusText(tile.status);
   t.status.classList.toggle("finished", tile.status.state !== "live");
   t.el.dataset.state = tile.status.state;
   renderTileStatus(tile, t);
   renderUsage(t.usage, accountOfTile(state, tile));
+  // Before the terminal is attached or read: the strip takes rows from it.
+  t.strip.render(finishedStrip(tile, finishedBox(box)));
   if (t.el.style.display !== "none") activate(tile, t);
+}
+
+/** The tile was started again, here or by another client: its old terminal is let go, and its xterm starts empty on the new one. */
+function takeTerminal(tile: TileView, t: TermUi): void {
+  if (t.attached) void tileApi.detach(t.key);
+  t.address = tile.address;
+  t.attached = false;
+  t.ended = false;
+  t.strip.starting = false;
+  t.strip.error = null;
+  // A full reset, written: it comes after whatever xterm still has to write of the old screen.
+  t.term.write("\x1bc");
+}
+
+/** What the finished strip needs to know of a tile's box. */
+function finishedBox(box: string): FinishedBox {
+  return { down: links.get(box)?.link === "reconnecting", choices: choicesOf(states, box) };
+}
+
+/**
+ * You start a finished tile again (its strip's button, or its key). The tile's next state brings the
+ * new terminal (`takeTerminal`); if it can't start, the old screen stays and the strip says why.
+ */
+function startAgain(key: string): void {
+  const t = termUi(key);
+  const id = shownId(key);
+  const tile = id ? space!.tiles.find((x) => x.id === id) : undefined;
+  if (!t || !tile?.terminal || t.strip.starting) return;
+  userFocusTitle(tile.id);
+  const { address } = t;
+  const done = (error: string | null) => {
+    if (t.address !== address) return;
+    t.strip.starting = false;
+    t.strip.error = error;
+    render();
+  };
+  t.strip.starting = true;
+  t.strip.error = null;
+  render();
+  tileApi.restart(key, tile.terminal, { cols: t.term.cols, rows: t.term.rows }).then((r) => done(r.error), (e: Error) => done(e.message));
 }
 
 /**
@@ -1179,23 +1240,31 @@ function activate(tile: TileView, t: TermUi): void {
   if (tile.status.state === "live" && !t.attached && !t.ended) {
     t.fit.fit();
     t.attached = true;
-    // A tile is attached only while its xterm is new (just mounted): hc paints its history first.
+    const { address } = t;
+    // A tile is attached only while its xterm is empty (just mounted, or started again): hc paints its history first.
     tileApi.attach(t.key, { cols: t.term.cols, rows: t.term.rows }, { history: SCROLLBACK }).then(
       (attached) => {
-        // Finished or gone between the state and the attach: the next state shows it.
-        if (!attached) t.attached = false;
-        else if (links.get(t.box)?.link !== "reconnecting") t.overlay.classList.remove("shown");
+        if (t.address !== address) return; // started again meanwhile
+        if (!attached) {
+          // Finished or gone between the state and the attach: the next state shows it, or the one that came meanwhile.
+          t.attached = false;
+          const now = states.get(t.box)?.spaces.flatMap((s) => s.tiles).find((x) => refKey(t.box, x.id) === t.key);
+          if (now && now.status.state !== "live" && t.el.style.display !== "none") update(t.box, now, t);
+        } else if (links.get(t.box)?.link !== "reconnecting") t.overlay.classList.remove("shown");
       },
       () => {
-        t.attached = false;
+        if (t.address === address) t.attached = false;
       },
     );
   } else if (tile.status.state === "finished" && !t.attached && !t.ended) {
     t.fit.fit();
     t.ended = true;
+    const { address } = t;
     void tileApi.read(t.key).then(
-      // Gone from its box (its hc was ended): only the status is left to show.
-      (text) => t.term.write(`${text ? `${text.replace(/\n/g, "\r\n")}\r\n` : ""}\x1b[2m[${statusText(tile.status)}]\x1b[0m\r\n`),
+      // Null: gone from its box (its hc was ended); only the strip is left to show.
+      (text) => {
+        if (text && t.address === address) t.term.write(text.replace(/\n/g, "\r\n"));
+      },
       () => {},
     );
   }
@@ -1291,6 +1360,11 @@ function runCommand(c: Command): void {
     case "close":
       if (id) void closeTile(keyOf(id));
       return;
+    case "restart": {
+      const does = restartKey(c.key, space?.tiles.find((x) => x.id === id) ?? null, finishedBox(spaceBox ?? ""));
+      if ("hint" in does) return hint(does.hint);
+      return startAgain(keyOf(id!));
+    }
     case "space": {
       // Only the spaces you can see count: a collapsed box's are skipped.
       const to = spaceTarget(visibleSpaces(boxesNow()), shownSpace, c.to);

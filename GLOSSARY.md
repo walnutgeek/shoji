@@ -64,6 +64,10 @@ _Avoid_: Squeezed out, hidden
 A marker on a tile (its name on a spine, or its header) or on a space in the sidebar saying an agent wants attention there.
 _Avoid_: Notification, alert
 
+**Finished strip**:
+The bar under a terminal tile's last screen once its program has ended, saying how it ended and offering to start again in the same tile or close it.
+_Avoid_: Exit banner, restart prompt, overlay
+
 ## Agent communication
 
 **Viewer**:

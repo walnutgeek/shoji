@@ -174,10 +174,18 @@ export interface TileApi {
   closeCheck(key: string): Promise<CloseCheck>;
   /** Ends the tile's terminal and removes the tile. `cell`: this window's, to convert its column's width limits if the column changes kind. */
   close(key: string, cell?: Cell): Promise<void>;
-  onData(cb: (key: string, bytes: Uint8Array) => void): void;
-  onEnd(cb: (key: string, ended: Ended) => void): void;
+  /**
+   * Starts a finished tile again under the same tile, for every client (`BoxSpaces.restartTile`).
+   * `finished`: the terminal (`t7`) that finished here; if another client was first, nothing more
+   * starts. Resolves with why it didn't start (the tile is then as it was), or a null error.
+   */
+  restart(key: string, finished: string, size: Size): Promise<{ error: string | null }>;
+  // Each comes with the terminal it is from (`box/t7`): a tile started again is on another one, and
+  // what is still on its way from the old one isn't its own any more.
+  onData(cb: (key: string, address: string, bytes: Uint8Array) => void): void;
+  onEnd(cb: (key: string, address: string, ended: Ended) => void): void;
   /** The tile's line dropped ("reconnecting") or it was reattached ("connected"). */
-  onLink(cb: (key: string, state: Exclude<LinkState, "closed">) => void): void;
+  onLink(cb: (key: string, address: string, state: Exclude<LinkState, "closed">) => void): void;
   input(key: string, data: string): void;
   resize(key: string, size: Size): void;
   consumed(key: string, bytes: number): void;
