@@ -48,6 +48,7 @@ import { handleClipboard } from "./clipboard";
 import { SettingsStore } from "./settings";
 import { handleSettings } from "./settings-ipc";
 import { grantLocalFonts } from "./permissions";
+import { runSmokeTest, SMOKE_FLAG } from "./smoke";
 
 const localHc = process.env.SHOJI_HC || join(homedir(), ".local", "bin", "herdr-core");
 const scratchHome = process.env.SHOJI_HC_HOME;
@@ -587,7 +588,9 @@ ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.ge
 handleClipboard();
 handleSettings(new SettingsStore(configBase));
 
-void app.whenReady().then(() => {
+// The packaged app's start check (smoke.ts) opens no client window.
+if (process.argv.includes(SMOKE_FLAG)) runSmokeTest();
+else void app.whenReady().then(() => {
   app.dock?.setIcon(nativeImage.createFromPath(ICON));
   grantLocalFonts((wc) => viewers.has(wc));
   createWindow();

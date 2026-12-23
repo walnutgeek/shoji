@@ -1,0 +1,59 @@
+# The packaged client (electron-builder), one config for macOS and Linux. Build it with
+# scripts/package-client.ts, which sets the version from the tag and picks the bundled binary.
+# Output in client/dist/:
+#   macOS  Shoji-<ver>-{arm64,x64}.dmg and .zip, ad-hoc signed
+#   Linux  shoji_<ver>_{amd64,arm64}.deb and shoji-<ver>-linux-{x64,arm64}.tar.gz
+appId: com.walnutgeek.shoji
+productName: Shoji
+copyright: © 2026 Walnut Geek · MIT License
+directories:
+  output: dist
+  buildResources: resources
+# What electron-vite built, and the icon main loads (out/main is two levels below it).
+files:
+  - package.json
+  - out/**
+  - resources/icon.png
+# The `shoji` binary for this app's own platform and arch, from scripts/build.ts (dist/shoji-<target>
+# at the repo root). The main process finds it with bundledShoji() (src/main/bundled.ts).
+extraResources:
+  - from: ../dist/shoji-${platform}-${arch}
+    to: bin/shoji
+icon: resources/icon.png
+publish: null
+
+mac:
+  category: public.app-category.developer-tools
+  target: [dmg, zip]
+  artifactName: Shoji-${version}-${arch}.${ext}
+  # Ad hoc: no Apple identity yet, so Gatekeeper warns on first open.
+  # Developer ID signing and notarization (#34) replace these three: drop `identity` (electron-builder
+  # then takes the certificate from CSC_LINK / CSC_KEY_PASSWORD), turn hardenedRuntime back on (its
+  # default) and set `notarize: true` with the APPLE_* credentials in the environment.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+dmg:
+  artifactName: Shoji-${version}-${arch}.${ext}
+
+linux:
+  target: [deb, tar.gz]
+  category: Development
+  # Not `shoji`: the .deb links /usr/bin/<executableName>, which would shadow the CLI on PATH.
+  executableName: shoji-app
+  # The .desktop file is named after package.json's desktopName (shoji.desktop), as Electron's
+  # Wayland app id and X11 class are, so StartupWMClass=shoji. scripts/install-desktop.sh writes the
+  # same name in ~/.local/share/applications, which shadows the .deb's: one launcher entry, not two.
+  syncDesktopName: true
+  synopsis: Work alongside coding agents
+  description: Work alongside coding agents. Humans talk, agents show.
+  # Installed as hicolor/scalable/apps/shoji-app.svg: hicolor has no 1024x1024, icon.png's size.
+  icon: resources/icon.svg
+  # The tar.gz; the .deb names its own below.
+  artifactName: shoji-${version}-linux-${arch}.${ext}
+# electron-builder's own postinst already handles the Chromium sandbox: it chmods chrome-sandbox
+# 4755 where user namespaces don't work, and where AppArmor is on (Ubuntu 24.04+) it installs and
+# loads /etc/apparmor.d/shoji-app granting `userns` to /opt/Shoji/shoji-app; postrm unloads it.
+deb:
+  packageName: shoji
+  artifactName: shoji_${version}_${arch}.${ext}

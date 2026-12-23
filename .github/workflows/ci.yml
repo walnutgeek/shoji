@@ -61,6 +61,33 @@ jobs:
         run: bun run test:e2e
         working-directory: client
 
+  # The client's packages (scripts/package-client.ts), built and started as the release does but not
+  # published: one platform each, so client/electron-builder.yml can't rot. The arm64 Linux and
+  # Intel macOS packages are built only by the release. The binary is built here, with a stand-in tag.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      SHOJI_BUILD: v0.0.0-ci
+    steps:
+      - uses: actions/checkout@v4
+      - id: mise
+        run: echo "bun=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.mise.outputs.bun }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
+        working-directory: client
+      - run: bun run scripts/package-client.ts
+      - run: scripts/smoke-package.sh "$SHOJI_BUILD"
+
   # The flake (flake.nix): `nix build .#shoji` from source, then the same smoke test on the result.
   nix:
     strategy:

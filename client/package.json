@@ -3,10 +3,16 @@
   "productName": "Shoji",
   "version": "0.1.0",
   "description": "Workspace client for working alongside a farm of coding agents",
+  "author": {
+    "name": "Walnut Geek",
+    "email": "wg@walnutgeek.com"
+  },
+  "homepage": "https://github.com/walnutgeek/shoji",
   "private": true,
   "license": "MIT",
   "type": "module",
   "main": "out/main/index.js",
+  "desktopName": "shoji.desktop",
   "scripts": {
     "postinstall": "install-electron",
     "dev": "electron-vite dev",
@@ -26,6 +32,7 @@
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
+    "electron-builder": "26.18.1",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",

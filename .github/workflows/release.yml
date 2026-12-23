@@ -1,5 +1,7 @@
 name: release
-# Pushing a v* tag publishes a GitHub Release: shoji-<target> for the four targets and SHA256SUMS.
+# Pushing a v* tag publishes a GitHub Release: shoji-<target> for the four targets, the client's
+# packages (Shoji-<ver>-<arch>.dmg/.zip, shoji_<ver>_<arch>.deb, shoji-<ver>-linux-<arch>.tar.gz),
+# and SHA256SUMS of all of them.
 # Each binary's build id is the tag (SHOJI_BUILD), so an installed release replaces a gateway of any
 # other build. A tag with a `-` (v0.0.1-test) makes a prerelease, which releases/latest skips.
 on:
@@ -76,8 +78,58 @@ jobs:
         run: test "$(dist/shoji-${{ matrix.target }} build-id)" = "$GITHUB_REF_NAME"
       - run: scripts/smoke.sh dist/shoji-${{ matrix.target }}
 
+  # The client, packaged on each platform's own runner (scripts/package-client.ts), bundling that
+  # platform's signed binary from above; its version is the tag. Then each package's app is started.
+  package:
+    needs: sign
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-latest
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: bun
+        run: echo "version=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      # electron-builder runs on Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+        working-directory: client
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      # Only this runner's binary, so the package can't pick up another.
+      - run: find dist -type f ! -name 'shoji-${{ matrix.target }}' -delete && ls -l dist
+      - run: bun run scripts/package-client.ts
+        env:
+          SHOJI_BUILD: ${{ github.ref_name }}
+      - run: scripts/smoke-package.sh "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: |
+            client/dist/*.dmg
+            client/dist/*.zip
+            client/dist/*.deb
+            client/dist/*.tar.gz
+          if-no-files-found: error
+
   publish:
-    needs: smoke
+    needs: [smoke, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -86,7 +138,14 @@ jobs:
         with:
           name: dist
           path: dist
-      - run: cd dist && sha256sum shoji-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      # The binaries keep their asset names; the packages are Shoji-*, shoji_* and shoji-<ver>-linux-*.
+      - run: cd dist && sha256sum shoji-* shoji_* Shoji-* > SHA256SUMS && cat SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -94,4 +153,4 @@ jobs:
           prerelease=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
-            "${prerelease[@]}" dist/shoji-* dist/SHA256SUMS
+            "${prerelease[@]}" dist/shoji-* dist/shoji_* dist/Shoji-* dist/SHA256SUMS

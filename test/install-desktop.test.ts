@@ -38,6 +38,7 @@ function run(repo: string, b: ReturnType<typeof box>, ...args: string[]) {
       XDG_DATA_HOME: join(b.dir, "share"),
       SHOJI_USERNS_SYSCTL: b.sysctl,
       SHOJI_APPARMOR_DIR: b.profiles,
+      SHOJI_PACKAGED_DESKTOP: join(b.dir, "usr-share-applications", "shoji.desktop"),
     },
   });
   expect(p.exitCode).toBe(0);
@@ -100,4 +101,15 @@ linux("--remove prints how to remove the profile only when one is installed", ()
   const out = run(repo, b, "--remove");
   const file = join(b.profiles, "shoji-electron");
   expect(out).toContain(`sudo apparmor_parser -R ${file}\nsudo rm ${file}`);
+});
+
+linux("with the .deb installed: says this checkout's entry, of the same name, hides the package's", () => {
+  const repo = checkout(join(work, "f", "shoji"));
+  const b = box("0");
+  expect(run(repo, b)).not.toContain("package");
+  const packaged = join(b.dir, "usr-share-applications", "shoji.desktop");
+  mkdirSync(dirname(packaged));
+  writeFileSync(packaged, "[Desktop Entry]\n");
+  expect(run(repo, b)).toContain(`Shoji's package is installed too: this checkout's entry hides its ${packaged} until --remove.`);
+  expect(run(repo, b, "--remove")).toContain(`its launcher entry (${packaged}) is the one shown again`);
 });

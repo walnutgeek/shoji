@@ -3,12 +3,13 @@
 # this checkout (`bun run start`: build, then run), and the icon in the user's hicolor theme.
 # Rerun it after moving the checkout. `--remove` takes both away again.
 # Where Ubuntu restricts user namespaces (24.04+), it also prints the AppArmor profile Electron's sandbox needs.
+# With Shoji's .deb installed, this entry takes the place of the package's (same name), and says so.
 # Usage: scripts/install-desktop.sh [--remove]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$(pwd)
 
-[[ "$(uname -s)" == Linux ]] || { echo "Linux only: on macOS the client waits for packaging" >&2; exit 1; }
+[[ "$(uname -s)" == Linux ]] || { echo "Linux only: on macOS, install Shoji.app from a release (or the flake)" >&2; exit 1; }
 
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps="$data/applications"
@@ -41,6 +42,17 @@ Categories=Development;
 StartupWMClass=shoji
 EOF
   echo "installed $apps/shoji.desktop"
+fi
+
+# The .deb's launcher entry has the same name, /usr/share/applications/shoji.desktop: the one in
+# ~/.local/share comes first, so the launcher shows one Shoji, this checkout's, until --remove.
+packaged="${SHOJI_PACKAGED_DESKTOP:-/usr/share/applications/shoji.desktop}"
+if [[ -f "$packaged" ]]; then
+  if [[ "${1:-}" == --remove ]]; then
+    echo "Shoji's package is installed: its launcher entry ($packaged) is the one shown again."
+  else
+    echo "Shoji's package is installed too: this checkout's entry hides its $packaged until --remove."
+  fi
 fi
 
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" || true
