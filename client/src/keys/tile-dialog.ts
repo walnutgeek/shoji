@@ -7,6 +7,7 @@
 //   `s` the shell, `v` the viewer.
 // - Arrows (and Tab / Shift+Tab) move the selection, wrapping; Home and End go to the ends; Enter
 //   chooses the selected row.
+// - A held key only moves the selection: the `A` of Ctrl+B A, still down, chooses nothing.
 // - Escape cancels, and so does the Ctrl+B prefix. Any other key does nothing.
 import type { AgentChoice } from "../space/agents";
 import { isPrefix, type KeyPress } from "./keymap";
@@ -18,6 +19,8 @@ export interface TileDialogState {
   rows: readonly TileRow[];
   /** The selected row. */
   index: number;
+  /** You moved the selection; until then it stays on the first row, whatever rows come in. */
+  moved: boolean;
 }
 
 export type TileDialogOutcome = { type: "moved" } | { type: "chosen"; row: TileRow } | { type: "cancelled" } | { type: "ignored" };
@@ -34,14 +37,16 @@ export function tileRows(choices: readonly AgentChoice[], own: string | null): T
 
 /** The dialog as it opens: on the first row. */
 export function openTileDialog(rows: readonly TileRow[]): TileDialogState {
-  return { rows, index: 0 };
+  return { rows, index: 0, moved: false };
 }
 
-/** New rows while it is open: the same one stays selected, or the first if it is gone. */
+/** New rows while it is open: the row you moved to stays selected; the first is, if it is gone or you haven't moved. */
 export function rerow(state: TileDialogState, rows: readonly TileRow[]): TileDialogState {
+  if (!state.moved) return openTileDialog(rows);
   const on = state.rows[state.index]!;
   const same = (r: TileRow) => r.tile === on.tile && (r.tile !== "agent" || on.tile !== "agent" || r.choice.name === on.choice.name);
-  return { rows, index: Math.max(0, rows.findIndex(same)) };
+  const index = rows.findIndex(same);
+  return index < 0 ? openTileDialog(rows) : { rows, index, moved: true };
 }
 
 export function tileDialogKey(state: TileDialogState, k: KeyPress): { state: TileDialogState; outcome: TileDialogOutcome } {
@@ -50,9 +55,10 @@ export function tileDialogKey(state: TileDialogState, k: KeyPress): { state: Til
   if (isPrefix(k) || (k.key === "Escape" && !k.ctrl && !k.alt && !k.meta)) return { state, outcome: { type: "cancelled" } };
   if (k.ctrl || k.alt || k.meta) return ignored;
   const n = state.rows.length;
-  const to = (index: number) => ({ state: { ...state, index: (index + n) % n }, outcome: { type: "moved" } as const });
+  const to = (index: number) => ({ state: { ...state, index: (index + n) % n, moved: true }, outcome: { type: "moved" } as const });
   switch (k.key) {
     case "Enter":
+      if (k.repeat) return ignored;
       return { state, outcome: { type: "chosen", row: state.rows[state.index]! } };
     case "ArrowDown":
     case "ArrowRight":
@@ -67,6 +73,7 @@ export function tileDialogKey(state: TileDialogState, k: KeyPress): { state: Til
     case "End":
       return to(n - 1);
   }
+  if (k.repeat) return ignored;
   const row = state.rows.find((r) => r.keys.includes(k.key.toLowerCase()));
   return row ? { state, outcome: { type: "chosen", row } } : ignored;
 }

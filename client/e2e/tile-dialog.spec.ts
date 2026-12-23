@@ -42,6 +42,13 @@ const names = () => page.getByTestId("tile-dialog-item").evaluateAll((els) => el
 const shownTiles = () => page.locator(SHOWN_TILES);
 const selected = () => page.locator("[data-testid=tile-dialog-item][data-selected=true]").getAttribute("data-name");
 
+/** Closes a tile without asking, on the terminal it has now. */
+const closeTile = (id: string) =>
+  page.evaluate(async (id) => {
+    const tiles = (await window.shoji.spaces.state("local")).spaces.flatMap((s) => s.tiles);
+    await window.shoji.tile.close(`local/${id}`, tiles.find((t) => t.id === id)!.terminal);
+  }, id);
+
 test("with no space: the main area says so, + tile is disabled, and the title names the box", async () => {
   await expect(page.getByTestId("main")).toContainText("No space yet: make one in the sidebar.");
   await expect(page.getByTestId("add-tile")).toBeDisabled();
@@ -194,7 +201,7 @@ test("the dialog adds each kind of tile right of the focused column, where its l
       expect(after).toEqual([before[0], [added], ...before.slice(1)]);
       await expect(tile(page, added)).toHaveAttribute("data-type", type);
       await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(added);
-      await page.evaluate((id) => window.shoji.tile.close(`local/${id}`), added);
+      await closeTile(added);
       await expect.poll(columns).toEqual(before);
     }
   }
@@ -226,7 +233,7 @@ test("right of the last column the dialog is shifted to stay in the window, and 
 });
 
 test("with no tiles the dialog is centred, with no line", async () => {
-  for (const id of (await columns()).flat()) await page.evaluate((id) => window.shoji.tile.close(`local/${id}`), id);
+  for (const id of (await columns()).flat()) await closeTile(id);
   await expect(shownTiles()).toHaveCount(0);
   await prefix(page, "Shift+A");
   await expect(tileDialog(page)).toBeVisible();

@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
-import { DOC_NAME, isNewerDoc, parseDoc } from "../src/space/doc";
+import { DOC_NAME, isNewerDoc, isTerminalTile, parseDoc } from "../src/space/doc";
 import { kindOfArgv, type EntryKind } from "../src/space/agents";
 import { BoxSpaces, type SpacesOptions, type TileView } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
@@ -668,7 +668,55 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       expect(await onBox(rt)).toEqual([tile!.terminal]);
     });
 
-    test("a tile closed meanwhile keeps nothing running, whichever comes first", async () => {
+    /** `rt` with every `get` held back until `go()`, once `hold()` was called: an action that has begun but not landed. */
+    const held = (rt: BoxRuntime) => {
+      let go = () => {};
+      let gate: Promise<void> = Promise.resolve();
+      const slow: BoxRuntime = Object.create(rt);
+      slow.get = async (t) => (await gate, rt.get(t));
+      return { slow, hold: () => void (gate = new Promise((r) => (go = r))), go: () => go() };
+    };
+
+    test("a close that lands after another client started the tile again leaves the new terminal alone", async () => {
+      const rt = await client();
+      const a = await spaces(rt);
+      const { slow, hold, go } = held(await client());
+      const b = await spaces(slow);
+      const space = await a.createSpace({ dir: project("late-close"), agent: "claude" });
+      const { id, terminal, address } = space.tiles[0]!;
+      await rt.kill(address!);
+      await expect.poll(() => b.spaces()[0]?.tiles[0]?.status.state).toBe("finished");
+      hold();
+      const closing = b.closeTile(id, { terminal: terminal! });
+      const again = await a.restartTile(id);
+      go();
+      await closing;
+      // Asked once the doc says so too.
+      await expect.poll(() => b.spaces()[0]!.tiles[0]?.terminal).toBe(again.terminal);
+      await b.closeTile(id, { terminal: terminal! });
+      expect(a.spaces()[0]!.tiles.map((t) => t.terminal)).toEqual([again.terminal]);
+      expect(await rt.get(again.address!)).toMatchObject({ state: "live" });
+    });
+
+    test("a space removed while another client starts its tile again leaves nothing running", async () => {
+      const rt = await client();
+      const a = await spaces(rt);
+      const { slow, hold, go } = held(await client());
+      const b = await spaces(slow);
+      const space = await a.createSpace({ dir: project("late-remove"), agent: "claude" });
+      const { id, address } = space.tiles[0]!;
+      await rt.kill(address!);
+      await expect.poll(() => b.spaces()[0]?.tiles[0]?.status.state).toBe("finished");
+      hold();
+      const removing = b.removeSpace(space.id);
+      await a.restartTile(id);
+      go();
+      await removing;
+      await expect.poll(() => a.spaces()).toEqual([]);
+      expect(await onBox(rt)).toEqual([]);
+    });
+
+    test("closed and started again at once: the first wins, and nothing else is left running", async () => {
       const rt = await client();
       const box = await spaces(rt, { agents: { claude: ["true"] } });
       const other = await spaces();
@@ -677,8 +725,9 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       await rt.kill(address!);
       await expect.poll(() => other.spaces()[0]?.tiles[0]?.status.state).toBe("finished");
       await Promise.allSettled([box.restartTile(id), other.closeTile(id)]);
-      await expect.poll(() => box.spaces()[0]!.tiles).toEqual([]);
-      expect(await onBox(rt)).toEqual([]);
+      const left = parseDoc((await rt.getDoc(DOC_NAME)).value).spaces[0]!.tiles.filter(isTerminalTile).map((t) => t.terminal);
+      expect(left).not.toContain(space.tiles[0]!.terminal);
+      expect(await onBox(rt)).toEqual(left);
     });
   });
 

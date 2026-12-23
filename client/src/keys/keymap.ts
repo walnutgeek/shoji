@@ -22,6 +22,8 @@ export interface KeyPress {
   shift: boolean;
   meta: boolean;
   composing?: boolean;
+  /** The key is held down: this press repeats an earlier one. */
+  repeat?: boolean;
 }
 
 export type Direction = "left" | "right" | "up" | "down";

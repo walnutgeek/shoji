@@ -129,7 +129,7 @@ export interface SpacesApi {
   /** Moves a column (a drag by its grip or spine) to the gap `index`, counted before the move, for every client. */
   moveColumn(box: string, spaceId: string, columnId: string, index: number): Promise<void>;
   /** The + tile dialog opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
-  pickerOpened(box: string): void;
+  tileDialogOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */
   setPinned(box: string, tileId: string, pinned: boolean): Promise<void>;
   /** Sets a column's height shares, top to bottom (a drag of a line between stacked tiles), in the box's shared doc. */
@@ -172,8 +172,12 @@ export interface TileApi {
   put(key: string, name: string, bytes: Uint8Array): Promise<PutResult>;
   /** Whether closing needs a yes first (a program other than the shell runs in it). */
   closeCheck(key: string): Promise<CloseCheck>;
-  /** Ends the tile's terminal and removes the tile. `cell`: this window's, to convert its column's width limits if the column changes kind. */
-  close(key: string, cell?: Cell): Promise<void>;
+  /**
+   * Ends the tile's terminal and removes the tile. `terminal`: the one (`t7`) you saw in it, null for a
+   * viewer; a tile another client has started again since stays. `cell`: this window's, to convert
+   * its column's width limits if the column changes kind.
+   */
+  close(key: string, terminal: string | null, cell?: Cell): Promise<void>;
   /**
    * Starts a finished tile again under the same tile, for every client (`BoxSpaces.restartTile`).
    * `finished`: the terminal (`t7`) that finished here; if another client was first, nothing more

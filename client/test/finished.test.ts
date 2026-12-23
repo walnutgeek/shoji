@@ -35,21 +35,21 @@ describe("the finished strip", () => {
   });
 
   test("a claude or pi tile offers to resume its session, or a new one; an agent of another kind only a new one; a shell tile a new shell, and both to close, with their keys", () => {
-    expect(offered(agent())).toEqual(["Resume session Ctrl+B r", "New session Ctrl+B R", "Close Ctrl+B x"]);
-    expect(offered(agent({ agentEntry: "pi" }))).toEqual(["Resume session Ctrl+B r", "New session Ctrl+B R", "Close Ctrl+B x"]);
-    expect(offered(agent({ agentEntry: "aider" }))).toEqual(["New session Ctrl+B R", "Close Ctrl+B x"]);
-    expect(offered(shell())).toEqual(["New shell Ctrl+B r", "Close Ctrl+B x"]);
+    expect(offered(agent())).toEqual(["Resume session r", "New session R", "Close x"]);
+    expect(offered(agent({ agentEntry: "pi" }))).toEqual(["Resume session r", "New session R", "Close x"]);
+    expect(offered(agent({ agentEntry: "aider" }))).toEqual(["New session R", "Close x"]);
+    expect(offered(shell())).toEqual(["New shell r", "Close x"]);
   });
 
   test("an entry the box doesn't list any more offers only Close, and says so; not while the entries aren't read yet", () => {
     const gone = agent({ agentEntry: "old" });
-    expect(offered(gone)).toEqual(["Close Ctrl+B x"]);
+    expect(offered(gone)).toEqual(["Close x"]);
     expect(finishedStrip(gone, box)?.note).toBe("unknown agent old");
-    expect(offered(gone, { down: false, choices: null })).toEqual(["New session Ctrl+B R", "Close Ctrl+B x"]);
+    expect(offered(gone, { down: false, choices: null })).toEqual(["New session R", "Close x"]);
   });
 
   test("an agent whose entry isn't known offers only Close: the wrong one is never started", () => {
-    expect(offered(agent({ agentEntry: null }))).toEqual(["Close Ctrl+B x"]);
+    expect(offered(agent({ agentEntry: null }))).toEqual(["Close x"]);
     expect(finishedStrip(agent({ agentEntry: null }), box)?.note).toBe("which agent ran here isn't known");
   });
 });

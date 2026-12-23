@@ -51,7 +51,7 @@ This file lives on the box, not the client. Its one key so far, `agents`, lists 
     { "name": "aider", "kind": "other", "command": ["aider", "--no-auto-commits"] } ] }
 ```
 
-- **Fields:** `name` (unique, not `shell`), `kind` (`claude` | `pi` | `other`: the status integration), `command` (argv; defaults to the kind's program), `env` (for the agent's process only; `~` is the box's home; never logged), `note` (shown in the picker).
+- **Fields:** `name` (unique, not `shell`), `kind` (`claude` | `pi` | `other`: the status integration), `command` (argv; defaults to the kind's program), `env` (for the agent's process only; `~` is the box's home; never logged), `note` (shown in the + tile dialog).
 - **No file:** claude and pi are detected through the login shell, once per connection. `shell` is always offered.
 - **A bad file:** a warning under the box names every problem, and the box falls back to detection.
 - **Code:** `space/agents.ts` (pure: parse, detect, start, + tile dialog row), `space/box-agents.ts` (reading and polling), `BoxRuntime.home`/`readFile`/`findPrograms`/`RunOptions.env` in the adapter.
@@ -118,7 +118,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 **Code quality (judgement calls from the review)**
 - Five copies of the hc binary lookup, and three different env-stripping rules. Pull these into one helper per side (root, client). The client's env rule is now one, `isHcVar` in `runtime/runtime.ts` (review of 27/28); the root's are still apart.
 - e2e helpers: `prefix`, `createSpace` and the hc stop are in `e2e/app.ts` now; `spaceOf` is still per spec (each reads its own box).
-- `client/src/renderer/main.ts` (~1400 lines; the sidebar moved to `sidebar.ts` in ticket 18, the agent bits to `agent-ui.ts` and the picker (now the + tile dialog, `tile-dialog.ts`) in 27/28, edges, drags and the inspector to `edges.ts`, `drag.ts` and `inspector.ts` in the predictable layout) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
+- `client/src/renderer/main.ts` (~1600 lines; the sidebar moved to `sidebar.ts` in ticket 18, the agent bits to `agent-ui.ts` and the picker (now the + tile dialog, `tile-dialog.ts`) in 27/28, edges, drags and the inspector to `edges.ts`, `drag.ts` and `inspector.ts` in the predictable layout) still mixes tiles, search, keys, viewer and status; split it further before step 3 adds to it.
 - `client/src/main/index.ts` knows hc details (path, `server stop`) that belong behind the adapter.
 - Two Linux CI flakes: the root viewer test's Chromium launch, and the window sizing in `e2e/agents.spec.ts`.
 

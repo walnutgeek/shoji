@@ -64,6 +64,14 @@ _Avoid_: Squeezed out, hidden
 A marker on a tile (its name on a spine, or its header) or on a space in the sidebar saying an agent wants attention there.
 _Avoid_: Notification, alert
 
+**+ tile dialog**:
+The list that asks what a new tile is (one of the box's agent entries, a shell or a viewer), opened where the tile will go.
+_Avoid_: Picker, menu, launcher
+
+**Agent session**:
+One conversation of an agent program, which the program itself can resume later. Only ever about an agent: a space is not a session.
+_Avoid_: Chat, thread, history
+
 **Finished strip**:
 The bar under a terminal tile's last screen once its program has ended, saying how it ended and offering to resume its agent's session, start again in the same tile, or close it.
 _Avoid_: Exit banner, restart prompt, overlay

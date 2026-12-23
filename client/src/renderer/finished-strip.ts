@@ -29,7 +29,7 @@ export class FinishedStripUi {
     this.root.hidden = strip === null;
     if (!strip) return;
     const button = (a: FinishedAction) => {
-      const b = el("button", { type: "button", tabindex: "-1", "data-testid": `finished-${a.do}` }, a.label, el("kbd", {}, a.key));
+      const b = el("button", { type: "button", tabindex: "-1", "data-testid": `finished-${a.do}` }, a.label, el("kbd", {}, `Ctrl+B ${a.key}`));
       b.onclick = (e) => {
         e.stopPropagation();
         this.act(a.do);

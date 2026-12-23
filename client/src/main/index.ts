@@ -199,7 +199,7 @@ class Box {
   }
 
   /** The + tile dialog opened on this box: accounts not checked in the last minute are checked. */
-  pickerOpened(): void {
+  tileDialogOpened(): void {
     this.accounts?.opened();
   }
 
@@ -511,7 +511,7 @@ ipcMain.handle("spaces:place", async (_e, box: string, terminal: string, spaceId
 });
 
 ipcMain.handle("layout:load", (_e, box: string) => boxOf(box).layouts());
-ipcMain.on("spaces:picker-opened", (_e, box: string) => boxes.get(box)?.pickerOpened());
+ipcMain.on("spaces:tile-dialog-opened", (_e, box: string) => boxes.get(box)?.tileDialogOpened());
 ipcMain.on("layout:save", (_e, box: string, spaceId: string, layout: SavedLayout) => boxes.get(box)?.saveLayout(spaceId, layout));
 
 // --- Terminal tiles, by tile key -----------------------------------------------------------------
@@ -591,10 +591,14 @@ ipcMain.handle("tile:restart", async (_e, key: string, finished: string, size: S
     return { error: err instanceof Error ? err.message : String(err) };
   }
 });
-ipcMain.handle("tile:close", async (_e, key: string, cell?: Cell) => {
-  await detachTile(key);
+ipcMain.handle("tile:close", async (_e, key: string, terminal: string | null, cell?: Cell) => {
   const { box, id } = splitRef(key);
-  await (await spacesOf(box)).closeTile(id, { cell });
+  const s = await spacesOf(box);
+  // Started again by another client since the window saw it: not what was closed, so its line stays too.
+  const now = s.spaces().flatMap((x) => x.tiles).find((t) => t.id === id);
+  if (now && now.terminal !== terminal) return;
+  await detachTile(key);
+  await s.closeTile(id, { cell, terminal: terminal ?? undefined });
 });
 ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(key)?.input(data));
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));

@@ -391,8 +391,15 @@ export class BoxSpaces {
   async removeSpace(spaceId: string): Promise<void> {
     const space = findSpace(this.doc, spaceId);
     if (!space) throw new Error(`no space ${spaceId}`);
+    const ended = new Map(space.tiles.filter(isTerminalTile).map((t) => [t.id, t.terminal]));
     await Promise.all(space.tiles.filter(isTerminalTile).map((t) => this.end(this.address(t))));
-    await this.update((doc) => removeSpace(doc, spaceId));
+    let last: Tile[] = [];
+    await this.update((doc) => {
+      last = findSpace(doc, spaceId)?.tiles ?? [];
+      return removeSpace(doc, spaceId);
+    });
+    // Tiles another client started again meanwhile: their new terminals go with the space too.
+    await Promise.all(last.filter(isTerminalTile).filter((t) => ended.has(t.id) && ended.get(t.id) !== t.terminal).map((t) => this.end(this.address(t))));
   }
 
   /** How the box's entry `name` starts; it throws "unknown agent" when the box doesn't list it (any more). */
@@ -510,19 +517,21 @@ export class BoxSpaces {
   /**
    * Ends the tile's terminal (a viewer tile has none) and removes the tile, and from its column. Doesn't
    * ask: see `closeCheck`. `cell`: this client's cell size, to convert its column's width limits
-   * if the column is left with only viewers.
+   * if the column is left with only viewers. `terminal`: the one the caller saw in the tile. A tile
+   * another client has started again since is on another one, which nobody asked to end: it stays.
    */
-  async closeTile(tileId: string, opts: { cell?: Cell } = {}): Promise<void> {
+  async closeTile(tileId: string, opts: { cell?: Cell; terminal?: string } = {}): Promise<void> {
     const tile = this.tile(tileId);
-    if (isTerminalTile(tile)) await this.end(this.address(tile));
-    let last: Tile | undefined;
+    const seen = isTerminalTile(tile) ? (opts.terminal ?? tile.terminal) : null;
+    if (isTerminalTile(tile)) {
+      if (tile.terminal !== seen) return;
+      await this.end(this.address(tile));
+    }
     await this.update((doc) => {
       const s = doc.spaces.find((x) => x.tiles.some((t) => t.id === tileId));
-      last = s?.tiles.find((t) => t.id === tileId);
-      return s ? removeTile(doc, s.id, tileId, opts.cell) : doc;
+      const now = s?.tiles.find((t) => t.id === tileId);
+      return s && now && (!isTerminalTile(now) || now.terminal === seen) ? removeTile(doc, s.id, tileId, opts.cell) : doc;
     });
-    // Another client started it again meanwhile: that terminal goes with the tile too.
-    if (last && isTerminalTile(tile) && isTerminalTile(last) && last.terminal !== tile.terminal) await this.end(this.address(last));
   }
 
   /**

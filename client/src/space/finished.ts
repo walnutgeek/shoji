@@ -19,8 +19,8 @@ export type StartAgain = "resume" | "restart";
 export interface FinishedAction {
   do: StartAgain | "close";
   label: string;
-  /** Its key, as the button shows it. */
-  key: string;
+  /** Its key, after Ctrl+B. */
+  key: "r" | "R" | "x";
 }
 
 export interface FinishedStrip {
@@ -30,8 +30,8 @@ export interface FinishedStrip {
   actions: FinishedAction[];
 }
 
-const CLOSE: FinishedAction = { do: "close", label: "Close", key: "Ctrl+B x" };
-const RESUME: FinishedAction = { do: "resume", label: "Resume session", key: "Ctrl+B r" };
+const CLOSE: FinishedAction = { do: "close", label: "Close", key: "x" };
+const RESUME: FinishedAction = { do: "resume", label: "Resume session", key: "r" };
 
 /** The tile's strip; null while its program runs, and while its box is reconnecting (what it had is then not known to be gone). */
 export function finishedStrip(tile: FinishedTile, box: FinishedBox): FinishedStrip | null {
@@ -39,7 +39,7 @@ export function finishedStrip(tile: FinishedTile, box: FinishedBox): FinishedStr
   // What an agent started in a shell tile (a dev server) ran without a shell.
   const who = tile.type === "agent" ? "Agent" : tile.parent ? "Program" : "Shell";
   const note = tile.type === "agent" ? cannotStart(tile.agentEntry, box.choices) : null;
-  const start: FinishedAction = tile.type === "agent" ? { do: "restart", label: "New session", key: "Ctrl+B R" } : { do: "restart", label: "New shell", key: "Ctrl+B r" };
+  const start: FinishedAction = tile.type === "agent" ? { do: "restart", label: "New session", key: "R" } : { do: "restart", label: "New shell", key: "r" };
   // Only an entry known to be claude or pi: another agent has no session Shoji could name.
   const kind = tile.type === "agent" ? (box.choices?.find((c) => c.name === tile.agentEntry)?.kind ?? null) : null;
   return { text: `${who} ${ending(tile.status)}`, note, actions: note ? [CLOSE] : [...(resumes(kind) ? [RESUME] : []), start, CLOSE] };
@@ -65,7 +65,7 @@ export function restartKey(key: "r" | "R", tile: FinishedTile | null, box: Finis
   const strip = tile && finishedStrip(tile, box);
   if (!strip) return { hint: "Nothing has finished in this tile" };
   if (strip.note) return { hint: `${strip.note}: Ctrl+B x closes the tile` };
-  for (const a of strip.actions) if (a.do !== "close" && a.key.endsWith(key)) return { start: a.do };
+  for (const a of strip.actions) if (a.do !== "close" && a.key === key) return { start: a.do };
   const start = strip.actions.find((a) => a.do === "restart")!;
-  return { hint: `${start.key} starts a ${start.label.toLowerCase()} here` };
+  return { hint: `Ctrl+B ${start.key} starts a ${start.label.toLowerCase()} here` };
 }

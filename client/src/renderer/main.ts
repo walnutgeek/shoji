@@ -1278,7 +1278,7 @@ let keys: KeyState = idle();
 window.addEventListener(
   "keydown",
   (e) => {
-    const k: KeyPress = { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing };
+    const k: KeyPress = { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing, repeat: e.repeat };
     // The + tile dialog, while open, takes every key: none reaches a terminal or the key map.
     if (tileDialog.open) {
       if (k.composing) return;
@@ -1488,7 +1488,7 @@ function openTileDialog(): void {
   settingsDialog.close();
   tileDialog.show({ box: spaceBox, choices: choicesOf(states, spaceBox), own: spaceEntry(space) });
   // The box's claude accounts are checked again unless checked in the last minute; the rows follow.
-  api.pickerOpened(spaceBox);
+  api.tileDialogOpened(spaceBox);
   keyboardToPage();
 }
 
@@ -1510,12 +1510,17 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
 async function closeTile(id: string): Promise<void> {
   const t = tiles.get(id);
   if (!t || t.el.querySelector(".confirm")) return;
+  // What you are closing: not what another client starts in the tile while this asks.
+  const address = t.kind === "terminal" ? t.address : null;
   try {
     const check = await tileApi.closeCheck(id);
     // A closing tile neither reattaches nor reads its screen when its terminal ends.
-    const close = () => {
-      if (t.kind === "terminal") t.ended = true;
-      return tileApi.close(id, cell());
+    const close = async () => {
+      if (t.kind === "terminal") {
+        if (t.address !== address) return;
+        t.ended = true;
+      }
+      await tileApi.close(id, address && splitRef(address).id, cell());
     };
     if (!check.ask) return await close();
     const yes = el("button", { "data-testid": "confirm-close" }, `End ${check.program} and close`);

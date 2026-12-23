@@ -89,6 +89,12 @@ describe("the keys", () => {
     expect(run(p, key("b", { code: "KeyB", ctrl: true })).out).toEqual(["cancelled"]);
   });
 
+  test("a held key moves, but chooses nothing: the A of Ctrl+B A still down", () => {
+    expect(run(p, key("A", { shift: true, repeat: true })).out).toEqual(["ignored"]);
+    expect(run(p, key("Enter", { repeat: true })).out).toEqual(["ignored"]);
+    expect(run(p, key("ArrowDown", { repeat: true })).on).toBe("claude");
+  });
+
   test("any other key does nothing (and the dialog keeps it from the terminal)", () => {
     for (const k of [key("x"), key("p"), key("c"), key("3"), key("0"), key("F5"), key("s", { ctrl: true }), key("s", { alt: true }), key("Shift"), key("a", { composing: true })]) {
       const r = tileDialogKey(p, k);
@@ -99,7 +105,9 @@ describe("the keys", () => {
 });
 
 test("rows changing while it is open (the box's agents came in, one went) keep the selected row, else the first", () => {
-  const onShell = openTileDialog(rows([], "claude"));
+  // Not moved yet: the space's own agent is preselected once the entries are read.
+  expect(run(rerow(openTileDialog(rows([], "claude")), rows(["claude", "pi"], "claude"))).on).toBe("claude");
+  const onShell = run(openTileDialog(rows([], "claude")), key("ArrowDown"), key("ArrowUp")).state;
   expect(run(rerow(onShell, rows(["claude", "pi"], "claude"))).on).toBe("shell");
   const onPi = run(openTileDialog(rows(["claude", "pi"], "claude")), key("ArrowDown")).state;
   expect(run(rerow(onPi, rows(["claude"], "claude"))).on).toBe("claude");
