@@ -17,4 +17,8 @@ curl -fsS -X POST "http://127.0.0.1:$port/api/reviews/r1/answer" -H 'content-typ
 out="$("$work/show" --await r1)"
 [[ "$out" == "r1 answered: A (Yes)" ]] || { echo "unexpected answer: $out"; exit 1; }
 "$work/show" help | grep -q "card.json" || { echo "help missing"; exit 1; }
+# install-local's plan, in an empty HOME: it writes nothing, so this checks only what it embeds.
+mkdir "$work/fresh"
+plan="$(HOME="$work/fresh" "$bin" install-local --dry-run --json)" || { echo "install-local --dry-run failed: $plan"; exit 1; }
+grep -q '"id": "hc"' <<<"$plan" && [[ -z "$(ls -A "$work/fresh")" ]] || { echo "unexpected install-local plan: $plan"; exit 1; }
 echo "smoke ok: $(basename "$bin")"

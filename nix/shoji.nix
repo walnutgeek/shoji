@@ -28,6 +28,8 @@ stdenv.mkDerivation {
       ../scripts/build.ts
       ../scripts/install-hc.sh
       ../skills/shoji-kit
+      # src/install-local.ts embeds the skill, install-hc.sh and the hc pin from here.
+      ../mise.toml
       ../package.json
       ../tsconfig.json
     ];
