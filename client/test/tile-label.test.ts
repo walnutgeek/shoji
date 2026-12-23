@@ -1,7 +1,7 @@
 // A tile's label in its header and on a spine, and the program it names.
 import { describe, expect, test } from "vitest";
 import type { TerminalInfo } from "../src/runtime/runtime";
-import { programOf, spineLabel, tileLabel, type LabelledTile } from "../src/space/label";
+import { programOf, spineLabel, tileLabel, windowTitle, type LabelledTile } from "../src/space/label";
 
 const term = (over: Partial<TerminalInfo> = {}): TerminalInfo => ({
   address: "box/t1",
@@ -18,7 +18,7 @@ const term = (over: Partial<TerminalInfo> = {}): TerminalInfo => ({
   ...over,
 });
 
-const tile = (over: Partial<LabelledTile> = {}): LabelledTile => ({ type: "shell", terminal: "t1", pinned: false, program: null, ...over });
+const tile = (over: Partial<LabelledTile> = {}): LabelledTile => ({ type: "shell", terminal: "t1", pinned: false, program: null, agentEntry: null, ...over });
 
 describe("the program in a terminal's foreground", () => {
   test("is none while its shell sits at the prompt", () => {
@@ -58,9 +58,29 @@ describe("a tile's label", () => {
     expect(spineLabel(tile({ pinned: true, program: "vim" }))).toBe("shell · vim t1 ·pinned");
   });
 
-  test("agent and viewer tiles keep their labels whatever runs in them", () => {
-    expect(tileLabel(tile({ type: "agent", program: "claude", pinned: true }))).toBe("agent · pinned");
-    expect(spineLabel(tile({ type: "agent", terminal: "t2", program: "claude" }))).toBe("agent t2");
+  test("an agent tile names its entry, whatever runs in it; plain agent when the entry isn't known", () => {
+    const agent = (over: Partial<LabelledTile> = {}) => tile({ type: "agent", terminal: "t2", program: "node", agentEntry: "claude-ultra", ...over });
+    expect(tileLabel(agent({ pinned: true }))).toBe("agent · claude-ultra · pinned");
+    expect(spineLabel(agent())).toBe("agent · claude-ultra t2");
+    expect(tileLabel(agent({ agentEntry: null }), "t3")).toBe("agent · from t3");
+    expect(spineLabel(agent({ agentEntry: null }))).toBe("agent t2");
+  });
+
+  test("a viewer tile is just that", () => {
     expect(spineLabel(tile({ type: "viewer", terminal: null }))).toBe("viewer");
+  });
+});
+
+describe("the window's title", () => {
+  const dir = "/home/me/w/shoji";
+
+  test("the space's full path and its box; its name first, only when you renamed it", () => {
+    expect(windowTitle({ dir }, "local")).toBe("/home/me/w/shoji · local — Shoji");
+    expect(windowTitle({ dir, name: "Tiles" }, "oma")).toBe("Tiles · /home/me/w/shoji · oma — Shoji");
+  });
+
+  test("with no space, the box if there is one", () => {
+    expect(windowTitle(null, "local")).toBe("local — Shoji");
+    expect(windowTitle(null, null)).toBe("Shoji");
   });
 });

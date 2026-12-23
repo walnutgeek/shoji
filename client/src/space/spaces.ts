@@ -47,7 +47,7 @@ import {
   type TileDrop,
   type TileType,
 } from "./doc";
-import { kindOfArgv, type AgentStart } from "./agents";
+import { kindOfArgv, tileEntry, type AgentStart } from "./agents";
 import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
@@ -79,6 +79,8 @@ export interface TileView {
   parent: string | null;
   /** An agent tile of an entry other than its space's (`TerminalTile.entry`); absent otherwise. */
   entry?: string;
+  /** The entry an agent tile runs, for its title (`tileEntry`); null when that can't be known, and for other tiles. */
+  agentEntry: string | null;
 }
 
 /** A terminal in the box's unplaced list: in no space, and with no parent in one. */
@@ -126,7 +128,7 @@ export interface SpacesOptions {
  * as a column of its own (this writes the space's columns).
  */
 export type TileOpts = { size?: Size; id?: string; after?: string; afterColumn?: string };
-/** A new agent tile's: `agent`, an entry name, when it isn't the space's own (the picker's choice). */
+/** A new agent tile's: `agent`, an entry name, when it isn't the space's own (your choice in the + tile dialog). */
 export type AgentTileOpts = TileOpts & { agent?: string };
 
 export type CloseCheck = { ask: false } | { ask: true; program: string };
@@ -329,7 +331,7 @@ export class BoxSpaces {
 
   /**
    * Runs another agent in the space's directory as a new tile, placed like `addShell`: the entry
-   * `agent` (the picker's choice), else the space's own (a shell space has none, so it needs one).
+   * `agent` (your choice in the + tile dialog), else the space's own (a shell space has none, so it needs one).
    * Unlike the space's first agent it is not pinned: you pin it if you want.
    */
   addAgent(spaceId: string, opts: AgentTileOpts = {}): Promise<TileView> {
@@ -631,11 +633,20 @@ export class BoxSpaces {
   }
 
   private view(tile: Tile, byTerminal?: Map<TerminalAddress, string>): TileView {
-    if (!isTerminalTile(tile)) return { ...tile, terminal: null, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null };
+    if (!isTerminalTile(tile)) return { ...tile, terminal: null, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null, agentEntry: null };
     const address = this.address(tile);
     const t = this.terminals.get(address);
     const tiles = byTerminal ?? this.tilesByTerminal();
-    return { ...tile, address, status: statusOf(t), agentStatus: t?.status ?? null, program: programOf(t), parent: (t?.parent && tiles.get(t.parent)) || null };
+    const space = this.doc.spaces.find((s) => s.tiles.some((x) => x.id === tile.id));
+    return {
+      ...tile,
+      address,
+      status: statusOf(t),
+      agentStatus: t?.status ?? null,
+      program: programOf(t),
+      parent: (t?.parent && tiles.get(t.parent)) || null,
+      agentEntry: space ? tileEntry(tile, space, !!t?.parent) : null,
+    };
   }
 
   /** Each terminal tile's id, by its terminal's address. */

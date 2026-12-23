@@ -29,14 +29,14 @@ export const DEFAULT_PROGRAMS: KindPrograms = { claude: ["claude"], pi: ["pi"] }
 
 
 export interface AgentEntry {
-  /** Unique on the box; what the picker, the sidebar and a space's doc call it. */
+  /** Unique on the box; what the + tile dialog, the sidebar and a space's doc call it. */
   name: string;
   kind: EntryKind;
   /** Program and arguments; null: the kind's program. */
   command: string[] | null;
   /** Set for the agent's process only; a value starting `~` is the box's home. Never logged. */
   env: Record<string, string>;
-  /** Free text shown in the picker. */
+  /** Free text shown in the + tile dialog. */
   note: string | null;
   /**
    * A claude entry's account check (ticket 28) runs `<check> auth status` and `<check> -p /usage`
@@ -194,8 +194,8 @@ export interface AgentChoice {
   kind: EntryKind;
   note: string | null;
   /**
-   * A claude entry's latest account check (ticket 28; null until the first), for the picker and
-   * the tile badge. It holds the account's email: shown in the picker, never logged or sent on.
+   * A claude entry's latest account check (ticket 28; null until the first), for the + tile dialog and
+   * the tile badge. It holds the account's email: shown in the + tile dialog, never logged or sent on.
    * Absent for other kinds.
    */
   account?: AccountReading | null;
@@ -213,10 +213,14 @@ export function isUnknownAgent(space: { agent: string }, choices: readonly Agent
   return choices !== null && space.agent !== SHELL && !choices.some((c) => c.name === space.agent);
 }
 
-/** The entry an agent tile runs: its own (`entry`, the picker's choice), else its space's; null for a shell or viewer tile. */
-export function tileEntry(tile: { type: string; entry?: string }, space: { agent: string }): string | null {
+/**
+ * The entry an agent tile runs: its own (`entry`, your choice in the + tile dialog), else its space's;
+ * null for a shell or viewer tile. Also null when it can't be known: a tile whose terminal another
+ * one started (`started`, an agent's `hc run`) may run any entry, or none.
+ */
+export function tileEntry(tile: { type: string; entry?: string }, space: { agent: string }, started = false): string | null {
   if (tile.type !== "agent") return null;
-  return tile.entry ?? (space.agent === SHELL ? null : space.agent);
+  return tile.entry ?? (started || space.agent === SHELL ? null : space.agent);
 }
 
 /** The account reading of the entry a tile runs (`tileEntry`), from its box's state; null for none or not read yet. Never logged. */
@@ -226,7 +230,7 @@ export function accountOfTile(state: Pick<BoxState, "spaces" | "agents"> | undef
   return (entry && state?.agents?.find((c) => c.name === entry)?.account) || null;
 }
 
-/** One row of the agent picker: the one place an entry becomes what the picker shows. */
+/** One row of the + tile dialog: the one place an entry becomes what it shows. */
 export interface AgentRow {
   name: string;
   /** Shown beside the name when it differs from it (`ultra` is claude); null otherwise. */

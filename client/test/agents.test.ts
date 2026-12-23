@@ -38,6 +38,11 @@ describe("tileEntry: the entry an agent tile runs", () => {
     expect(tileEntry({ type: "shell" }, { agent: "ultra" })).toBeNull();
     expect(tileEntry({ type: "viewer" }, { agent: "ultra" })).toBeNull();
   });
+
+  test("not known for one another terminal started, unless it has its own", () => {
+    expect(tileEntry({ type: "agent" }, { agent: "ultra" }, true)).toBeNull();
+    expect(tileEntry({ type: "agent", entry: "claude" }, { agent: "ultra" }, true)).toBe("claude");
+  });
 });
 
 describe("parsing box.json", () => {

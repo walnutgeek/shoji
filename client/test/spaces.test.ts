@@ -239,7 +239,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     const space = await box.createSpace({ dir: project("viewer"), agent: "claude" });
     const [agent, viewer] = space.tiles;
     expect(space.tiles).toHaveLength(2);
-    expect(viewer).toEqual({ id: expect.any(String), type: "viewer", terminal: null, order: 1, pinned: false, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null });
+    expect(viewer).toEqual({ id: expect.any(String), type: "viewer", terminal: null, order: 1, pinned: false, address: null, status: { state: "live" }, agentStatus: null, program: null, parent: null, agentEntry: null });
     // A viewer of its own, next to the shell: nothing runs on the box for it.
     const shell = await box.addShell(space.id, { after: agent!.id });
     const before = box.spaces()[0]!.tiles.length;
@@ -596,7 +596,8 @@ setInterval(() => {}, 1 << 30);`,
       type(`'${path}' run --bg -- '${join(bin, "pi")}'`);
       await expect.poll(() => tilesOf(box, space.id).length).toBe(2);
       const child = () => tilesOf(box, space.id)[1]!;
-      expect(child()).toMatchObject({ type: "agent", pinned: false, parent: agent.id });
+      expect(child()).toMatchObject({ type: "agent", pinned: false, parent: agent.id, agentEntry: null });
+      expect(tilesOf(box, space.id).find((t) => t.id === agent.id)!.agentEntry).toBe(space.agent);
       await expect.poll(() => child().agentStatus?.state, { timeout: 10_000 }).toBe("working");
       expect(child().agentStatus?.app).toBe("pi");
       expect(tilesOf(box, space.id)[0]!.agentStatus).toBeNull();

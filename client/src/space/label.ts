@@ -1,5 +1,6 @@
-// What a tile is called in its header and on a spine, and the program a shell tile names
-// there: what runs in its terminal's foreground, unless that is its own shell at the prompt.
+// What a tile is called in its header and on a spine (an agent tile by its entry, a shell tile by
+// the program it names: what runs in its terminal's foreground, unless that is its own shell at the
+// prompt), and the window's title.
 import type { TerminalInfo } from "../runtime/runtime";
 import type { TileType } from "./doc";
 
@@ -23,11 +24,14 @@ export interface LabelledTile {
   pinned: boolean;
   /** `programOf` its terminal. */
   program: string | null;
+  /** The entry an agent tile runs (`tileEntry`); null when that isn't known, and for other tiles. */
+  agentEntry: string | null;
 }
 
-/** `shell · fresh` while a program runs in a shell tile; the tile's type otherwise. */
+/** `agent · claude`; `shell · fresh` while a program runs in a shell tile; else the tile's type alone. */
 function name(tile: LabelledTile): string {
-  return tile.type === "shell" && tile.program ? `shell · ${tile.program}` : tile.type;
+  const what = tile.type === "agent" ? tile.agentEntry : tile.type === "shell" ? tile.program : null;
+  return what ? `${tile.type} · ${what}` : tile.type;
 }
 
 /** A terminal tile's header: `shell · fresh · pinned · from t3`. `parentTerminal`: the terminal it was started from. */
@@ -38,4 +42,13 @@ export function tileLabel(tile: LabelledTile, parentTerminal?: string | null): s
 /** A tile's name on a spine, without the started-from arrow: `shell · fresh t4 ·pinned`. */
 export function spineLabel(tile: LabelledTile): string {
   return `${name(tile)}${tile.terminal ? ` ${tile.terminal}` : ""}${tile.pinned ? " ·pinned" : ""}`;
+}
+
+/**
+ * The window's title: `Tiles · /home/me/w/shoji · oma — Shoji`, the shown space's name only when you
+ * renamed it, then its full path and its box. With no space, the box if there is one.
+ */
+export function windowTitle(space: { name?: string; dir: string } | null, box: string | null): string {
+  const what = [space?.name, space?.dir, box].filter(Boolean).join(" · ");
+  return what ? `${what} — Shoji` : "Shoji";
 }
