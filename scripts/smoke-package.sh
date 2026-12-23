@@ -47,6 +47,7 @@ case "$(uname -s)" in
       [[ "$(plist "$app" CFBundleShortVersionString)" == "$ver" ]] || { echo "$app isn't version $ver"; exit 1; }
       check "$app/Contents/MacOS/$(plist "$app" CFBundleExecutable)" on
     }
+    mkdir "$work/dmg"
     hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$dist/Shoji-$ver-$arch.dmg" >/dev/null
     app_ok "$work/dmg/Shoji.app"
     hdiutil detach "$work/dmg" >/dev/null
@@ -60,6 +61,8 @@ case "$(uname -s)" in
     # No display is needed: Ozone's headless platform, and no GPU.
     headless=(--ozone-platform=headless --disable-gpu)
     deb=$dist/shoji_${ver}_${deb_arch}.deb
+    # Its dependencies (GTK and the like) from the archive: the arm runner image may lack some.
+    sudo apt-get update -q
     sudo apt-get install -y "./$deb"
     ls -l /opt/Shoji/chrome-sandbox
     if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then

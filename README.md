@@ -77,7 +77,7 @@ On `aarch64-darwin` and `x86_64-darwin` the flake also builds the client as an a
 nix build github:walnutgeek/shoji#shoji-app    # result/Applications/Shoji.app
 ```
 
-It is the Electron release the client pins (`client/bun.lock`; `nix/electron.json` holds the hashes) with the client built inside, renamed to Shoji and signed ad hoc: no Apple identity or notarization, which is enough on the machine that built it. It reaches boxes as `bun run dev` does, and for a local box it runs `~/.local/bin/shoji` and hc, so install those too; the home-manager module below does both. On Linux, `scripts/install-desktop.sh` stays the way to install the client.
+It is the Electron release the client pins (`client/bun.lock`; `nix/electron.json` holds the hashes) with the client built inside, renamed to Shoji and signed ad hoc: no Apple identity or notarization, which is enough on the machine that built it. It reaches boxes as `bun run dev` does, and for a local box it runs `~/.local/bin/shoji` and hc, so install those too; the home-manager module below does both. On Linux, install the release's `.deb` or `.tar.gz` (see [Packages](#packages)), or run the client from a checkout.
 
 #### home-manager
 
@@ -136,6 +136,20 @@ The app comes from the same input as the binary, so one update and switch moves 
 
 ## Client (step 2)
 
+### Packages
+
+Each [release](https://github.com/walnutgeek/shoji/releases) also has the client, packaged, with that release's `shoji` binary inside (`<ver>` is the tag without its `v`):
+
+| Platform | Assets |
+|---|---|
+| macOS | `Shoji-<ver>-arm64.dmg`, `Shoji-<ver>-x64.dmg`, and the same app as `.zip` |
+| Debian, Ubuntu | `shoji_<ver>_amd64.deb`, `shoji_<ver>_arm64.deb` |
+| Other Linux | `shoji-<ver>-linux-x64.tar.gz`, `shoji-<ver>-linux-arm64.tar.gz` |
+
+All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open until you allow it in System Settings → Privacy & Security (Open Anyway); Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. For now the app still uses `~/.local/bin/shoji` and hc as a checkout does, so install those as above. To build a package yourself: `bun run scripts/package-client.ts` (into `client/dist/`).
+
+### From a checkout
+
 The Electron client runs from the repo. Install the box first (`scripts/install.sh <box>`, which also puts hc and the status hooks there), then:
 
 ```sh
@@ -145,7 +159,7 @@ bun run dev                    # the boxes you added last time, else hc on this 
 SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local)
 ```
 
-On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away.
+On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away. Its `~/.local/share/applications/shoji.desktop` has the same name as the `.deb`'s, so with both installed the launcher shows one Shoji, the checkout's, until `--remove`.
 
 On Ubuntu 24.04 and later, the client aborts at start with `The SUID sandbox helper binary was found, but is not configured correctly`. Ubuntu denies user namespaces to programs without an AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns = 1`), and Electron's sandbox needs them. When this applies, `install-desktop.sh` prints the commands that install a profile allowing them for this checkout's Electron and for worktrees under the checkout. Run them once, and again after moving the checkout (the script prints them again). `--remove` prints how to take the profile away. Don't use `--no-sandbox` instead, since the client renders what agents send. Don't set the sysctl to `0` either: that turns the protection off for every program.
 
