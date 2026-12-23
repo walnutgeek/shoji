@@ -205,12 +205,13 @@ test("a second client shows the new widths and heights", async () => {
     await second.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom);
     // The space first, so its tiles are laid out before the size is set.
     await expect.poll(async () => (await second.page.evaluate(() => window.shojiLayout()))?.row).toEqual([[ids.agent], [ids.s1, ids.s2]]);
-    // Its main area may come out a few px off the first's (zoom rounding): the unclamped agent column takes the difference.
+    // Its main area may come out a few px off the first's (zoom rounding): the unclamped agent column takes the
+    // difference in width, and s1 the one in height, as s2 is at its 12 rows.
     const got = await setMainSize(second.app, second.page, main.width, main.height);
     await expect.poll(() => second.page.evaluate(() => window.shojiLayout())).toMatchObject({ row: [[ids.agent], [ids.s1, ids.s2]], shown: [[ids.agent], [ids.s1, ids.s2]] });
     await expect.poll(async () => Math.abs((await widthOf(second.page, ids.s1)) - want.s1)).toBeLessThanOrEqual(PX);
     expect(Math.abs((await widthOf(second.page, ids.agent)) - (want.agent + got.width - main.width))).toBeLessThanOrEqual(PX);
-    expect(Math.abs((await heightOf(second.page, ids.s1)) - want.s1h)).toBeLessThanOrEqual(PX);
+    expect(Math.abs((await heightOf(second.page, ids.s1)) - (want.s1h + got.height - main.height))).toBeLessThanOrEqual(PX);
     expect(Math.abs((await heightOf(second.page, ids.s2)) - want.s2h)).toBeLessThanOrEqual(PX);
   } finally {
     await second.app.close();
