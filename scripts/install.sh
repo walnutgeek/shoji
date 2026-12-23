@@ -37,7 +37,12 @@ done
 fail() { echo "install: $*" >&2; exit 1; }
 # ssh -n: piped into bash, the rest of this script is stdin, which ssh would otherwise read.
 run() { if [[ "$host" == local ]]; then bash -c "$1"; else ssh -n "$host" "$1"; fi; }
-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+# One definition for here and, through `run`, for the box.
+# shellcheck disable=SC2016 # expanded where it runs
+sha256_def='sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d" " -f1; }'
+eval "$sha256_def"
+# How messages name the box.
+if [[ "$host" == local ]]; then where='this box (local)'; else where="box $host"; fi
 
 read -r os arch < <(run 'uname -sm')
 case "$os/$arch" in
@@ -91,17 +96,18 @@ if [[ "$host" == local ]]; then
 else
   installed=''
   if [[ -n "$release" ]]; then
-    installed=$(run 'f=~/.local/bin/shoji; [ -f "$f" ] || exit 0
-      if command -v sha256sum >/dev/null 2>&1; then sha256sum "$f"; else shasum -a 256 "$f"; fi | cut -d" " -f1')
+    # shellcheck disable=SC2016 # expanded on the box
+    installed=$(run "$sha256_def"'; f=~/.local/bin/shoji; [ -f "$f" ] || exit 0; sha256 "$f"')
   fi
   if [[ -n "$installed" && "$installed" == "$want" ]]; then
     # That release is in place already: no need to upload it again; it checks the rest.
+    # shellcheck disable=SC2088 # expanded on the box
     run '~/.local/bin/shoji install-local'
   else
     dir=$(run 'mktemp -d')
-    [[ "$dir" == /* ]] || fail "mktemp -d on $host gave '$dir'"
+    [[ "$dir" == /* ]] || fail "mktemp -d on $where gave '$dir'"
     scp -q "$bin" "$host:$dir/shoji"
     run "chmod +x $dir/shoji && ${sign:+codesign --force --sign - $dir/shoji && }$dir/shoji install-local; s=\$?; rm -rf $dir; exit \$s"
   fi
 fi
-echo "install: shoji ${version:+$version }($target) on $host"
+echo "install: shoji ${version:+$version }($target) on $where"

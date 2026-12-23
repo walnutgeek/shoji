@@ -103,7 +103,7 @@ test("a release is checked, then its own install-local sets the machine up", asy
   expect(ranFrom(home)).toEqual([expect.stringMatching(/\/shoji-(linux|darwin)-(x64|arm64)$/)]);
   expect(ranFrom(home)[0]).not.toContain(home);
   expect(r.out).toContain("installed shoji v0.0.1");
-  expect(r.out).toMatch(/install: shoji v0\.0\.1 \((linux|darwin)-(x64|arm64)\) on local/);
+  expect(r.out).toMatch(/install: shoji v0\.0\.1 \((linux|darwin)-(x64|arm64)\) on this box \(local\)\n$/);
 });
 
 test("--release alone installs the latest release", async () => {
@@ -163,7 +163,7 @@ test("over ssh: the release is uploaded to a temp dir and run there; then, in pl
   expect(first).not.toBe(bin(home));
   expect(existsSync(first!)).toBe(false); // the temp dir is gone
   expect(read(join(home, "ssh.log"))).toContain(`scp box:${first}`);
-  expect(r.out).toMatch(/on box\n$/);
+  expect(r.out).toMatch(/\) on box box\n$/);
 
   writeFileSync(join(home, "ssh.log"), "");
   const again = await install(home, "box", "--release", "v0.0.1");
