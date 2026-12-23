@@ -5,6 +5,7 @@
 //                        as its build id. Unset, the version is client/package.json's and any build id goes.
 // The app bundles dist/shoji-<os>-<arch>. When missing it is built here (scripts/build.ts, with the
 // same SHOJI_BUILD); the release puts its signed binary there first.
+// On macOS, Info.plist gets the numeric x.y.z of the version (macBundleVersion): 0.1.0 for v0.1.0-rc1.
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,6 +15,17 @@ export function versionOf(build: string | undefined, fallback: string): string {
   const m = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(build);
   if (!m) throw new Error(`SHOJI_BUILD=${build} isn't a v<semver> tag, which a package's version has to be`);
   return m[1]!;
+}
+
+/**
+ * The Mac app's CFBundleShortVersionString and CFBundleVersion: the version's numeric x.y.z. Apple
+ * allows only digits and periods in both (notarization and Gatekeeper expect it), so an rc tag's
+ * suffix stays out of Info.plist; the app's own version (package.json) and its bundled shoji keep it.
+ */
+export function macBundleVersion(version: string): string {
+  const m = /^\d+\.\d+\.\d+/.exec(version);
+  if (!m) throw new Error(`${version} has no x.y.z for the Mac bundle`);
+  return m[0];
 }
 
 if (import.meta.main) {
@@ -54,8 +66,9 @@ if (import.meta.main) {
   }
 
   run(["bun", "run", "build"], client);
+  const mac = os === "darwin" ? [`-c.mac.bundleShortVersion=${macBundleVersion(version)}`, `-c.mac.bundleVersion=${macBundleVersion(version)}`] : [];
   run([join(client, "node_modules", ".bin", "electron-builder"), os === "darwin" ? "--mac" : "--linux", `--${arch}`,
-    "--publish", "never", `-c.extraMetadata.version=${version}`], client);
+    "--publish", "never", `-c.extraMetadata.version=${version}`, ...mac], client);
   const out = join(client, "dist");
   console.log(`packages in ${out}:`);
   for (const f of readdirSync(out)) if (f.includes(version) && !f.endsWith(".blockmap")) console.log(`  ${f}`);
