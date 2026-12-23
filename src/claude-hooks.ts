@@ -66,18 +66,27 @@ export function mergeClaudeHooks(settings: unknown, hookPath: string): Json {
 /** What installing did to one config dir: our hooks added, or they were there already. */
 export type HooksInstalled = "added" | "already";
 
+/** Whether `shojiHome` holds this build's hook script, executable. */
+export function hookScriptCurrent(shojiHome: string): boolean {
+  const path = join(shojiHome, "claude-status.sh");
+  try { return readFileSync(path, "utf8") === HOOK_SCRIPT && (statSync(path).mode & 0o777) === 0o755; } catch { return false; }
+}
+
 /**
  * Writes the hook script into `shojiHome` and merges our hooks into claude's settings
  * (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`). Writes are atomic, and a
- * symlinked settings file is written through. Its errors name `settings.json` but never its dir
- * or its text (a settings file can hold env values).
+ * symlinked settings file is written through; a script or settings already right are left alone.
+ * Its errors name `settings.json` but never its dir or its text (a settings file can hold env
+ * values). `dryRun` writes nothing, but answers (and throws) the same.
  */
-export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): HooksInstalled {
+export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv; dryRun?: boolean }): HooksInstalled {
   const env = opts.env ?? process.env;
   const hookPath = join(opts.shojiHome, "claude-status.sh");
-  mkdirSync(opts.shojiHome, { recursive: true });
-  atomicWrite(hookPath, HOOK_SCRIPT as string);
-  chmodSync(hookPath, 0o755);
+  if (!hookScriptCurrent(opts.shojiHome) && !opts.dryRun) {
+    mkdirSync(opts.shojiHome, { recursive: true });
+    atomicWrite(hookPath, HOOK_SCRIPT as string);
+    chmodSync(hookPath, 0o755);
+  }
 
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude");
   let settingsPath = join(configDir, "settings.json");
@@ -99,6 +108,7 @@ export function installClaudeHooks(opts: { shojiHome: string; env?: NodeJS.Proce
     throw new Error(`settings.json: ${(e as Error).message}; left it alone`);
   }
   if (parsed !== null && JSON.stringify(merged) === JSON.stringify(parsed)) return "already";
+  if (opts.dryRun) return "added";
   mkdirSync(dirname(settingsPath), { recursive: true });
   atomicWrite(settingsPath, `${JSON.stringify(merged, null, 2)}\n`);
   return "added";
@@ -148,10 +158,14 @@ export function boxClaudeConfigDirs(home: string): { dirs: ClaudeConfigDir[]; de
  * `installClaudeHooks` for the default config dir (`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and
  * then for each one box.json's claude entries name (`boxClaudeConfigDirs`), each once. What it
  * says names entries (the default dir is `default` when no entry uses it), never a dir: one
- * line for the installer to print, the dirs it couldn't change, and what is wrong with box.json.
+ * line for the installer to print, whether it changed anything (with `dryRun`: would, writing
+ * nothing), the dirs it couldn't change, and what is wrong with box.json.
  */
-export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv }): { summary: string; problems: string[]; boxProblem: string | null } {
+export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.ProcessEnv; dryRun?: boolean }): {
+  summary: string; changed: boolean; problems: string[]; boxProblem: string | null;
+} {
   const env = opts.env ?? process.env;
+  const scriptChanged = !hookScriptCurrent(opts.shojiHome);
   const home = env.HOME || homedir();
   const first = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const box = boxClaudeConfigDirs(home);
@@ -163,15 +177,15 @@ export function installAllClaudeHooks(opts: { shojiHome: string; env?: NodeJS.Pr
   for (const { dir, names } of targets) {
     const label = names.length ? names.join(", ") : "default";
     try {
-      (installClaudeHooks({ shojiHome: opts.shojiHome, env: { ...env, CLAUDE_CONFIG_DIR: dir } }) === "added" ? added : already).push(label);
+      (installClaudeHooks({ shojiHome: opts.shojiHome, env: { ...env, CLAUDE_CONFIG_DIR: dir }, dryRun: opts.dryRun }) === "added" ? added : already).push(label);
     } catch (e) {
       problems.push(`${label}: ${(e as Error).message}`);
     }
   }
-  const parts = [added.length ? `installed for ${added.join(", ")}` : "", already.length ? `already in place for ${already.join(", ")}` : ""].filter(Boolean);
+  const parts = [added.length ? `${opts.dryRun ? "to install" : "installed"} for ${added.join(", ")}` : "", already.length ? `already in place for ${already.join(", ")}` : ""].filter(Boolean);
   const n = targets.length;
   const summary = parts.length ? `claude status hooks ${parts.join("; ")} (${n} config dir${n === 1 ? "" : "s"})` : "";
-  return { summary, problems, boxProblem: box.problem && `${box.problem}; the hooks went into the default config dir only` };
+  return { summary, changed: scriptChanged || added.length > 0, problems, boxProblem: box.problem && `${box.problem}; the hooks went into the default config dir only` };
 }
 
 export function atomicWrite(path: string, content: string): void {

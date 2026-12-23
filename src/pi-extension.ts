@@ -19,12 +19,17 @@ export function piAgentDir(env: NodeJS.ProcessEnv = process.env): string {
   return dir === "~" ? home : dir.startsWith("~/") ? join(home, dir.slice(2)) : dir;
 }
 
-/** Writes the extension into pi's extensions directory. Returns what it did, for the installer to print. */
-export function installPiExtension(opts: { env?: NodeJS.ProcessEnv } = {}): string {
+/**
+ * Writes the extension into pi's extensions directory, unless it is there already. Returns where,
+ * whether it changed anything (with `dryRun`: would, writing nothing), and a line for the
+ * installer to print.
+ */
+export function installPiExtension(opts: { env?: NodeJS.ProcessEnv; dryRun?: boolean } = {}): { path: string; changed: boolean; message: string } {
   const dir = join(piAgentDir(opts.env), "extensions");
   const path = join(dir, PI_EXTENSION_NAME);
-  if (existsSync(path) && readFileSync(path, "utf8") === EXTENSION) return `pi status extension already at ${path}`;
+  if (existsSync(path) && readFileSync(path, "utf8") === EXTENSION) return { path, changed: false, message: `pi status extension already at ${path}` };
+  if (opts.dryRun) return { path, changed: true, message: `pi status extension to write to ${path}` };
   mkdirSync(dir, { recursive: true });
   atomicWrite(path, EXTENSION);
-  return `pi status extension written to ${path}`;
+  return { path, changed: true, message: `pi status extension written to ${path}` };
 }
