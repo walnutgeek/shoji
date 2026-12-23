@@ -20,6 +20,8 @@ export interface BoxAgentsOptions {
 export interface AgentStarter {
   /** How a space's entry, or one chosen in the + tile dialog, starts, by name; null when the box doesn't list it. */
   start(name: string): Promise<AgentStart | null>;
+  /** The kind of the entry `name`; null when the box doesn't list it. */
+  entryKind(name: string): EntryKind | null;
   /** The kind a terminal runs, from its argv (`kindOfArgv`); null: not an agent. */
   kindOf(argv: readonly string[] | null): EntryKind | null;
   /** The one entry a terminal can be running, from its argv (`entryOfArgv`); null when that can't be told. */
@@ -87,6 +89,10 @@ export class BoxAgents implements AgentStarter {
     await this.ready;
     const entry = this.entries().find((e) => e.name === name);
     return entry ? startOf(entry, await this.rt.home(), this.programs) : null;
+  }
+
+  entryKind(name: string): EntryKind | null {
+    return this.entries().find((e) => e.name === name)?.kind ?? null;
   }
 
   /** How each claude entry's account is checked (ticket 28, `checkOf`): the argv before `auth status`, and its env. */

@@ -8,8 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { connectBox } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
 import { DOC_NAME, isNewerDoc, parseDoc } from "../src/space/doc";
-import { kindOfArgv } from "../src/space/agents";
-import { BoxSpaces, type SpacesOptions } from "../src/space/spaces";
+import { kindOfArgv, type EntryKind } from "../src/space/agents";
+import { BoxSpaces, type SpacesOptions, type TileView } from "../src/space/spaces";
 import { findHc, scratchHc, shortTempDir } from "./hc";
 
 const hc = findHc();
@@ -501,6 +501,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       writeFileSync(flag, "");
       const entries: SpacesOptions["entries"] = {
         start: async (name) => (name === "ultra" || name === "plain" ? { argv: flagged(flag), env: { SHOJI_WHO: name } } : null),
+        entryKind: () => "claude",
         kindOf: () => null,
         entryOf: () => null,
       };
@@ -552,6 +553,59 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
       expect(await onBox(rt)).toEqual([third.terminal]);
     });
 
+    test("resumes the session its own agent left on the finished terminal, else opens the agent's list; the new terminal has the id too", async () => {
+      const rt = await client();
+      // Stand-ins: each says how it was started, and ends.
+      const say = (who: string) => ["sh", "-c", 'echo "$0:$*:"', who];
+      const kinds: Record<string, EntryKind> = { claude: "claude", ultra: "claude", pi: "pi", aider: "other" };
+      const box = await spaces(rt, {
+        entries: { start: async (n) => (kinds[n] ? { argv: say(n), env: {} } : null), entryKind: (n) => kinds[n] ?? null, kindOf: () => null, entryOf: () => null },
+      });
+      const space = await box.createSpace({ dir: project("resume"), agent: "claude" });
+      const first = space.tiles[0]!;
+      const at = (id: string) => box.spaces()[0]!.tiles.find((t) => t.id === id)!;
+      const ended = (id: string) => expect.poll(() => at(id).status.state).toBe("finished");
+      const label = (id: string, value: string) => execFileSync((hc as { path: string }).path, ["label", at(id).terminal!, `shoji-session=${value}`], { env: scratch.env });
+      const labelOf = async (id: string) => (await rt.get(at(id).address!))?.labels["shoji-session"];
+      const resume = async (id: string) => {
+        await ended(id);
+        await box.restartTile(id, { resume: true });
+        await ended(id);
+        return (await rt.read(at(id).address!)).trim();
+      };
+      const others: Record<string, TileView> = {};
+      for (const n of ["ultra", "pi", "aider"]) others[n] = await box.addAgent(space.id, { agent: n });
+
+      // Two of claude's in one project: each its own. The stand-in reports nothing, so what carries over is the client's.
+      label(first.id, "claude:id-1");
+      label(others.ultra!.id, "claude:id-2");
+      expect(await resume(first.id)).toBe("claude:--resume id-1:");
+      expect(await resume(others.ultra!.id)).toBe("ultra:--resume id-2:");
+      expect(await labelOf(first.id)).toBe("claude:id-1");
+      expect(await resume(first.id)).toBe("claude:--resume id-1:");
+      label(others.pi!.id, "pi:0199-a");
+      expect(await resume(others.pi!.id)).toBe("pi:--session 0199-a:");
+
+      // No id of its own: another kind's, one that isn't an id, none, or no terminal.
+      label(others.pi!.id, "claude:id-1");
+      expect(await resume(others.pi!.id)).toBe("pi:--resume:");
+      expect(await labelOf(others.pi!.id)).toBeUndefined();
+      label(first.id, "claude:--dangerously-skip-permissions");
+      expect(await resume(first.id)).toBe("claude:--resume:");
+      await box.restartTile(others.ultra!.id);
+      expect(await resume(others.ultra!.id)).toBe("ultra:--resume:");
+      await rt.remove(at(first.id).address!);
+      await expect.poll(() => at(first.id).status.state).toBe("missing");
+      await box.restartTile(first.id, { resume: true });
+      await ended(first.id);
+      expect(await rt.read(at(first.id).address!)).toContain("claude:--resume:");
+
+      await ended(others.aider!.id);
+      const { terminal } = at(others.aider!.id);
+      await expect(box.restartTile(others.aider!.id, { resume: true })).rejects.toThrow("aider has no session to resume");
+      expect(at(others.aider!.id).terminal).toBe(terminal);
+    });
+
     test("two clients at once leave one new terminal, and both get it", async () => {
       const flag = join(projects, "race.flag");
       writeFileSync(flag, "");
@@ -590,7 +644,7 @@ describe.skipIf("missing" in hc)("spaces in the shoji doc", () => {
     test("a start that fails says why, and leaves the finished terminal and its screen: entry or program or directory gone, or a refused write", async () => {
       const rt = await client();
       const programs: Record<string, string[] | null> = { a: ["sh", "-c", "echo last-words; exit 1"] };
-      const entries: SpacesOptions["entries"] = { start: async (n) => (programs[n] ? { argv: programs[n], env: {} } : null), kindOf: () => null, entryOf: () => null };
+      const entries: SpacesOptions["entries"] = { start: async (n) => (programs[n] ? { argv: programs[n], env: {} } : null), entryKind: () => "claude", kindOf: () => null, entryOf: () => null };
       let refuse = false;
       const flaky: BoxRuntime = Object.create(rt);
       flaky.setDoc = (...args) => (refuse ? Promise.reject(new Error("disk full")) : rt.setDoc(...args));

@@ -88,6 +88,7 @@ describe.skipIf("missing" in hc)("a box's agent entries", () => {
     expect(a.choices()!.map((c) => c.name)).toEqual(["claude", "pi"]);
     expect(await a.start("pi")).toEqual({ argv: ["fake-agent", "p"], env: {} });
     expect(await a.start("nope")).toBeNull();
+    expect([a.entryKind("pi"), a.entryKind("nope")]).toEqual(["pi", null]);
   });
 
   test("a space of a named entry starts its command with its env (~ expanded), through the login shell; the doc remembers the name", async () => {

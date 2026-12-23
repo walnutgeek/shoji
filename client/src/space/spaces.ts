@@ -53,6 +53,7 @@ import type { AgentStarter } from "./box-agents";
 import { GATEWAY_TERMINAL } from "./gateway";
 import { programOf } from "./label";
 import { completeDir, resolveProject } from "./project";
+import { resumes, resumeStart, sessionLabels, sessionOf } from "./sessions";
 
 /** What a tile's terminal is doing: running, ended (shown with its exit status), or gone from the box. */
 export type TileStatus = { state: "live" } | { state: "finished"; reason: string | null; exitCode: number | null } | { state: "missing" };
@@ -132,6 +133,9 @@ export type TileOpts = { size?: Size; id?: string; after?: string; afterColumn?:
 /** A new agent tile's: `agent`, an entry name, when it isn't the space's own (your choice in the + tile dialog). */
 export type AgentTileOpts = TileOpts & { agent?: string };
 
+/** How a finished tile is started again (`restartTile`). */
+export type RestartOpts = { size?: Size; finished?: string; resume?: boolean };
+
 export type CloseCheck = { ask: false } | { ask: true; program: string };
 
 const DEFAULT_AGENTS: Record<AgentKind, string[]> = { claude: ["claude"], pi: ["pi"] };
@@ -168,6 +172,7 @@ export class BoxSpaces {
     const programs = { ...DEFAULT_AGENTS, ...options.agents };
     this.entries = options.entries ?? {
       start: async (name) => (AGENT_KINDS.find((k) => k === name) ? { argv: programs[name as AgentKind], env: {} } : null),
+      entryKind: (name) => AGENT_KINDS.find((k) => k === name) ?? null,
       kindOf: (argv) => kindOfArgv(argv, AGENT_KINDS.map((kind) => ({ kind, argv: programs[kind] }))),
       entryOf: (argv) => entryOfArgv(argv, AGENT_KINDS.map((name) => ({ name, start: { argv: programs[name], env: {} } }))),
     };
@@ -426,8 +431,10 @@ export class BoxSpaces {
    * removed once the new one is in the doc; when anything fails, it stays as it was and this throws
    * why. The first client wins: another's terminal is ended, and both get the winner's tile.
    * `finished`: the terminal the caller saw finish; if the tile is on another by now, nothing starts.
+   * `resume`: the agent goes on with the session that ran there, by the id it left on the finished
+   * terminal (`sessions.ts`); not knowing it, it opens its own list of sessions.
    */
-  restartTile(tileId: string, opts: { size?: Size; finished?: string } = {}): Promise<TileView> {
+  restartTile(tileId: string, opts: RestartOpts = {}): Promise<TileView> {
     const running = this.restarting.get(tileId);
     if (running) return running;
     const run = this.restart(tileId, opts).finally(() => this.restarting.delete(tileId));
@@ -435,19 +442,28 @@ export class BoxSpaces {
     return run;
   }
 
-  private async restart(tileId: string, opts: { size?: Size; finished?: string }): Promise<TileView> {
+  private async restart(tileId: string, opts: RestartOpts): Promise<TileView> {
     const tile = this.tile(tileId);
     if (!isTerminalTile(tile)) throw new Error("a viewer has nothing to start again");
     const finished = tile.terminal;
     if (opts.finished !== undefined && opts.finished !== finished) return this.view(tile);
     const { dir } = this.doc.spaces.find((s) => s.tiles.includes(tile))!;
     const { agentEntry } = this.view(tile);
-    if ((await this.rt.get(this.address(tile)))?.state === "live") throw new Error("it is still running");
+    const old = await this.rt.get(this.address(tile));
+    if (old?.state === "live") throw new Error("it is still running");
     if (tile.type === "agent" && !agentEntry) throw new Error("which agent ran here isn't known");
-    const start = agentEntry ? await this.startOf(agentEntry) : null;
+    let start = agentEntry ? await this.startOf(agentEntry) : null;
+    let labels: Record<string, string> | undefined;
+    if (opts.resume) {
+      const kind = agentEntry ? this.entries.entryKind(agentEntry) : null;
+      if (!start || !resumes(kind)) throw new Error(`${agentEntry ?? "a shell"} has no session to resume`);
+      const id = sessionOf(old?.labels, kind);
+      start = resumeStart(start, kind, id);
+      if (id !== null) labels = sessionLabels(kind, id);
+    }
     // The login shell starts whether or not it finds the program: asked first, so a missing one leaves the old screen.
     if (start && !(await this.finds(start.argv[0]!))) throw new Error(`${start.argv[0]} isn't found on the box`);
-    const t = await this.rt.run({ argv: start?.argv, env: start?.env, cwd: dir, size: opts.size, loginShell: true }).catch(async (e) => {
+    const t = await this.rt.run({ argv: start?.argv, env: start?.env, labels, cwd: dir, size: opts.size, loginShell: true }).catch(async (e) => {
       await resolveProject(this.rt, dir); // a directory that is gone reads as the shell not found: this says which
       throw e;
     });
