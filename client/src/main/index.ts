@@ -192,13 +192,13 @@ class Box {
   }
 
   state(s: BoxSpaces): BoxState {
-    // The entries' names, kinds and notes only (and a claude entry's account, for the picker):
+    // The entries' names, kinds and notes only (and a claude entry's account, for the + tile dialog):
     // their commands and env stay in this process.
     const agents = this.agents?.choices()?.map((c) => (c.kind === "claude" ? { ...c, account: this.accounts?.reading(c.name) ?? null } : c)) ?? null;
     return { box: this.name, spaces: s.spaces(), unplaced: s.unplaced(), newerDoc: s.newerDoc(), agents, agentsProblem: this.agents?.problem() ?? null };
   }
 
-  /** The agent picker opened on this box: accounts not checked in the last minute are checked. */
+  /** The + tile dialog opened on this box: accounts not checked in the last minute are checked. */
   pickerOpened(): void {
     this.accounts?.opened();
   }

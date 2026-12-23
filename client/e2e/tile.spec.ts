@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, relay, shortTempDir } from "../test/hc";
-import { launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit, createSpace, stopHc, appHcEnv, spineName } from "./app";
+import { newShell, launchApp, minimums, reattachAt, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto as typeIn, zoomToFit, createSpace, stopHc, appHcEnv, spineName } from "./app";
 
 const hc = findHc();
 
@@ -63,13 +63,13 @@ const typeInto = (tile: ReturnType<typeof tileOf>, text: string) => typeIn(page,
 
 test("creating a space starts its agent as a pinned tile; a shell tile takes typing and its size", async () => {
   await createSpace(page, projectDir, { agent: "claude" });
-  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps-around/);
+  await expect(page).toHaveTitle(`${projectDir} · local — Shoji`);
   await expect(tiles()).toHaveCount(1);
   const agent = tileOf("agent");
   await expect(agent.locator("header")).toContainText("pinned");
   await expect.poll(() => screen(agent)).toContain(`stand-in-agent-in-${projectDir}`);
 
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(tiles()).toHaveCount(2);
   const shell = tileOf("shell");
   await expect(shell.locator("header")).not.toContainText("pinned");
@@ -131,7 +131,7 @@ test("a dropped line shows tiles as reconnecting, then reattaches with the scree
 });
 
 test("a shell whose program exited stays as a tile showing the exit status", async () => {
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(tiles()).toHaveCount(3);
   const second = tileOf("shell", 1);
   await typeInto(second, "exit 7\n"); // read by the shell once it is ready, whatever its prompt
@@ -172,7 +172,7 @@ test("after quitting and reopening, the space comes back with its tiles, screens
   await app.close(); // quitting ends no terminal
   await launch();
 
-  await expect(page).toHaveTitle(/my-project-with-a-long-name-that-wraps-around/);
+  await expect(page).toHaveTitle(`${projectDir} · local — Shoji`);
   await expect(tiles()).toHaveCount(2);
   const agent = tileOf("agent");
   expect(await agent.getAttribute("data-tile-id")).toBe(agentId);

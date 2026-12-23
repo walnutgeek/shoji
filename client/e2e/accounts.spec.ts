@@ -1,12 +1,12 @@
 // Claude accounts (ticket 28) in the built client: two claude entries in the scratch box's
 // box.json run a fake `claude` that prints the ticket's samples for `auth status` and `-p /usage`
-// (logged in with its own CLAUDE_CONFIG_DIR, logged out without). The picker shows each account
+// (logged in with its own CLAUDE_CONFIG_DIR, logged out without). The + tile dialog shows each account
 // and its usage, and an agent tile shows a badge while a limit is above 80%. Never a real claude.
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, prefix, screen, SHOWN_TILES, spaces, stopHc, picker } from "./app";
+import { appHcEnv, createSpace, launchApp, prefix, screen, SHOWN_TILES, spaces, stopHc, tileDialog } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -80,18 +80,18 @@ test("each entry is checked on connect with its own env; /usage only for the one
   );
 });
 
-test("the picker shows each account: plan, email, usage named by the time left; logged out; the note after", async () => {
+test("the + tile dialog shows each account: plan, email, usage named by the time left; logged out; the note after", async () => {
   await createSpace(page, join(realpathSync(dir), "proj"), { agent: "claude-ultra" });
   await prefix(page, "Shift+A");
-  await expect(picker(page)).toBeVisible();
-  const items = page.getByTestId("agent-picker-item");
-  const details = (i: number) => items.nth(i).getByTestId("agent-picker-detail").allTextContents();
-  await expect.poll(() => details(0), { timeout: 15_000 }).toEqual(["logged out"]);
-  const [line, note] = await details(1);
+  await expect(tileDialog(page)).toBeVisible();
+  const items = page.getByTestId("tile-dialog-item");
+  const details = (i: number) => items.nth(i).getByTestId("tile-dialog-detail").allTextContents();
+  await expect.poll(() => details(1), { timeout: 15_000 }).toEqual(["logged out"]);
+  const [line, note] = await details(0);
   expect(line).toMatch(/^max_20x · ultra@example\.com · \d+h 17% · week\((\d+d)?\d+h\) 91%$/);
   expect(note).toBe("renews 12 Dec");
   await page.keyboard.press("Escape");
-  await expect(picker(page)).toBeHidden();
+  await expect(tileDialog(page)).toBeHidden();
 });
 
 test("an agent tile of the entry above 80% shows a usage badge; a tile of the other entry doesn't", async () => {
@@ -101,10 +101,10 @@ test("an agent tile of the entry above 80% shows a usage badge; a tile of the ot
   await expect(ultra.getByTestId("usage-badge")).toHaveAttribute("title", /^week\((\d+d)?\d+h\) 91% used$/);
   await expect(ultra.getByTestId("usage-badge")).not.toHaveAttribute("title", /@/);
   await expect.poll(() => screen(page, ultra), { timeout: 15_000 }).toContain(`fake-claude-agent cfg=[${home}/.claude-ultra]`);
-  // The picker's other entry (logged out): its tile has none.
+  // The dialog's other entry (logged out): its tile has none.
   await prefix(page, "Shift+A");
-  await expect(picker(page)).toBeVisible();
-  await page.keyboard.press("Enter");
+  await expect(tileDialog(page)).toBeVisible();
+  await page.keyboard.press("2");
   await expect.poll(async () => (await spaces(page)).find((x) => x.project === "proj")!.tiles.length).toBe(2);
   const plain = (await spaces(page)).find((x) => x.project === "proj")!.tiles[1]!;
   expect(plain.entry).toBe("claude");

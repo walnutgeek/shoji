@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv } from "./app";
+import { newShell, launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -43,7 +43,7 @@ const terminalFloor = async () => (await page.evaluate(() => window.shoji.settin
 
 async function addShell(): Promise<void> {
   const before = await page.locator(SHOWN_TILES).count();
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(before + 1);
 }
 
@@ -247,10 +247,12 @@ test("settings that can't be read leave the dialog shut and say why", async () =
     });
   });
   await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(page.getByTestId("error")).toBeVisible();
   await expect(page.getByTestId("error")).toContainText("settings unreadable");
   await expect(dialog()).toBeHidden();
   // It isn't stuck opening: the next try asks again.
-  await page.getByTestId("error").evaluate((e) => e.remove());
+  await page.getByTestId("error-dismiss").click();
+  await expect(page.getByTestId("error")).toBeHidden();
   await page.getByTestId("settings-open").click();
   await expect(page.getByTestId("error")).toContainText("settings unreadable");
 });

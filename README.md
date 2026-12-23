@@ -178,12 +178,14 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   - The line between stacked tiles sets their heights, down to 12 rows.
   - Escape cancels any drag. A drop is written once, and other clients follow it.
 - **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from (type a number to set one for every client, ↺ to clear just that one, an empty maximum for none), where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
-- **Keys** (`Ctrl+B ?` lists them all):
+- **+ tile** (at the bottom of the sidebar, or `Ctrl+B A`) lists what a new tile can be: the space's own agent, the box's other agents, a shell or a viewer. It opens over the place the new column goes, marked by a line. Click a row or press its key; Escape or a click outside closes it.
+- **Keys** (`Ctrl+B ?`, or the **?** at the bottom of the sidebar, lists them all):
 
   | Key | Does |
   |---|---|
   | `Ctrl+B h/j/k/l`, arrows | move focus; onto a spine unfolds it |
-  | `Ctrl+B a`, `s`, `v` | new agent, shell or viewer tile, as a column right of the focused one |
+  | `Ctrl+B a`, `s`, `v` | new agent (the space's own), shell or viewer tile, as a column right of the focused one |
+  | `Ctrl+B A` | the + tile dialog |
   | `Ctrl+B f` | fold the focused tile's column |
   | `Ctrl+B u` | unfold the column you folded last |
   | `Ctrl+B t` | pin or unpin the focused tile (its column auto-folds last) |
@@ -196,7 +198,7 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
 
 ### The agents a box offers: `~/.config/shoji/box.json`
 
-Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the box itself (edit it in a shell tile). Every client reads it over the box's connection, when it connects and every 5 s after, so a change shows up in the new space form and the `Ctrl+B A` picker within seconds.
+Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the box itself (edit it in a shell tile). Every client reads it over the box's connection, when it connects and every 5 s after, so a change shows up in the new space form and the **+ tile** dialog within seconds.
 
 ```json
 {
@@ -211,17 +213,17 @@ Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the bo
 
 | Field | |
 |---|---|
-| `name` | Required. Unique on the box, 1–32 letters, digits, `.`, `_`, `-`, and not `shell`. The picker and sidebar show it, and a space remembers it. |
+| `name` | Required. Unique on the box, 1–32 letters, digits, `.`, `_`, `-`, and not `shell`. The + tile dialog and sidebar show it, and a space remembers it. |
 | `kind` | Required. `claude`, `pi` or `other`. It sets which status integration applies (claude's hooks and its own status reports, pi's extension, or none). |
 | `command` | Optional argv. It defaults to the kind's program (`claude`, `pi`), and `other` must give one. A word starting `~/` is the box's home. |
 | `env` | Optional. These variables are set for that agent's process only, never for shell tiles, and never logged. A value of `~` or one starting `~/` is the box's home. `HC_*` and `HERDR_*` are refused. |
-| `note` | Optional free text, shown in the picker. |
-| `check` | Optional argv, `claude` entries only: what the account check runs, as `<check> auth status` and `<check> -p /usage`, with the entry's `env`. It defaults to the entry's program (the first word of `command`, else `claude`). Set it when `command` is a wrapper, e.g. `"command": ["sh", "-c", "exec claude --model opus"], "check": ["claude"]`: otherwise the check runs `sh auth status` and the picker says `account unknown`. |
+| `note` | Optional free text, shown in the + tile dialog. |
+| `check` | Optional argv, `claude` entries only: what the account check runs, as `<check> auth status` and `<check> -p /usage`, with the entry's `env`. It defaults to the entry's program (the first word of `command`, else `claude`). Set it when `command` is a wrapper, e.g. `"command": ["sh", "-c", "exec claude --model opus"], "check": ["claude"]`: otherwise the check runs `sh auth status` and the + tile dialog says `account unknown`. |
 
 - **No file, or no `agents` key:** the box offers `claude` and `pi` if its login shell finds them on PATH. Detection runs once per connection.
 - **A bad file:** invalid JSON or any bad entry puts a warning under the box in the sidebar naming each problem. The box then offers what detection finds, until the file is fixed.
-- `shell` is always offered as well, in the new space form (the `Ctrl+B A` picker lists only the entries).
-- **Accounts (claude entries):** the picker shows each claude entry's plan, email, login end and usage, checked on connect, every 10 minutes, and when you open the picker (see `check` above for wrappers). An agent tile shows a usage badge while a limit is above 80%.
+- `shell` is always offered as well, in the new space form and in the **+ tile** dialog.
+- **Accounts (claude entries):** the + tile dialog shows each claude entry's plan, email, login end and usage, checked on connect, every 10 minutes, and when you open it (see `check` above for wrappers). An agent tile shows a usage badge while a limit is above 80%.
 - **Status hooks for other config dirs:** `scripts/install.sh <box>` installs claude's status hooks into `~/.claude` and into each `CLAUDE_CONFIG_DIR` a claude entry names. It prints the entry names and the number of config dirs (`claude status hooks installed for claude, claude-ultra (2 config dirs)`). Rerun it after adding such an entry.
 - **Status follows `kind`** for every agent tile, also one placed later (an agent's `hc run`, an unplaced terminal added by hand): a terminal whose argv is an entry's start (the program by basename, more arguments allowed after) is an agent tile of that kind, whatever the program is called.
 - Agents start through the box's login shell, as before.

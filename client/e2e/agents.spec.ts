@@ -10,7 +10,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, TerminalLink } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, spineOf, spineName } from "./app";
+import { newShell, launchApp, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, stopHc, appHcEnv, spaces, tile, spineOf, spineName } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -80,7 +80,7 @@ let child: string;
 test("an `hc run` from the agent tile opens a column right of it, shown since it fits; focus stays on your shell", async () => {
   const alpha = await newSpace(join(root, "alpha"));
   agent = alpha.tiles[0]!.id;
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await spaceOf("alpha")).tiles.length).toBe(2);
   shell = (await spaceOf("alpha")).tiles[1]!.id;
   await expect.poll(layout).toMatchObject({ shown: [[agent], [shell]], focus: shell });

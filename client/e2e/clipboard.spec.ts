@@ -11,7 +11,7 @@ import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, typeInto, zoomToFit } from "./app";
+import { newShell, appHcEnv, createSpace, launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, typeInto, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -43,7 +43,7 @@ test.beforeAll(async () => {
     if (clipboard.selection) clipboard.selection.writeText = async (t: string) => void written.selection.push(t);
   });
   await createSpace(page, projectDir, { agent: "claude" });
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
 });
 

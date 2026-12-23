@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { findHc, shortTempDir } from "../test/hc";
-import { anyTile, appHcEnv, createSpace, foldOf, launchApp, minimums, row, setMainSize, SHOWN_TILES, spineName, spineOf, stopHc, tile, zoomToFit } from "./app";
+import { newShell, anyTile, appHcEnv, createSpace, foldOf, launchApp, minimums, row, setMainSize, SHOWN_TILES, spineName, spineOf, stopHc, tile, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -52,7 +52,7 @@ const docColumns = async () => {
 
 async function addShell(): Promise<string> {
   const before = new Set(await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).filter((i) => !before.has(i))).toHaveLength(1);
   const all = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
   return all.find((i) => !before.has(i))!;

@@ -13,10 +13,11 @@
       body { display: flex; }
       #content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
       /* The sidebar: a section per box (ticket 18): its header, the new space form when opened
-         there, its spaces, its unplaced list (ticket 10); "+ box" at the bottom. */
-      #sidebar { box-sizing: border-box; width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; background: #252526; border-right: 1px solid #333; overflow-y: auto; }
+         there, its spaces, its unplaced list (ticket 10). The boxes scroll; the footer stays. */
+      #sidebar { box-sizing: border-box; width: 200px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px; background: #252526; border-right: 1px solid #333; }
       #sidebar h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #999; margin: 4px 2px 0; }
-      #boxes { display: flex; flex-direction: column; gap: 8px; }
+      #boxes { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; display: flex; flex-direction: column; gap: 8px; }
+      .box-section { flex: none; }
       .box-section { display: flex; flex-direction: column; gap: 2px; }
       .box-section .box { display: grid; grid-template-columns: 20px 1fr auto auto; align-items: center; column-gap: 4px; padding: 2px; border-radius: 3px; }
       #sidebar .box .chev { background: none; border: none; color: #ddd; cursor: pointer; padding: 0; font-size: 14px; line-height: 1; width: 20px; height: 20px; min-width: 20px; display: flex; align-items: center; justify-content: center; border-radius: 3px; }
@@ -40,19 +41,25 @@
       .box:hover .forget, .box:focus-within .forget { opacity: 1; }
       .space-list[hidden] { display: none; }
       .space-list .space[data-offline=true] { opacity: .45; }
-      #add-box { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
-      #sidebar #add-box .link { align-self: flex-start; background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; font-size: 12px; }
+      #add-box { display: flex; flex-direction: column; gap: 4px; }
+      #sidebar #add-box .link { background: none; border: none; color: #9cc2ff; cursor: pointer; padding: 0 2px; font-size: 12px; }
       #add-box form { display: flex; flex-direction: column; gap: 4px; }
       #add-box form[hidden], #add-box .link[hidden] { display: none; }
+      #sidebar #add-box .link:disabled { color: #666; cursor: default; }
       #add-box input { width: 100%; box-sizing: border-box; }
       #add-box .row { display: flex; gap: 4px; }
       #add-box .row button { flex: 1; }
       #add-box .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
       #add-box .error[hidden] { display: none; }
-      /* The footer's first line: "+ box", and the settings gear at the right (ticket 18). */
-      #add-box .foot { display: flex; align-items: center; }
-      #sidebar #add-box .gear { margin-left: auto; background: none; border: none; color: #999; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; border-radius: 3px; }
-      #sidebar #add-box .gear:hover { background: #3a3a3a; color: #fff; }
+      /* The footer's first line: "+ box" and "+ tile", then at the right the key help and the settings. What went wrong last is above it. */
+      #add-box .foot { display: flex; align-items: center; gap: 8px; }
+      #add-box .foot .gap { flex: 1; }
+      #error { display: flex; align-items: flex-start; gap: 4px; color: #f48771; font-size: 12px; }
+      #error[hidden] { display: none; }
+      #error span { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
+      #sidebar #error button { background: none; border: none; color: #aaa; cursor: pointer; padding: 0 2px; }
+      #sidebar #add-box .icon { background: none; border: none; color: #999; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; border-radius: 3px; }
+      #sidebar #add-box .icon:hover { background: #3a3a3a; color: #fff; }
       .space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
       .space-list .space { display: grid; grid-template-columns: 10px 1fr auto auto auto; column-gap: 6px; align-items: center; padding: 4px 6px 4px 18px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
       .space-list .space:hover { background: #2d2d2d; }
@@ -106,12 +113,6 @@
       #new-space .row button { flex: 1; }
       #new-space .error { color: #f48771; font-size: 12px; overflow-wrap: anywhere; }
       #new-space .error[hidden] { display: none; }
-      /* One line whatever the window's width: a bar that wrapped would take its height from the main area. */
-      #bar { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: #252526; border-bottom: 1px solid #333; white-space: nowrap; overflow: hidden; }
-      #bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-      #bar input, #bar select, #bar button { font: inherit; background: #333; color: #ddd; border: 1px solid #444; border-radius: 3px; padding: 2px 6px; }
-      #bar input { width: 24em; }
-      #bar .error { color: #f48771; }
       /* Tiles are placed absolutely from the layout engine's output; the chrome sizes here must
          match TERMINAL_CHROME and HEADER_PX in src/layout/limits.ts. */
       #main { flex: 1; position: relative; margin: 4px; min-height: 0; overflow: hidden; }
@@ -223,17 +224,23 @@
       .font-field .font-list .tag { font: 11px system-ui, sans-serif; color: #999; margin-left: 6px; }
       .input-field .field-note[hidden] { display: none; }
       .input-field .field-note { flex-basis: 100%; color: #d7ba7d; font-size: 12px; }
-      #picker[hidden] { display: none; }
-      #picker { position: fixed; inset: 0; margin: auto; width: max-content; min-width: 220px; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
-      #picker h2 { font-size: 14px; margin: 0 0 8px; }
-      #picker ul { list-style: none; margin: 0; padding: 0; }
-      #picker li { padding: 3px 8px; border-radius: 3px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
-      #picker li[data-selected=true] { background: #37507a; color: #fff; }
-      #picker li .key { font-family: monospace; color: #9cc2ff; }
-      #picker li .kind { color: #999; font-size: 11px; }
-      #picker li .detail { color: #bbb; font-size: 11px; font-style: italic; }
-      #picker li .own { margin-left: auto; color: #999; font-size: 11px; }
-      #picker p { color: #999; margin: 8px 0 0; font-size: 12px; }
+      /* The + tile dialog: over the gap the new column goes in (placed by tile-dialog.ts), which a line marks like a drop's. */
+      #tile-dialog[hidden] { display: none; }
+      #tile-dialog { position: fixed; z-index: 21; box-sizing: border-box; width: max-content; min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
+      #tile-dialog h2 { font-size: 14px; margin: 0 0 8px; }
+      #tile-dialog ul { list-style: none; margin: 0; padding: 0; }
+      #tile-dialog li { padding: 3px 8px; border-radius: 3px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+      #tile-dialog li:hover { background: #2d2d2d; }
+      #tile-dialog li[data-selected=true] { background: #37507a; color: #fff; }
+      #tile-dialog li .key { font-family: monospace; color: #9cc2ff; min-width: 3ch; text-align: right; white-space: pre; }
+      #tile-dialog li .kind { color: #999; font-size: 11px; }
+      #tile-dialog li .detail { color: #bbb; font-size: 11px; font-style: italic; }
+      #tile-dialog li .own { margin-left: auto; color: #999; font-size: 11px; }
+      #tile-dialog p { color: #999; margin: 8px 0; font-size: 12px; }
+      #tile-dialog p:last-child { margin-bottom: 0; }
+      .wireframe.new-column { z-index: 20; pointer-events: none; }
+      .no-space { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #888; }
+      .no-space[hidden] { display: none; }
       .reconnecting {
         position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
         background: rgba(30, 30, 30, 0.6); color: #ddd; pointer-events: none;
@@ -258,9 +265,13 @@
         <div class="error" data-testid="space-error" aria-live="polite" hidden></div>
       </form>
       <div id="add-box">
+        <div id="error" data-testid="error" role="alert" hidden><span></span><button type="button" data-testid="error-dismiss" title="Dismiss" aria-label="Dismiss">×</button></div>
         <div class="foot">
           <button type="button" class="link" data-testid="add-box">+ box</button>
-          <button type="button" class="gear" data-testid="settings-open" title="Settings (Ctrl+,)" aria-label="Settings">&#x2699;&#xFE0E;</button>
+          <button type="button" class="link" data-testid="add-tile" title="New tile, right of the focused column (Ctrl+B A)" disabled>+ tile</button>
+          <span class="gap"></span>
+          <button type="button" class="icon" data-testid="help-open" title="Keys (Ctrl+B ?)" aria-label="Keys">?</button>
+          <button type="button" class="icon" data-testid="settings-open" title="Settings (Ctrl+,)" aria-label="Settings">&#x2699;&#xFE0E;</button>
         </div>
         <form autocomplete="off" hidden>
           <input data-testid="add-box-input" placeholder="ssh host, or local" spellcheck="false" aria-label="Box" />
@@ -270,14 +281,13 @@
       </div>
     </nav>
     <div id="content">
-      <div id="bar" data-testid="bar"></div>
       <div id="main" data-testid="main"></div>
     </div>
     <div id="keys" data-testid="keys" aria-live="polite" hidden></div>
     <div id="link" data-testid="box-reconnecting" aria-live="polite" hidden></div>
     <div id="copied" data-testid="copied" aria-live="polite" hidden></div>
     <div id="help" data-testid="help" hidden></div>
-    <div id="picker" data-testid="agent-picker" hidden></div>
+    <div id="tile-dialog" data-testid="tile-dialog" role="dialog" aria-label="New tile" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

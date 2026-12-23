@@ -161,17 +161,17 @@ describe("the commands", () => {
   });
 });
 
-describe("choosing the agent kind", () => {
+describe("the + tile dialog", () => {
   test("a opens the space's agent; A (Shift+a) opens the picker of agent kinds", () => {
     expect(cmd(key("a"))).toEqual({ type: "new", tile: "agent" });
-    expect(cmd(key("A", { shift: true }))).toEqual({ type: "pick-agent" });
+    expect(cmd(key("A", { shift: true }))).toEqual({ type: "pick-tile" });
     // Ctrl still held from the prefix changes nothing.
-    expect(cmd(key("A", { shift: true, ctrl: true }))).toEqual({ type: "pick-agent" });
+    expect(cmd(key("A", { shift: true, ctrl: true }))).toEqual({ type: "pick-tile" });
   });
 
   test("the help lists A", () => {
     const b = BINDINGS.find((x) => x.keys.includes("A"));
-    expect(b?.help).toMatch(/kind/);
+    expect(b?.help).toMatch(/\+ tile/);
   });
 });
 

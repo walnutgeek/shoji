@@ -1,12 +1,12 @@
 // One box's claude accounts (ticket 28), kept current: each claude entry is checked when the line
-// comes up, every 10 minutes while it is up, and when the picker opens if its last check is over a
+// comes up, every 10 minutes while it is up, and when the + tile dialog opens if its last check is over a
 // minute old. A check runs `<check> auth status` and, when logged in, `<check> -p /usage`, where
 // `<check>` is the entry's `check` or else its program (`checkOf` in `agents.ts`), on the box through its login shell with the entry's env (as the agent
 // itself starts), one check at a time per box. `/usage` makes no model request (it reads the
 // plan's usage endpoint), but that endpoint is rate limited: hence the schedule. Built on the
 // runtime adapter only; reading the output is `claude-account.ts`.
 //
-// A reading holds the account's email: it goes to the window for the picker, and nowhere else.
+// A reading holds the account's email: it goes to the window for the + tile dialog, and nowhere else.
 // Nothing here logs a reading or a command's output.
 import type { BoxRuntime } from "../runtime/runtime";
 import type { NamedStart } from "./agents";
@@ -23,7 +23,7 @@ export interface AccountSource {
 export interface AccountChecksOptions {
   /** How often every entry is checked again while the line is up (ms, default 10 minutes). */
   everyMs?: number;
-  /** The picker opening checks only readings older than this (ms, default a minute). */
+  /** The + tile dialog opening checks only readings older than this (ms, default a minute). */
   freshMs?: number;
 }
 
@@ -62,7 +62,7 @@ export class AccountChecks {
     return this.readingsNow.get(name) ?? null;
   }
 
-  /** The picker opened: entries not checked in the last minute are checked again. */
+  /** The + tile dialog opened: entries not checked in the last minute are checked again. */
   opened(): void {
     void this.enqueue((name) => {
       const r = this.readingsNow.get(name);

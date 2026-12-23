@@ -18,7 +18,7 @@ export interface BoxAgentsOptions {
 
 /** What `BoxSpaces` needs of the box's entries. */
 export interface AgentStarter {
-  /** How a space's or the picker's entry starts, by name; null when the box doesn't list it. */
+  /** How a space's entry, or one chosen in the + tile dialog, starts, by name; null when the box doesn't list it. */
   start(name: string): Promise<AgentStart | null>;
   /** The kind a terminal runs, from its argv (`kindOfArgv`); null: not an agent. */
   kindOf(argv: readonly string[] | null): EntryKind | null;

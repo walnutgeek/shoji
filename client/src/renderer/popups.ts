@@ -1,5 +1,5 @@
 // Popups over the tiles (ticket 25): the key help, a tile's close confirmation, the new space form,
-// the copy banner, and any later one (the agent picker). A viewer tile's page is a native view
+// the copy banner, the + tile dialog, and any later one. A viewer tile's page is a native view
 // drawn above all of this page's HTML, so a popup can't cover it: each viewer tile a popup is over
 // shows a dimmed snapshot of its page instead (`coverViewer`, run from main.ts's `placeViewers`),
 // and its live view comes back when the popup closes. Every popup says it opened and closed

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
 import { orderFonts } from "../src/settings/font-list";
-import { launchApp, createSpace, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, appHcEnv, typeInto, zoomToFit } from "./app";
+import { newShell, launchApp, createSpace, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, appHcEnv, typeInto, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -82,7 +82,7 @@ test("with no settings file a terminal renders in the bundled JetBrains Mono at 
   // With no terminal mounted yet the cell is measured from the font, as xterm measures it.
   const measured = await cell();
   await createSpace(page, join(realpathSync(dir), "proj"));
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(shell()).toBeVisible();
   expect(await termOf()).toMatchObject({ fontFamily: '"JetBrains Mono", monospace', fontSize: 14, lineHeight: 1 });
   // The terminal lays out the same row height; the width as well, within xterm's DOM renderer's rounding (the WebGL one floors it).

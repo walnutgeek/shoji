@@ -108,7 +108,7 @@ export function windowInfo(app: ElectronApplication) {
   });
 }
 
-/** The window's chrome around the main area (bar, margins), in CSS px. */
+/** The window's chrome around the main area (sidebar, margins), in CSS px. */
 function chrome(page: Page) {
   return page.getByTestId("main").evaluate((e) => ({ w: window.innerWidth - e.clientWidth, h: window.innerHeight - e.clientHeight }));
 }
@@ -257,8 +257,13 @@ export const spineOf = (page: Page, id: string): Locator => page.locator("[data-
 export const spineName = (page: Page, id: string): Locator => page.locator(`[data-testid=spine-name][data-tile-id="${id}"]`);
 /** A tile's fold control (in its column's top tile header). */
 export const foldOf = (page: Page, id: string): Locator => tile(page, id).getByTestId("fold");
-/** The agent picker (Ctrl+B A). */
-export const picker = (page: Page): Locator => page.getByTestId("agent-picker");
+/** The + tile dialog (the footer's "+ tile", Ctrl+B A). */
+export const tileDialog = (page: Page): Locator => page.getByTestId("tile-dialog");
+/** A new shell tile by mouse: the footer's "+ tile", then the dialog's shell row. */
+export async function newShell(page: Page): Promise<void> {
+  await page.getByTestId("add-tile").click();
+  await tileDialog(page).locator("[data-tile=shell]").click();
+}
 
 /** What the main process reports for each viewer tile's view (`Viewers.info`). */
 export interface ViewInfo {

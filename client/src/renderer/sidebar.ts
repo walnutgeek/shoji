@@ -5,7 +5,8 @@
 // greys its spaces, which stay listed with their last known names (remembered across runs, so
 // also for a box that is down at startup). Under the header: the box's
 // spaces (numbered across the spaces you can see, as Ctrl+B 1–9 counts them), then its unplaced
-// terminals. "+ box" at the bottom adds a box; the × on a header forgets one on this client.
+// terminals. The footer: "+ box" adds a box, "+ tile" opens the + tile dialog for the shown space, ?
+// the key help, the gear the settings. The × on a box's header forgets it on this client.
 import { spaceName } from "../space/doc";
 import { isUnknownAgent, SHELL } from "../space/agents";
 import { defaultAgent, defaultDir, refKey } from "../space/box-set";
@@ -47,6 +48,9 @@ export interface SidebarHost {
   placeTerminal(box: string, terminal: string): void;
   /** What a space's dot and badge show here. */
   spaceStatus(box: string, s: SpaceView): { shown: Shown | null; badged: boolean };
+  /** The footer's "+ tile" (disabled while no space is shown) and "?". */
+  newTile(): void;
+  help(): void;
   report(e: Error): void;
 }
 
@@ -87,6 +91,7 @@ export class Sidebar {
   /** The box whose new space form is open, if any. */
   private formBox: string | null = null;
   private readonly form: NewSpaceForm;
+  private readonly addTile: HTMLButtonElement;
 
   constructor(nav: HTMLElement, private readonly host: SidebarHost) {
     this.boxList = nav.querySelector<HTMLElement>("#boxes")!;
@@ -98,6 +103,9 @@ export class Sidebar {
       cancelled: () => this.closeForm(),
     });
     this.addBoxUi(nav.querySelector<HTMLElement>("#add-box")!);
+    this.addTile = nav.querySelector<HTMLButtonElement>("[data-testid=add-tile]")!;
+    this.addTile.onclick = () => host.newTile();
+    nav.querySelector<HTMLElement>("[data-testid=help-open]")!.onclick = () => host.help();
   }
 
   /** Whether the new space form is open (on `box`, if given). */
@@ -107,6 +115,7 @@ export class Sidebar {
 
   render(model: SidebarModel): void {
     this.model = model;
+    this.addTile.disabled = model.shown === null;
     const goneBoxes = new Set(this.boxUis.keys());
     const goneEntries = new Set(this.entries.keys());
     model.boxes.forEach((b, i) => {
@@ -212,7 +221,7 @@ export class Sidebar {
       if (this.renaming !== key) e.name.textContent = spaceName(s);
       const agent = unknownAgent(b, s) ? `unknown agent ${s.agent}` : s.agent;
       e.sub.textContent = s.name ? `${agent} · ${s.project}` : agent;
-      e.root.title = `${b.box}: ${s.dir}`;
+      e.root.title = s.dir;
       e.root.dataset.offline = String(offline);
       e.root.dataset.selected = String(key === this.model.shown);
       if (key === this.model.shown) e.root.setAttribute("aria-current", "true");

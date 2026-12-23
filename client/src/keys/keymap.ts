@@ -30,8 +30,8 @@ export type NewTile = "agent" | "shell" | "viewer";
 export type Command =
   | { type: "focus"; dir: Direction }
   | { type: "new"; tile: NewTile }
-  /** Opens the picker of agent kinds, to start another kind than the space's own. */
-  | { type: "pick-agent" }
+  /** Opens the + tile dialog: any of the box's agents, a shell or a viewer. */
+  | { type: "pick-tile" }
   | { type: "fold" }
   | { type: "unfold" }
   | { type: "pin" }
@@ -70,8 +70,8 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["j", "ArrowDown"], help: "focus the tile below", command: run({ type: "focus", dir: "down" }) },
   { keys: ["k", "ArrowUp"], help: "focus the tile above", command: run({ type: "focus", dir: "up" }) },
   { keys: ["l", "ArrowRight"], help: "focus the column on the right (onto a spine unfolds it)", command: run({ type: "focus", dir: "right" }) },
-  { keys: ["a"], help: "new agent tile, of the space's kind (in a shell space: pick one), as a column right of the focused one", command: run({ type: "new", tile: "agent" }) },
-  { keys: ["A"], help: "new agent tile: pick its kind", command: run({ type: "pick-agent" }) },
+  { keys: ["a"], help: "new tile of the space's own agent, as a column right of the focused one (in a shell space: the + tile dialog)", command: run({ type: "new", tile: "agent" }) },
+  { keys: ["A"], help: "+ tile: pick any agent, a shell or a viewer", command: run({ type: "pick-tile" }) },
   { keys: ["s", "c"], help: "new shell tile, as a column right of the focused one", command: run({ type: "new", tile: "shell" }) },
   { keys: ["v"], help: "new viewer tile, as a column right of the focused one", command: run({ type: "new", tile: "viewer" }) },
   { keys: ["f"], help: "fold the focused tile's column", command: run({ type: "fold" }) },
@@ -82,7 +82,7 @@ export const BINDINGS: readonly Binding[] = [
   { keys: ["p", "P"], help: "previous space", command: run({ type: "space", to: "previous" }) },
   { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], help: "jump to space 1–9", command: (k) => ({ type: "space", to: Number(k) }) },
   { keys: ["/"], help: "search the focused terminal", command: run({ type: "search" }) },
-  { keys: ["?"], help: "show these keys", command: run({ type: "help" }) },
+  { keys: ["?"], help: "show or hide these keys", command: run({ type: "help" }) },
   { keys: ["Ctrl+B"], help: "send Ctrl+B to the terminal", command: run({ type: "literal", data: "\x02" }) },
   { keys: ["Escape"], help: "cancel", command: () => null },
 ];

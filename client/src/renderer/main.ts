@@ -30,23 +30,24 @@ import { BINDINGS, cancel, idle, isSettingsKey, press, spaceTarget, type Command
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Floors, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
+import { newColumnLine } from "../layout/new-column";
 import { limitProblem } from "../layout/width-limits";
 import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
 import { fontToLoad, hasFaceToLoad, measureFont, sameFont, termFont, xtermCell, type TermFont } from "../settings/terminal-font";
 import { attachedSpaces } from "../space/attached-spaces";
 import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
-import { columnIdFor, spaceEntry, spaceName } from "../space/doc";
+import { columnIdFor, spaceEntry } from "../space/doc";
 import { accountOfTile, isUnknownAgent } from "../space/agents";
-import { spineLabel, tileLabel } from "../space/label";
+import { spineLabel, tileLabel, windowTitle } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { setCopyOnSelect, takeCopies, takeSelections } from "./clipboard";
 import { takeAttachments } from "./attach";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
-import { AgentMissing, agentLabel, choicesOf, renderUsage } from "./agent-ui";
+import { AgentMissing, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector } from "./inspector";
-import { AgentPicker } from "./picker";
+import { TileDialog } from "./tile-dialog";
 import { SettingsDialog } from "./settings-dialog";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
@@ -107,10 +108,11 @@ interface ViewerUi extends TileParts, Coverable {
 type TileUi = TermUi | ViewerUi;
 
 const { box: boxApi, spaces: api, tile: tileApi, layout: layoutApi, viewer: viewerApi, settings: settingsApi } = window.shoji;
-const bar = document.getElementById("bar")!;
 const main = document.getElementById("main")!;
 const keysHint = document.getElementById("keys")!;
 const help = document.getElementById("help")!;
+const errorLine = document.getElementById("error")!;
+errorLine.querySelector("button")!.onclick = () => (errorLine.hidden = true);
 help.onclick = () => closeHelp();
 /** Mounted tiles, by tile key (`box/id`). */
 const tiles = new Map<string, TileUi>();
@@ -201,6 +203,9 @@ const linkBanner = document.getElementById("link")!;
 const spaceWait = el("div", { class: "reconnecting", "data-testid": "space-reconnecting", "aria-live": "polite" }, el("span", {}, ""));
 main.append(spaceWait);
 const agentMissing = new AgentMissing(main);
+const noSpace = el("div", { class: "no-space", "data-testid": "no-space" }, "No space yet: make one in the sidebar.");
+noSpace.hidden = true;
+main.append(noSpace);
 function showLink(l: BoxLink): void {
   if (!boxList.boxes.includes(l.box)) return;
   links.set(l.box, l);
@@ -261,7 +266,7 @@ api.onState((state) => {
   if (!boxList.boxes.includes(state.box)) return;
   states.set(state.box, state);
   markEarly(state.box);
-  if (state.box === spaceBox && state.agents) agentPicker.refresh(state.agents);
+  if (state.box === spaceBox && state.agents) tileDialog.refresh(state.agents);
   if (loaded.has(state.box)) render();
 });
 // A box's state arrives once it is reached (which may take retries). Reading it can still fail
@@ -312,10 +317,11 @@ const sidebar = new Sidebar(document.getElementById("sidebar")!, {
   select: (key) => selectSpace(key),
   placeTerminal: (box, terminal) => placeTerminal(box, terminal),
   spaceStatus: (box, s) => ({ shown: mostUrgent(s.tiles.map((t) => attention.of(refKey(box, t.id)))), badged: spaceBadged(box, s) }),
+  newTile: () => (tileDialog.open ? tileDialog.close() : openTileDialog()),
+  help: () => toggleHelp(),
   report: (e) => report(e),
 });
 
-let barFor = "";
 /** Whether `layout` came from the shown space's box's saved layouts (false while they are still being read). */
 let layoutRead = false;
 function render(): void {
@@ -327,10 +333,13 @@ function render(): void {
   const focused = key && key === shownSpace ? (layout?.focus ?? null) : null;
   for (const b of boxes) for (const s of b.spaces) for (const t of s.tiles) attention.observe(refKey(b.box, t.id), t.agentStatus?.state ?? null, key === shownSpace && t.id === focused && document.hasFocus());
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
-  document.title = shown ? `Shoji — ${box} · ${spaceName(shown)}` : boxList.boxes[0] ? `Shoji — ${boxList.boxes[0]}` : "Shoji";
-  const barKey = shown ? `${key}\n${shown.name ?? ""}\n${agentLabel(shown, choicesOf(states, box))}` : "";
-  if (barKey !== barFor || !bar.hasChildNodes()) renderBar(shown, box);
-  barFor = barKey;
+  document.title = windowTitle(shown, shown ? box : (boxList.boxes[0] ?? null));
+  noSpace.hidden = shown !== null;
+  if (key !== shownSpace) {
+    // What the dialog offered, and what went wrong, was about the space shown before.
+    tileDialog.close();
+    errorLine.hidden = true;
+  }
   // A space shown before its box's layouts were read (known from an earlier run) takes its saved layout once they are.
   if (key !== shownSpace || (!layoutRead && at && loaded.has(at.box))) {
     const was = at ? saved.get(at.box)?.[at.id] : undefined;
@@ -681,6 +690,7 @@ function apply(): void {
   }
   main.dataset.overflow = String(g.overflow);
   inspector.refresh();
+  tileDialog.place();
   placeViewers();
   // Looking at a tile (it has the focus in a focused window) sees a turn that ended there.
   if (focusKey && document.hasFocus()) attention.look(focusKey);
@@ -812,7 +822,7 @@ function giveKeyboard(t: TileUi): void {
 
 /**
  * Brings the keyboard to this page from a viewer's view, if one has it: for something over the
- * tiles (the help, the picker, the settings, the inspector's fields, a drag's Escape).
+ * tiles (the help, the + tile dialog, the settings, the inspector's fields, a drag's Escape).
  */
 function keyboardToPage(): void {
   if (!viewerKeyboard) return;
@@ -937,13 +947,13 @@ function focusedColumn(): string | undefined {
 }
 
 /**
- * A new tile of yours (the "+ shell" button, or a key): a new column right of the focused one,
+ * A new tile of yours (from the + tile dialog, or a key): a new column right of the focused one,
  * focused, in the shared row too. An agent tile is the entry `agent`, else the space's own; a shell
- * space has none, so there it opens the agent picker. A space's own entry the box no longer lists can't start.
+ * space has none, so there it opens the dialog. A space's own entry the box no longer lists can't start.
  */
 function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
   if (!space || !spaceBox) return hint("No space yet: create one first");
-  if (type === "agent" && !agent && !spaceEntry(space)) return openAgentPicker();
+  if (type === "agent" && !agent && !spaceEntry(space)) return openTileDialog();
   if (type === "agent" && !agent && isUnknownAgent(space, choicesOf(states, spaceBox))) return hint(`unknown agent ${space.agent}: pick another (Ctrl+B A)`);
   const id = crypto.randomUUID().slice(0, 8);
   mine.add(id);
@@ -954,17 +964,6 @@ function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
     mine.delete(id);
     report(e);
   });
-}
-
-function renderBar(space: SpaceView | null, box: string | null): void {
-  if (space) {
-    const add = el("button", { "data-testid": "add-shell" }, "+ shell");
-    add.onclick = () => newTile("shell");
-    const named = space.name ? [el("strong", {}, space.name), el("span", {}, space.project)] : [el("strong", {}, space.project)];
-    bar.replaceChildren(...named, el("span", {}, `${agentLabel(space, choicesOf(states, box))} · ${space.dir}`), add);
-    return;
-  }
-  bar.replaceChildren(el("span", { class: "empty" }, "No space yet: make one in the sidebar."));
 }
 
 // --- Sidebar (`sidebar.ts`): what it asks of the window --------------------------------------------
@@ -1142,8 +1141,9 @@ viewerApi.onKey((_key, outcome) => {
 viewerApi.onFocused((key) => {
   viewerKeyboard = true;
   const id = shownId(key);
-  if (!id || layout?.focus === id) return;
-  userFocus(id);
+  if (id && layout?.focus !== id) userFocus(id);
+  // A click in a page beside the + tile dialog is a press outside it, which this page doesn't hear.
+  tileDialog.close();
 });
 viewerApi.onUsed((key) => {
   const id = shownId(key);
@@ -1210,12 +1210,12 @@ window.addEventListener(
   "keydown",
   (e) => {
     const k: KeyPress = { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, composing: e.isComposing };
-    // The agent picker, while open, takes every key: none reaches a terminal or the key map.
-    if (agentPicker.open) {
+    // The + tile dialog, while open, takes every key: none reaches a terminal or the key map.
+    if (tileDialog.open) {
       if (k.composing) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      return agentPicker.press(k);
+      return tileDialog.press(k);
     }
     // Ctrl+, (Cmd+, on macOS) opens the settings, or closes them; not while the prefix waits for its key.
     if (!keys.armed && isSettingsKey(k, MAC)) {
@@ -1273,8 +1273,8 @@ function runCommand(c: Command): void {
       return act((r, l, s) => moveFocus(r, l, s, c.dir, Date.now()));
     case "new":
       return newTile(c.tile);
-    case "pick-agent":
-      return openAgentPicker();
+    case "pick-tile":
+      return openTileDialog();
     case "fold":
       if (id) userFold(id);
       return;
@@ -1302,7 +1302,7 @@ function runCommand(c: Command): void {
       else if (id) hint("Search is for terminal tiles");
       return;
     case "help":
-      return help.hidden ? openHelp() : closeHelp();
+      return toggleHelp();
     case "literal":
       if (!id || !t?.attached) return;
       userTouch(id);
@@ -1373,6 +1373,12 @@ function openFind(id: string, t: TermUi): void {
   bar.querySelector("input")!.focus();
 }
 
+/** `Ctrl+B ?`, or the ? in the sidebar footer. */
+function toggleHelp(): void {
+  if (help.hidden) openHelp();
+  else closeHelp();
+}
+
 function openHelp(): void {
   const rows = BINDINGS.map((b) => el("tr", {}, el("td", { class: "keys" }, b.keys.length > 2 ? `${b.keys[0]}–${b.keys[b.keys.length - 1]}` : b.keys.join("  ")), el("td", {}, b.help)));
   help.replaceChildren(el("h2", {}, "Ctrl+B, then:"), el("table", {}, ...rows), el("p", {}, "Any other key does nothing and never reaches the terminal. Esc closes this."));
@@ -1388,26 +1394,27 @@ function closeHelp(): void {
   keyboardToFocusedTile();
 }
 
-// --- The agent picker (Ctrl+B A; `a` in a shell space): which of the box's entries the new tile runs --
+// --- The + tile dialog (the footer's "+ tile", Ctrl+B A; `a` in a shell space): what the new tile is --
 
-const agentPicker = new AgentPicker(document.getElementById("picker")!, {
-  chosen(agent, forSpace) {
-    if (forSpace !== shownSpace) return hint("The space changed: nothing was started");
-    newTile("agent", agent);
+const tileDialog = new TileDialog(document.getElementById("tile-dialog")!, {
+  main,
+  opener: document.querySelector<HTMLElement>("[data-testid=add-tile]")!,
+  line() {
+    const s = screen();
+    return space && layout && s ? newColumnLine(arrange(rowOf(space), layout, s), s, focusedColumn()) : null;
   },
+  chosen: (row) => (row.tile === "agent" ? newTile("agent", row.choice.name) : newTile(row.tile)),
   closed: () => keyboardToFocusedTile(),
 });
 
-/** Opens the picker over the tiles for the shown space; the keyboard comes to this page, as for the help. */
-function openAgentPicker(): void {
-  if (!space || !shownSpace) return hint("No space yet: create one first");
-  const choices = choicesOf(states, spaceBox);
-  if (!choices) return hint(`Still reading ${spaceBox}'s agents`);
-  if (!choices.length) return hint(`${spaceBox} offers no agents: list some in its ~/.config/shoji/box.json`);
+/** Opens the dialog over the tiles for the shown space; the keyboard comes to this page, as for the help. */
+function openTileDialog(): void {
+  if (!space || !spaceBox) return hint("No space yet: create one first");
   if (!help.hidden) closeHelp();
-  agentPicker.show(shownSpace, choices, spaceEntry(space));
-  // Its claude accounts are checked again unless checked in the last minute; the rows follow.
-  if (spaceBox) api.pickerOpened(spaceBox);
+  settingsDialog.close();
+  tileDialog.show({ box: spaceBox, choices: choicesOf(states, spaceBox), own: spaceEntry(space) });
+  // The box's claude accounts are checked again unless checked in the last minute; the rows follow.
+  api.pickerOpened(spaceBox);
   keyboardToPage();
 }
 
@@ -1503,7 +1510,8 @@ function statusTitle(tile: TileView, shown: Shown): string {
   return [what, said?.kind, said?.message].filter(Boolean).join(" · ");
 }
 
+/** What went wrong, in the sidebar above its footer, until you dismiss it, show another space, or something else does. */
 function report(e: Error): void {
-  bar.querySelector(".error")?.remove();
-  bar.append(el("span", { class: "error", "data-testid": "error" }, e.message));
+  errorLine.querySelector("span")!.textContent = e.message;
+  errorLine.hidden = false;
 }

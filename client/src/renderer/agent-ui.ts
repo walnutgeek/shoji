@@ -1,6 +1,6 @@
-// What the window shows of a box's agent entries (tickets 27, 28) outside the picker: the shown
-// space's agent by name (or "unknown agent <name>" once its box no longer lists it), the
-// placeholder standing in for its agent tile then, and an agent tile's usage badge. The rules are
+// What the window shows of a box's agent entries (tickets 27, 28) outside the + tile dialog: the
+// placeholder standing in for a space's agent tile once its box no longer lists the entry, and an
+// agent tile's usage badge. The rules are
 // `space/agents.ts` and `space/claude-account.ts`; this only draws them.
 import type { BoxState, SpaceView } from "../shared/api";
 import { isUnknownAgent, type AgentChoice } from "../space/agents";
@@ -10,11 +10,6 @@ import { el } from "./sidebar";
 /** A box's agent entries (names, kinds, notes); null until its first state, or until it has read them. */
 export function choicesOf(states: ReadonlyMap<string, BoxState>, box: string | null): AgentChoice[] | null {
   return box ? (states.get(box)?.agents ?? null) : null;
-}
-
-/** What the bar calls a space's agent: its entry name, or "unknown agent <name>". */
-export function agentLabel(s: SpaceView, choices: readonly AgentChoice[] | null): string {
-  return isUnknownAgent(s, choices) ? `unknown agent ${s.agent}` : s.agent;
 }
 
 /**

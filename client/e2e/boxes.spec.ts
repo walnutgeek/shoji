@@ -9,7 +9,7 @@ import { scratchHcEnv } from "../src/runtime/connect";
 import type { SpaceView } from "../src/shared/api";
 import { fakeSsh, findHc, shortTempDir } from "../test/hc";
 import { GAP_PX } from "../src/layout/limits";
-import { launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv, views, spaces } from "./app";
+import { newShell, launchApp, minimums, openNewSpace, row, screen as screenOf, setMainSize, SHOWN_TILES, typeInto, zoomToFit, createSpace, prefix, stopHc, appHcEnv, views, spaces } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -86,9 +86,9 @@ test("two boxes connect at once, each under its header; the same project on both
   await expect(page.getByTestId("new-space")).toBeHidden();
 
   const l = await createSpace(page, join(root, "local", "proj"), { box: "local" });
-  await expect(page).toHaveTitle("Shoji — local · proj");
+  await expect(page).toHaveTitle(`${join(root, "local", "proj")} · local — Shoji`);
   const o = await createSpace(page, join(root, "oma", "proj"), { box: "oma" });
-  await expect(page).toHaveTitle("Shoji — oma · proj");
+  await expect(page).toHaveTitle(`${join(root, "oma", "proj")} · oma — Shoji`);
   expect(l.project).toBe("proj");
   expect(o.project).toBe("proj");
   await expect(entry("local", "proj")).toHaveCount(1);
@@ -103,7 +103,7 @@ test("two boxes connect at once, each under its header; the same project on both
   await expect(agent).toHaveAttribute("data-box", "oma");
   await expect.poll(() => screenOf(page, agent)).toContain(`stand-in-agent-in-${root}/oma/proj`);
   await entry("local", "proj").click();
-  await expect(page).toHaveTitle("Shoji — local · proj");
+  await expect(page).toHaveTitle(`${join(root, "local", "proj")} · local — Shoji`);
   await expect(page.locator(`${SHOWN_TILES}[data-type=agent]`)).toHaveAttribute("data-box", "local");
   await expect.poll(() => screenOf(page, page.locator(`${SHOWN_TILES}[data-type=agent]`))).toContain(`stand-in-agent-in-${root}/local/proj`);
 
@@ -139,7 +139,7 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await expect(boxEl("oma").locator(".num")).toHaveText(["2"]);
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
   await prefix(page, "1");
-  await expect(page).toHaveTitle("Shoji — local · proj");
+  await expect(page).toHaveTitle(`${join(root, "local", "proj")} · local — Shoji`);
 
   await boxEl("oma").getByTestId("box-collapse").click();
   await expect(boxEl("oma").getByTestId("box-count")).toHaveText("1 space");
@@ -150,7 +150,7 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
   await prefix(page, "2");
   await prefix(page, "n");
-  await expect(page).toHaveTitle("Shoji — local · proj");
+  await expect(page).toHaveTitle(`${join(root, "local", "proj")} · local — Shoji`);
   // Collapse is remembered per client.
   await expect.poll(() => JSON.parse(readFileSync(join(dir, "config", ".boxes.json"), "utf8")).collapsed).toEqual(["oma"]);
 
@@ -158,12 +158,12 @@ test("a header shows its box's most urgent status, collapsed too; space keys ski
   await expect(boxEl("oma").getByTestId("space")).toBeVisible();
   await page.locator(`${SHOWN_TILES}[data-type=agent]`).click();
   await prefix(page, "2");
-  await expect(page).toHaveTitle("Shoji — oma · proj");
+  await expect(page).toHaveTitle(`${join(root, "oma", "proj")} · oma — Shoji`);
 });
 
 test("dropping one box greys only its spaces and the other keeps working; reconnecting restores it", async () => {
   await entry("local", "proj").click();
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   const shell = page.locator(`${SHOWN_TILES}[data-type=shell]`);
   await expect(shell).toHaveCount(1);
 
@@ -237,7 +237,7 @@ test("a box that's down at startup lists its spaces greyed, by their last known 
   const o = (await stateOf("oma"))[0]!;
   await page.evaluate(([id]) => window.shoji.spaces.rename("oma", id!, "Server"), [o.id]);
   await entry("oma", "Server").click();
-  await expect(page).toHaveTitle("Shoji — oma · Server");
+  await expect(page).toHaveTitle(`Server · ${join(root, "oma", "proj")} · oma — Shoji`);
   // What a sidebar row needs is remembered per client, for a later run.
   await expect.poll(() => JSON.parse(readFileSync(join(dir, "config", ".boxes.json"), "utf8")).known?.oma).toEqual([{ id: o.id, dir: o.dir, project: "proj", agent: "claude", name: "Server" }]);
 
@@ -254,7 +254,7 @@ test("a box that's down at startup lists its spaces greyed, by their last known 
   await page.screenshot({ path: test.info().outputPath("oma-down-at-startup.png") });
 
   await entry("oma", "Server").click();
-  await expect(page).toHaveTitle("Shoji — oma · Server");
+  await expect(page).toHaveTitle(`Server · ${join(root, "oma", "proj")} · oma — Shoji`);
   await expect(page.getByTestId("space-reconnecting")).toContainText("Reconnecting to oma…");
   await expect(page.getByTestId("box-reconnecting")).toContainText("Reconnecting to oma…");
 

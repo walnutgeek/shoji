@@ -30,7 +30,7 @@ export interface BoxState {
   /**
    * The agent entries it offers (ticket 27), in order: its `~/.config/shoji/box.json`, else the
    * kinds its login shell finds. Shell is offered besides, always. Names, kinds and notes only,
-   * and a claude entry's account check (ticket 28: its email is for the picker alone); null until
+   * and a claude entry's account check (ticket 28: its email is for the + tile dialog alone); null until
    * first read.
    */
   agents: AgentChoice[] | null;
@@ -128,7 +128,7 @@ export interface SpacesApi {
   moveTile(box: string, tileId: string, drop: TileDrop, cell?: Cell): Promise<void>;
   /** Moves a column (a drag by its grip or spine) to the gap `index`, counted before the move, for every client. */
   moveColumn(box: string, spaceId: string, columnId: string, index: number): Promise<void>;
-  /** The agent picker opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
+  /** The + tile dialog opened over a space of the box: its claude accounts are checked if their last check is over a minute old (ticket 28). */
   pickerOpened(box: string): void;
   /** Pins or unpins a tile in the box's shared doc. */
   setPinned(box: string, tileId: string, pinned: boolean): Promise<void>;

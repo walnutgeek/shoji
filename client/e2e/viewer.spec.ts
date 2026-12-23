@@ -13,7 +13,7 @@ import { freeLocalPort } from "../src/runtime/connect";
 import { FLOOR, GAP_PX, VIEWER_CHROME } from "../src/layout/limits";
 import type { Rect } from "../src/viewer/view";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, spineName, picker } from "./app";
+import { newShell, launchApp, minimums, screen, setMainSize, SHOWN_TILES, zoomToFit, createSpace, stopHc, appHcEnv, bunPath, anyTile, views, spineName, tileDialog } from "./app";
 
 const hc = findHc();
 const CLI = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -153,7 +153,7 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   // Focus the viewer (a click on its title), then a shell: a column right of it; the viewer stays.
   await anyTile(page, ids.viewer).getByTestId("tile-title").click();
   await expect.poll(() => page.evaluate(() => window.shojiLayout().focus)).toBe(ids.viewer);
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(3);
   ids.shell = (await page.locator(`${SHOWN_TILES}[data-type=shell]`).getAttribute("data-tile-id"))!;
   await expect.poll(() => page.evaluate(() => window.shojiLayout().shown)).toEqual([[ids.agent], [ids.viewer], [ids.shell]]);
@@ -239,18 +239,21 @@ test("with the viewer focused, Ctrl+B keys are Shoji's and never reach its page;
   await expect(body).not.toHaveClass(/covered/);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);
 
-  // Ctrl+B A (ticket 21): the agent picker is a popup too. Over the viewer it shows the snapshot;
-  // keys come to it, not the page; Esc closes it and the keyboard goes back to the viewer.
+  // Ctrl+B A: the + tile dialog and the line marking the new column's place (right of the viewer)
+  // are popups too. The viewer they are over shows the snapshot; keys come to the dialog, not the
+  // page; Esc closes it and the keyboard goes back to the viewer.
   await keyInViewer(ids.viewer, "b", ["control"]);
   await keyInViewer(ids.viewer, "A", ["shift"]);
-  const pickerEl = picker(page);
-  await expect(pickerEl).toBeVisible();
-  const [p, v] = [(await pickerEl.boundingBox())!, (await body.boundingBox())!];
-  const over = p.x < v.x + v.width && v.x < p.x + p.width && p.y < v.y + v.height && v.y < p.y + p.height;
-  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(!over);
-  if (over) await expect(snapshot).toBeVisible();
+  await expect(tileDialog(page)).toBeVisible();
+  await expect.poll(async () => (await view(ids.viewer))?.visible).toBe(false);
+  await expect(snapshot).toBeVisible();
+  const [line, v] = [(await page.getByTestId("new-column-line").boundingBox())!, (await anyTile(page, ids.viewer).boundingBox())!];
+  expect(Math.abs(line.x + line.width / 2 - (v.x + v.width + GAP_PX / 2))).toBeLessThanOrEqual(1);
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("[data-testid=tile-dialog-item][data-selected=true]")).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("tile-dialog-over-viewer.png") });
   await page.keyboard.press("Escape");
-  await expect(pickerEl).toBeHidden();
+  await expect(tileDialog(page)).toBeHidden();
   await expectOnBody(ids.viewer);
   await expect(snapshot).toHaveCount(0);
   await expect.poll(() => hasKeyboard(ids.viewer)).toBe(true);

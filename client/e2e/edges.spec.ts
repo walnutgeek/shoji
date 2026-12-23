@@ -9,7 +9,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { findHc, shortTempDir } from "../test/hc";
 import { GAP_PX } from "../src/layout/limits";
-import { launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv, tile } from "./app";
+import { newShell, launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv, tile } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -65,7 +65,7 @@ async function drag(handle: Awaited<ReturnType<typeof edgeOf>>, dx: number, dy: 
 
 async function addShell(): Promise<string> {
   const before = new Set(await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).filter((i) => !before.has(i))).toHaveLength(1);
   const all = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
   return all.find((i) => !before.has(i))!;
@@ -203,7 +203,7 @@ test("a second client shows the new widths and heights", async () => {
     // At the first client's zoom (a small screen's, CI's macOS): a cell's CSS width, and so a
     // width in cells, depends on it.
     await second.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom);
-    // The space first: until it shows, the bar above the main area is shorter, and the size would be off by that.
+    // The space first, so its tiles are laid out before the size is set.
     await expect.poll(async () => (await second.page.evaluate(() => window.shojiLayout()))?.row).toEqual([[ids.agent], [ids.s1, ids.s2]]);
     // Its main area may come out a few px off the first's (zoom rounding): the unclamped agent column takes the difference.
     const got = await setMainSize(second.app, second.page, main.width, main.height);

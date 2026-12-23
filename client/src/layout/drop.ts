@@ -45,11 +45,12 @@ const NEAR_GAP = 7;
 const GAP_WIRE = 8;
 
 /** The middle of each gap, 0..n: the row's left end, between each two columns, its right end. */
-function gaps(arranged: Arrangement, size: Size): number[] {
+export function gaps(arranged: Arrangement, size: Size): number[] {
   return [0, ...arranged.columns.slice(1).map((c) => c.x - GAP_PX / 2), size.width];
 }
 
-function gapWire(x: number, size: Size): Rect {
+/** The line marking the gap whose middle is `x`: the full height, inside the main area. */
+export function gapWire(x: number, size: Size): Rect {
   return { x: Math.min(size.width - GAP_WIRE, Math.max(0, x - GAP_WIRE / 2)), y: 0, width: GAP_WIRE, height: size.height };
 }
 

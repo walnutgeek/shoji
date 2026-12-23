@@ -252,26 +252,25 @@ test("prefix + n / p / 1-9 switch between the box's spaces", async () => {
     spaces.close();
     rt.close();
   }
-  const bar = page.getByTestId("bar");
-  await expect(bar).toContainText("keys-project");
+  await expect(page).toHaveTitle(/\/keys-project · local/);
   const first = await layout();
   await prefix(page, "n");
-  await expect(bar).toContainText("other-project");
+  await expect(page).toHaveTitle(/\/other-project · local/);
   // The shown tiles (the first space's stay mounted, hidden: it is the space used last).
   const shown = page.locator(`${SHOWN_TILES}:visible`);
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("data-type", "agent");
   await expect.poll(async () => screen((await shown.getAttribute("data-tile-id"))!)).toContain("second-space");
   await prefix(page, "1");
-  await expect(bar).toContainText("keys-project");
+  await expect(page).toHaveTitle(/\/keys-project · local/);
   // The first space comes back as this client left it.
   await expect.poll(async () => (await layout()).shown).toEqual(first.shown);
   await expect.poll(focused).toBe(first.focus);
   for (const id of first.shown.flat()) await expect(anyTile(page, id)).toBeVisible();
   await prefix(page, "p"); // wraps around to the last
-  await expect(bar).toContainText("other-project");
+  await expect(page).toHaveTitle(/\/other-project · local/);
   await prefix(page, "2"); // already shown: nothing changes
-  await expect(bar).toContainText("other-project");
+  await expect(page).toHaveTitle(/\/other-project · local/);
   await prefix(page, "9"); // no ninth space
-  await expect(bar).toContainText("other-project");
+  await expect(page).toHaveTitle(/\/other-project · local/);
 });

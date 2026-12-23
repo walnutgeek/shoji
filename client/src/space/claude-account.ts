@@ -2,10 +2,10 @@
 // of the plan's limits is used, read from what two commands print on the box with the entry's env:
 // `claude auth status` (JSON; exits 1 when logged out) and `claude -p /usage` (text). Neither
 // output is fully documented, so every field is optional and lines that don't match are ignored.
-// Then what the picker shows (`accountLine`) and the tile badge (`usageBadge`). Pure: no hc, DOM
+// Then what the + tile dialog shows (`accountLine`) and the tile badge (`usageBadge`). Pure: no hc, DOM
 // or Electron (`account-checks.ts` runs the commands, through the runtime adapter).
 //
-// The email is shown in the picker only (the user's choice): never log it or send it anywhere else.
+// The email is shown in the + tile dialog only (the user's choice): never log it or send it anywhere else.
 
 export interface ClaudeAuth {
   loggedIn: boolean;
@@ -20,7 +20,7 @@ export interface ClaudeAuth {
 export interface UsageLimit {
   /** As claude says it: `Current session`. */
   label: string;
-  /** As the picker says it: `5h`, `week`, `Opus week`. */
+  /** As the + tile dialog says it: `5h`, `week`, `Opus week`. */
   short: string;
   percent: number;
   /** When it resets, as said, without the time zone in parentheses (`Nov 28, 1pm`); null when unsaid. */
@@ -92,13 +92,13 @@ export function readingOf(at: number, auth: Printed, usage: Printed | null): Acc
   return { at, auth: parseAuthStatus(auth.stdout, auth.code), usage: usage ? parseUsage(usage.stdout) : [] };
 }
 
-/** A limit above this shows on its tile, and in the picker even when it isn't a main one. */
+/** A limit above this shows on its tile, and in the + tile dialog even when it isn't a main one. */
 export const HIGH_PERCENT = 80;
 /** A reading older than this says how old it is. */
 export const STALE_MS = 15 * 60_000;
 
 /**
- * The picker's line for a claude entry: `max_20x · <email> · 3h 17% · week(1d13h) 76%` (the time
+ * The + tile dialog's line for a claude entry: `max_20x · <email> · 3h 17% · week(1d13h) 76%` (the time
  * left until each limit resets, when said), or `logged out`, `account unknown`, `usage unknown`,
  * `checking account…`.
  */
@@ -120,7 +120,7 @@ export function accountLine(r: AccountReading | null, now: number): string {
   return parts.join(" · ");
 }
 
-/** The tile's badge: the highest limit above 80%, named as in the picker (`week(1d13h) 86%`), with all such in its title; null when none. No email. */
+/** The tile's badge: the highest limit above 80%, named as in the + tile dialog (`week(1d13h) 86%`), with all such in its title; null when none. No email. */
 export function usageBadge(r: AccountReading | null, now: number): { text: string; title: string } | null {
   const high = (r?.auth?.loggedIn ? r.usage : []).filter((l) => l.percent > HIGH_PERCENT).sort((a, b) => b.percent - a.percent);
   if (!r || !high.length) return null;
@@ -133,7 +133,7 @@ const RESET_DATE = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:\s*,?\s+(.+))?$/;
 const RESET_TIME = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
 
 /**
- * A limit as the picker names it, with the time left until it resets: the session as whole hours
+ * A limit as the + tile dialog names it, with the time left until it resets: the session as whole hours
  * left (`3h`; 29 minutes is `0h`), a week as `week(1d13h)`. Without a reset it can read, as
  * `5h`/`week`.
  */

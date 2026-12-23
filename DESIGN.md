@@ -28,8 +28,10 @@ The thesis: **humans talk, agents show.** The client solves three problems, in p
                l o g s = the logs column, folded to a spine
 ```
 
-- **Sidebar**: spaces, each showing its agent status and badges.
-- **Main area**: the selected space's row of columns. A folded column is a **spine** in its place, with its tiles' names written along it. There are no tabs.
+- **Sidebar**: spaces, each showing its agent status and badges, with its full path as the row's tooltip. The footer stays at the bottom: `+ box`, `+ tile`, `?` (the key help) and the settings gear.
+- **Main area**: the selected space's row of columns, the window's full height: there is no bar above it. A folded column is a **spine** in its place, with its tiles' names written along it. There are no tabs. With no space, it says to make one in the sidebar.
+- **Window title**: `<name> · <full path> · <box> — Shoji`, the space's name only if you renamed it.
+- **Tile titles**: an agent tile names its agent entry (`agent · claude-ultra`), in its header and on a spine; plain `agent` when the entry can't be known (one an agent started). A shell tile names the program running in it (`shell · fresh`).
 
 ## Layout rules
 
@@ -40,7 +42,7 @@ The rules must be predictable: you should be able to say what will happen before
 3. **A column you fold stays folded** until you unfold it. It becomes a spine in its place in the row.
 4. **Nothing moves unless it must.** When the row doesn't fit, the column farthest from the focused one **auto-folds**: unpinned columns first, then pinned ones, the rightmost on a tie. The focused column never auto-folds, and the space's agent tile is pinned by default. When there is room again, auto-folded columns come back in the reverse order. So shrinking and growing the window returns to the same layout.
 5. **Fits** means every shown column at its minimum, plus spines and gaps, fits the width. A column's minimum is its floor, or more if you dragged it wider. Floors are a setting per client, since what fits depends on each client's screen and font: by default terminal 60 columns, viewer 640 px (allowed: 40 to 200 columns, 320 to 2000 px). A floor is a hard bottom: raising it never edits the shared doc, and a minimum you dragged below it counts again if the floor is lowered. Height never folds anything: a short window squeezes stacked tiles.
-6. **A new tile** of yours is a new column right of the focused column, focused. Stacking happens only when you drag a tile into a column.
+6. **A new tile** of yours is a new column right of the focused column, focused. Stacking happens only when you drag a tile into a column. The **+ tile dialog** (the footer's `+ tile`, or `Ctrl+B A`) shows the place before you choose: it opens over the focused column's right edge, shifted if needed to stay in the window, and a line like a drop's marks the gap the new column goes in. With no tiles it opens in the centre, with no line. It is one flat list, each row with its key: the space's own agent entry first and preselected (`a`), the box's other entries (`1`–`9` number the agents in list order), a shell (`s`) and a viewer (`v`). `Ctrl+B a`, `s` and `v` add one without it; in a shell space, which has no agent of its own, `Ctrl+B a` opens it.
 7. **Widths are yours to set.** Columns share the width equally. Dragging a column's edge wider sets its minimum, and stops before anything would have to fold; narrower sets its maximum. A double-click clears both. The inspector edits them as numbers, in the column's unit, each with its own reset: a minimum above the maximum raises the maximum, a maximum below the minimum lowers the minimum, neither goes below this client's floor (a minimum at the floor clears it), and an empty maximum is none. Unlike a drag, a typed minimum that doesn't fit is allowed: the other columns auto-fold to make room.
 8. **Agents never fold anything.** A column an agent starts appears if the row fits with it shown. Otherwise it lands auto-folded with a badge, and comes back when there is room.
 9. **Agents never take keyboard focus.**

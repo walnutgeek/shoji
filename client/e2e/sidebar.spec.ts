@@ -9,7 +9,7 @@ import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import type { BoxRuntime, Size } from "../src/runtime/runtime";
 import type { SpaceView } from "../src/shared/api";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv, anyTile, spaces, SHOWN_TILES } from "./app";
+import { newShell, launchApp, openNewSpace, minimums, row, screen as screenOf, setMainSize, zoomToFit, createSpace, submitNewSpace, prefix, stopHc, appHcEnv, anyTile, spaces, SHOWN_TILES } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -90,7 +90,7 @@ test("the sidebar creates spaces: a directory completed from the box, its agent 
   // The new space is shown: its own agent kind runs in it.
   await expect(selected()).toContainText("beta-project");
   await expect(selected()).toContainText("pi");
-  await expect(page.getByTestId("bar")).toContainText("beta-project");
+  await expect(page).toHaveTitle(/\/beta-project · local — Shoji$/);
   await expect.poll(async () => screenOf(page, anyTile(page, (await spaceOf("beta-project")).tiles[0]!.id))).toContain(`stand-in-pi-in-${root}/beta-project`);
   // Sidebar order is the box's order, which the 1–9 keys follow.
   await expect(entries().nth(0)).toContainText("alpha-project");
@@ -106,7 +106,7 @@ test("selecting a space by click or by key switches the main area, and the sideb
 
   await entry("alpha-project").click();
   await expect(selected()).toContainText("alpha-project");
-  await expect(page.getByTestId("bar")).toContainText("alpha-project");
+  await expect(page).toHaveTitle(/\/alpha-project · local — Shoji$/);
   await expect.poll(shownIds).toEqual(alpha.tiles.map((t) => t.id));
   await expect(anyTile(page, alpha.tiles[0]!.id)).toBeVisible();
   await expect(anyTile(page, beta.tiles[0]!.id)).toBeHidden();
@@ -124,7 +124,7 @@ test("selecting a space by click or by key switches the main area, and the sideb
 
 test("only the shown space and the one used just before it stay attached; switching back repaints the screen and its history", async () => {
   // alpha is shown: give it a shell with output that scrolls off its screen.
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await spaceOf("alpha-project")).tiles.length).toBe(2);
   const alpha = await spaceOf("alpha-project");
   const shell = alpha.tiles[1]!;
@@ -224,5 +224,5 @@ test("after a restart this client shows the space it showed at quit; its window'
   expect(typeof saved().window.display).toBe("number");
   ({ app, page } = await launchApp(dir, (hc as { path: string }).path, { width: 1600, height: 900 }));
   await expect(selected()).toContainText("beta-project");
-  await expect(page.getByTestId("bar")).toContainText("beta-project");
+  await expect(page).toHaveTitle(/\/beta-project · local — Shoji$/);
 });

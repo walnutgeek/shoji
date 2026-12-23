@@ -88,7 +88,7 @@ export interface TerminalTile extends TileBase {
   /** Box-relative terminal address (`t7`). */
   terminal: string;
   /**
-   * An agent tile started from an entry other than its space's own (the picker's choice): that
+   * An agent tile started from an entry other than its space's own (your choice in the + tile dialog): that
    * entry's name, for its usage badge (ticket 28). Absent: the space's entry. Older clients keep it
    * (tiles are copied whole), so no schema change.
    */

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, typeInto, zoomToFit } from "./app";
+import { newShell, appHcEnv, createSpace, launchApp, minimums, row, screen as screenOf, setMainSize, SHOWN_TILES, stopHc, typeInto, zoomToFit } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -38,7 +38,7 @@ test.beforeAll(async () => {
   await zoomToFit(app, page, size.width, size.height);
   await setMainSize(app, page, size.width, size.height);
   await createSpace(page, projectDir, { agent: "claude" });
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
 });
 

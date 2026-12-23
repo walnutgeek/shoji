@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, spaces, stopHc, typeInto, picker } from "./app";
+import { newShell, appHcEnv, createSpace, launchApp, openNewSpace, prefix, screen, SHOWN_TILES, spaces, stopHc, typeInto, tileDialog } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -68,17 +68,17 @@ test("a space of claude-ultra starts its command with its env, ~ expanded on the
   await expect(page.locator("[data-testid=space]", { hasText: "proj" })).toContainText("claude-ultra");
 });
 
-test("Ctrl+B A lists both entries, with the note; the plain one starts without the other's env", async () => {
+test("Ctrl+B A lists both entries, the space's own first, with the note; the plain one starts without the other's env", async () => {
   await prefix(page, "Shift+A");
-  await expect(picker(page)).toBeVisible();
-  const items = page.getByTestId("agent-picker-item");
-  expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("data-name")))).toEqual(["claude", "claude-ultra"]);
-  await expect(items.nth(1)).toContainText("renews 12 Dec");
-  await expect(items.nth(1).getByTestId("agent-picker-kind")).toHaveText("claude");
-  // It opens on the first entry other than the space's own.
+  await expect(tileDialog(page)).toBeVisible();
+  const items = page.getByTestId("tile-dialog-item");
+  expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("data-name")))).toEqual(["claude-ultra", "claude", "shell", "viewer"]);
+  await expect(items.nth(0)).toContainText("renews 12 Dec");
+  await expect(items.nth(0).getByTestId("tile-dialog-kind")).toHaveText("claude");
+  // It opens on the space's own; 2 is the other one.
   await expect(items.nth(0)).toHaveAttribute("data-selected", "true");
-  await page.keyboard.press("Enter");
-  await expect(picker(page)).toBeHidden();
+  await page.keyboard.press("2");
+  await expect(tileDialog(page)).toBeHidden();
   await expect.poll(async () => (await spaceOf()).tiles.length).toBe(2);
   await expect.poll(async () => tileText((await spaceOf()).tiles[1]!.id), { timeout: 15_000 }).toContain("plain-claude cfg=[]");
 });
@@ -90,7 +90,7 @@ test("Ctrl+B a opens the space's own entry again, env and all; a shell tile gets
   const added = (await spaceOf()).tiles.find((t) => !before.has(t.id))!;
   expect(added.type).toBe("agent");
   await expect.poll(() => tileText(added.id), { timeout: 15_000 }).toContain(`ultra-claude cfg=[${home}/.claude-ultra]`);
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await spaceOf()).tiles.filter((t) => t.type === "shell").length).toBe(1);
   const shell = (await spaceOf()).tiles.find((t) => t.type === "shell")!;
   const shellTile = page.locator(`${SHOWN_TILES}[data-tile-id="${shell.id}"]`);
@@ -109,7 +109,6 @@ test("a bad box.json is named under the box, and the box falls back to detection
   await page.getByTestId("cancel-space").click();
   // The space's own entry is gone with the list: it still opens, and says so.
   await expect(page.locator("[data-testid=space]", { hasText: "proj" })).toContainText("unknown agent claude-ultra", { timeout: 15_000 });
-  await expect(page.getByTestId("bar")).toContainText("unknown agent claude-ultra");
   await prefix(page, "a");
   await expect(page.getByTestId("keys")).toContainText("unknown agent claude-ultra");
   expect((await spaceOf()).tiles.length).toBe(4);

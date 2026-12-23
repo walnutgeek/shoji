@@ -90,7 +90,7 @@ export class SettingsDialog {
         this.fields?.values().next().value?.focus();
       },
       (e: Error) => {
-        // Nothing to show: it stays shut, the keyboard goes back, and the error shows in the bar.
+        // Nothing to show: it stays shut, the keyboard goes back, and the error shows in the sidebar.
         if (!this.opening) return;
         this.close();
         this.hooks.report(e);

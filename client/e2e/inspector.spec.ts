@@ -11,7 +11,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { connectBox, scratchHcEnv } from "../src/runtime/connect";
 import { parseDoc, setWidthLimits, spaceColumns, findSpace } from "../src/space/doc";
 import { findHc, shortTempDir } from "../test/hc";
-import { launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv, spineOf, foldOf, prefix, tile } from "./app";
+import { newShell, launchApp, minimums, row, setMainSize, zoomToFit, SHOWN_TILES, createSpace, stopHc, appHcEnv, spineOf, foldOf, prefix, tile } from "./app";
 
 const hc = findHc();
 test.skip("missing" in hc, "missing" in hc ? hc.missing : "");
@@ -73,7 +73,7 @@ async function storedOf(column: string) {
 
 async function addShell(): Promise<string> {
   const before = new Set(await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id"))));
-  await page.getByTestId("add-shell").click();
+  await newShell(page);
   await expect.poll(async () => (await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")))).filter((i) => !before.has(i))).toHaveLength(1);
   const all = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")));
   return all.find((i) => !before.has(i))!;
@@ -145,7 +145,7 @@ test("Escape closes it, and so does a click outside", async () => {
   await expect(inspector()).toBeHidden();
   await infoOf(ids.s2).click();
   await expect(inspector()).toBeVisible();
-  await page.getByTestId("bar").click({ position: { x: 5, y: 5 } });
+  await page.getByTestId("box-name").click();
   await expect(inspector()).toBeHidden();
 });
 
