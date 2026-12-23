@@ -1,9 +1,10 @@
 #!/bin/sh
 # Install herdr-core (hc) at exactly one version into ~/.local/bin (or $HC_INSTALL_DIR), beside shoji.
 # Usage: scripts/install-hc.sh [version]   (default: HC_VERSION from mise.toml)
-# Over SSH, scripts/install.sh pipes this file to `sh -s -- <version>` on the box.
+# The shoji binary embeds this file and `shoji install-local` runs it (src/install-local.ts), as
+# `sh -s -- <version>` with the script on stdin; the home-manager module runs it through that too.
 # Downloads the pinned release's archive, checks its SHA-256 against that release's manifest,
-# and leaves an hc already at that version alone. An existing older hc is swapped with
+# and leaves an hc already at that version, or a newer one, alone. An existing older hc is swapped with
 # `herdr-core update --from`, so its terminals keep running. HERDR_RELEASES_URL points elsewhere (tests).
 set -eu
 
@@ -24,10 +25,13 @@ have=
 if [ "$have" = "$version" ]; then
   echo "hc $version already installed in $bin"; exit 0
 fi
-# hc's saved state only moves forward, so a newer hc than the pin is left for a person to sort out.
+# hc's saved state only moves forward, so an hc newer than the pin is left alone (no downgrade):
+# not a failure. src/install-local.ts plans the same, with this compare and these words (NEWER).
+NEWER='hc %s is newer than the pin %s; left alone'
 if [ -n "$have" ] && awk -v a="$have" -v b="$version" 'BEGIN { split(a, x, /[.-]/); split(b, y, /[.-]/)
   for (i = 1; i <= 3; i++) { if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0) }; exit 1 }'; then
-  fail "$core is $have, newer than the pin $version; bump HC_VERSION or downgrade it by hand (hc update --from <file> --force)"
+  # shellcheck disable=SC2059 # the format is ours, above
+  printf "$NEWER\n" "$have" "$version"; exit 0
 fi
 
 case "$(uname -s)/$(uname -m)" in

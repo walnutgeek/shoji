@@ -220,17 +220,25 @@ test("an older hc is upgraded with herdr-core update --from", async () => {
   expect(read(bin(home, "core.log"))).toBe("update --from\n");
 });
 
-test("an hc newer than the pin is refused, and the rest is still installed", async () => {
+test("an hc newer than the pin is left alone with a note, and the install succeeds", async () => {
   const home = mkdtempSync(join(work, "home-"));
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   writeFileSync(bin(home, "herdr-core"), fakeCore("99.0.0"));
   chmodSync(bin(home, "herdr-core"), 0o755);
+  // The same words as scripts/install-hc.sh's (test/install-hc.test.ts).
+  const note = `hc 99.0.0 is newer than the pin ${PIN}; left alone`;
   const plan = await run(builds.b1!, home, "--dry-run", "--json");
-  expect(plan.code).toBe(1);
-  expect(JSON.parse(plan.out).steps.find((s: any) => s.id === "hc").error).toContain("newer than the pin");
+  expect(plan.code).toBe(0);
+  const report = JSON.parse(plan.out);
+  expect(report.ok).toBe(true);
+  const hc = report.steps.find((s: any) => s.id === "hc");
+  expect(hc).toMatchObject({ action: "none", detail: note });
+  expect(hc.error).toBeUndefined();
   const r = await run(builds.b1!, home);
-  expect(r.code).toBe(1);
-  expect(r.out + r.err).toContain("newer than the pin");
+  expect(r.code).toBe(0);
+  expect(r.out).toContain(note);
+  expect(r.out).toContain("installed shoji b1");
+  expect(read(bin(home, "core.log"))).toBe("");
   expect(coreVersion(home)).toBe("hc 99.0.0");
   expect(buildOf(home)).toBe("b1");
   expect(read(PI_PATH(home))).toBe(PI_EXT);

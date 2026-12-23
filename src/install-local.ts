@@ -36,6 +36,14 @@ export const HC_VERSION: string = (() => {
   return m[1]!;
 })();
 
+/** install-hc.sh's printf format for an hc newer than the pin (its NEWER): one wording for both. */
+const HC_NEWER: string = (() => {
+  const m = INSTALL_HC.match(/^NEWER='(.*%s.*%s.*)'$/m);
+  if (!m) throw new Error("NEWER missing from install-hc.sh");
+  return m[1]!;
+})();
+export const hcNewer = (have: string, pin: string): string => HC_NEWER.replace("%s", have).replace("%s", pin);
+
 export type StepId = "binary" | "show" | "skill-claude" | "skill-agents" | "claude-hooks" | "pi-extension" | "hc";
 
 /**
@@ -163,11 +171,8 @@ function hcStep(env: NodeJS.ProcessEnv): Step {
   const cmp = compareVersions(have, HC_VERSION);
   if (cmp === 0) return { id: "hc", action: "none", path, detail: `hc ${HC_VERSION} is already in ${at}` };
   if (cmp < 0) return { id: "hc", action: "update", path, detail: `upgrade hc ${have} to ${HC_VERSION} in ${at} (herdr-core update --from: terminals keep running)` };
-  // hc's saved state only moves forward, as install-hc.sh says; a person sorts this out.
-  return {
-    id: "hc", action: "none", path, detail: `hc ${have} in ${at} is newer than the pin ${HC_VERSION}`,
-    error: `${at} is ${have}, newer than the pin ${HC_VERSION}; upgrade shoji or downgrade hc by hand (hc update --from <file> --force)`,
-  };
+  // hc's saved state only moves forward, so it is never downgraded: left alone, in install-hc.sh's words.
+  return { id: "hc", action: "none", path, detail: hcNewer(have, HC_VERSION) };
 }
 
 /** Every step, in the order they're applied, as things are now. Writes nothing. */

@@ -21,9 +21,9 @@ Agents learn the rest from the `shoji-kit` skill and `show help`.
 - links `~/.local/bin/show` to it;
 - writes the kit skill (inside the binary) to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`;
 - installs claude's status hooks (`shoji install-claude-hooks`) and pi's status extension (`shoji install-pi-extension`), unless you pass `--skip-hooks`;
-- installs hc at the version the binary pins (`HC_VERSION` in `mise.toml`), into `~/.local/bin`. hc is downloaded, not bundled, by the same script as `scripts/install-hc.sh`: it checks the archive, leaves the pinned version alone, and upgrades an older one with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`).
+- installs hc at the version the binary pins (`HC_VERSION` in `mise.toml`), into `~/.local/bin`. hc is downloaded, not bundled, by the same script as `scripts/install-hc.sh`: it checks the archive, leaves the pinned version or a newer one alone (it never downgrades: a newer hc gets a note, not an error), and upgrades an older one with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`).
 
-Each step changes only what isn't right yet, so a second run changes nothing and says so. `--dry-run` lists what it would change and writes nothing; `--json` prints the same as JSON. It exits 1 when a step fails (or, with `--dry-run`, would fail, such as an hc newer than the pin), after doing the steps that can be done.
+Each step changes only what isn't right yet, so a second run changes nothing and says so. `--dry-run` lists what it would change and writes nothing; `--json` prints the same as JSON. It exits 1 when a step fails (or, with `--dry-run`, would fail), after doing the steps that can be done.
 
 ### Install from a release
 

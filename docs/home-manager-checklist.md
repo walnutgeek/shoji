@@ -71,7 +71,7 @@ pkg=$(nix build --no-link --print-out-paths git+file://$HOME/src/shoji#shoji)
 $pkg/share/shoji/install-hc.sh <an older hc version, e.g. one below $(cat $pkg/share/shoji/hc-version)>
 ```
 
-(That installs it fresh only if there is no hc yet; with a newer one in place the script refuses a downgrade. On a machine with hc already at the pin, either move `~/.local/bin/herdr-core` aside before this, with no terminals running, or bump `HC_VERSION` in the checkout to the next release and commit.)
+(That installs it fresh only if there is no hc yet; with a newer one in place the script leaves it alone and says so. On a machine with hc already at the pin, either move `~/.local/bin/herdr-core` aside before this, with no terminals running, or bump `HC_VERSION` in the checkout to the next release and commit.)
 
 Then start a long-running terminal in the client (say `top`, or a shell with history), and switch:
 

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hcVersion } from "../scripts/hc-pin";
+import { compareVersions, hcNewer } from "../src/install-local";
 
 // scripts/install-hc.sh against a fake release service: no network, never the real HOME.
 const SCRIPT = join(import.meta.dir, "..", "scripts", "install-hc.sh");
@@ -130,12 +131,25 @@ test("HC_INSTALL_DIR overrides where it goes", async () => {
   expect(existsSync(binDir(home))).toBe(false);
 });
 
-test("an hc newer than the pin is refused, not downgraded", async () => {
+test("an hc newer than the pin is left alone, not downgraded, and that's no failure", async () => {
   const home = mkdtempSync(join(work, "home-"));
   expect((await install(home, "0.1.22")).code).toBe(0);
   const r = await install(home, "0.1.21");
-  expect(r.code).not.toBe(0);
-  expect(r.err).toContain("newer than the pin");
+  expect(r.code).toBe(0);
+  expect(r.out.trim()).toBe("hc 0.1.22 is newer than the pin 0.1.21; left alone");
   expect(coreVersion(home)).toBe("hc 0.1.22");
   expect(coreLog(home)).toBe("");
+});
+
+test("its newer-than-the-pin compare and wording are install-local's", () => {
+  // install-local plans the hc step without running the script; the two must not drift.
+  const awk = readFileSync(SCRIPT, "utf8").match(/awk -v a="\$have" -v b="\$version" '([^']*)'/)?.[1];
+  expect(awk).toBeDefined();
+  const pairs = [["0.1.22", "0.1.21"], ["0.1.21", "0.1.22"], ["0.1.21", "0.1.21"], ["1.0.0", "0.9.9"], ["0.10.0", "0.9.0"],
+    ["0.1.21-rc1", "0.1.21"], ["0.2", "0.1.9"], ["0.1.9", "0.2"]];
+  for (const [a, b] of pairs) {
+    const newer = Bun.spawnSync(["awk", "-v", `a=${a}`, "-v", `b=${b}`, awk!]).exitCode === 0;
+    expect([a, b, newer]).toEqual([a!, b!, compareVersions(a!, b!) > 0]);
+  }
+  expect(hcNewer("0.1.22", "0.1.21")).toBe("hc 0.1.22 is newer than the pin 0.1.21; left alone");
 });
