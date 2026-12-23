@@ -18,7 +18,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { atomicWrite, installAllClaudeHooks } from "./claude-hooks";
-import { installPiExtension } from "./pi-extension";
+import { installPiExtension, PI_EXTENSION_NAME, piAgentDir } from "./pi-extension";
 // @ts-ignore -- text import, bundled into the binary
 import SKILL_TEXT from "../skills/shoji-kit/SKILL.md" with { type: "text" };
 // @ts-ignore -- text import, bundled into the binary
@@ -140,21 +140,32 @@ function skillStep(id: "skill-claude" | "skill-agents", dir: string, env: NodeJS
     : { id, action: "update", path, detail: `update the shoji-kit skill in ${at}` };
 }
 
+// The installers' dry runs: what they would change, writing nothing.
+const planClaudeHooks = (o: InstallOptions, env: NodeJS.ProcessEnv) => installAllClaudeHooks({ shojiHome: o.shojiHome, env, dryRun: true });
+const planPiExtension = (env: NodeJS.ProcessEnv) => installPiExtension({ env, dryRun: true });
+
+/** The claude-hooks step's line: the installer's summary, and what is wrong with box.json. */
+const hooksDetail = (r: ReturnType<typeof installAllClaudeHooks>, fallback = "") =>
+  [r.summary || fallback, r.boxProblem && `warning: ${r.boxProblem}`].filter(Boolean).join("; ");
+
 function claudeHooksStep(o: InstallOptions, env: NodeJS.ProcessEnv): Step {
   const path = join(env.CLAUDE_CONFIG_DIR || join(home(env), ".claude"), "settings.json");
   if (o.skipHooks) return { id: "claude-hooks", action: "skip", path, detail: "claude status hooks: skipped (--skip-hooks)" };
-  const r = installAllClaudeHooks({ shojiHome: o.shojiHome, env, dryRun: true });
+  const r = planClaudeHooks(o, env);
   const step: Step = {
     id: "claude-hooks", action: r.changed ? (exists(path) ? "update" : "create") : "none", path,
-    detail: [r.summary || "claude status hooks", r.boxProblem && `warning: ${r.boxProblem}`].filter(Boolean).join("; "),
+    detail: hooksDetail(r, "claude status hooks"),
   };
   if (r.problems.length) step.error = r.problems.join("; ");
   return step;
 }
 
 function piStep(o: InstallOptions, env: NodeJS.ProcessEnv): Step {
-  const r = installPiExtension({ env, dryRun: true });
-  if (o.skipHooks) return { id: "pi-extension", action: "skip", path: r.path, detail: "pi status extension: skipped (--skip-hooks)" };
+  if (o.skipHooks) {
+    const path = join(piAgentDir(env), "extensions", PI_EXTENSION_NAME);
+    return { id: "pi-extension", action: "skip", path, detail: "pi status extension: skipped (--skip-hooks)" };
+  }
+  const r = planPiExtension(env);
   const at = tilde(r.path, env);
   if (!r.changed) return { id: "pi-extension", action: "none", path: r.path, detail: `the pi status extension in ${at} is current` };
   return exists(r.path)
@@ -197,21 +208,24 @@ function replace(tmp: string, path: string, write: (tmp: string) => void) {
   catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 
-async function apply(step: Step, o: InstallOptions, env: NodeJS.ProcessEnv): Promise<void> {
+/** Makes the planned change. Returns a better line for the step than the plan's, if it has one. */
+async function apply(step: Step, o: InstallOptions, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   switch (step.id) {
     case "binary":
-      return replace(`${step.path}.new`, step.path, (tmp) => { copyFileSync(o.self, tmp); chmodSync(tmp, 0o755); });
+      replace(`${step.path}.new`, step.path, (tmp) => { copyFileSync(o.self, tmp); chmodSync(tmp, 0o755); });
+      return;
     case "show":
-      return replace(`${step.path}.new`, step.path, (tmp) => symlinkSync("shoji", tmp));
+      replace(`${step.path}.new`, step.path, (tmp) => symlinkSync("shoji", tmp));
+      return;
     case "skill-claude":
     case "skill-agents":
       mkdirSync(dirname(step.path), { recursive: true });
-      return atomicWrite(step.path, SKILL);
+      atomicWrite(step.path, SKILL);
+      return;
     case "claude-hooks": {
       const r = installAllClaudeHooks({ shojiHome: o.shojiHome, env });
-      if (r.summary) step.detail = [r.summary, r.boxProblem && `warning: ${r.boxProblem}`].filter(Boolean).join("; ");
       if (r.problems.length) throw new Error(r.problems.join("; "));
-      return;
+      return r.summary ? hooksDetail(r) : undefined;
     }
     case "pi-extension":
       installPiExtension({ env });
@@ -221,18 +235,20 @@ async function apply(step: Step, o: InstallOptions, env: NodeJS.ProcessEnv): Pro
       const p = Bun.spawn(["sh", "-s", "--", HC_VERSION], { env, stdin: new Blob([INSTALL_HC]), stdout: "pipe", stderr: "pipe" });
       const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
       if (code !== 0) throw new Error(err.trim() || out.trim() || `install-hc.sh exited ${code}`);
-      if (out.trim()) step.detail = out.trim().split("\n").pop()!;
-      return;
+      return out.trim() ? out.trim().split("\n").pop()! : undefined;
     }
   }
 }
+
+/** Whether a step changes (or would change) something. */
+const changes = (s: Step) => s.action === "create" || s.action === "update";
 
 /** What a person should know beyond the steps. */
 function notes(steps: Step[], o: InstallOptions, env: NodeJS.ProcessEnv, dryRun: boolean): string[] {
   const out: string[] = [];
   const bin = binDir(env);
   if (!(env.PATH ?? "").split(delimiter).includes(bin)) out.push(`${tilde(bin, env)} is not on PATH; add it so \`show\` and \`shoji\` are found`);
-  if (steps[0]?.action === "update" && existsSync(join(o.shojiHome, "gateway.pid")))
+  if (steps.find((s) => s.id === "binary")?.action === "update" && existsSync(join(o.shojiHome, "gateway.pid")))
     // Each build has its own id (scripts/build.ts); see ensureGateway and superviseGateway in cli.ts.
     out.push(`the running gateway is the previous build; the next \`show\` (or the Shoji client's supervisor) ${dryRun ? "would replace" : "replaces"} it`);
   return out;
@@ -244,16 +260,18 @@ function notes(steps: Step[], o: InstallOptions, env: NodeJS.ProcessEnv, dryRun:
  */
 export async function installLocal(o: InstallOptions & { dryRun?: boolean }): Promise<Report> {
   const env = o.env ?? process.env;
-  const steps = planInstall(o);
-  if (!o.dryRun) {
-    for (const step of steps) {
-      if (step.error || step.action === "none" || step.action === "skip") continue;
-      try { await apply(step, o, env); } catch (e) { step.error = (e as Error).message; }
-    }
+  const planned = planInstall(o);
+  const steps: Step[] = [];
+  for (const step of planned) {
+    if (o.dryRun || step.error || !changes(step)) { steps.push(step); continue; }
+    try {
+      const detail = await apply(step, o, env);
+      steps.push(detail ? { ...step, detail } : step);
+    } catch (e) { steps.push({ ...step, error: (e as Error).message }); }
   }
   return {
     format: 1, dryRun: !!o.dryRun, build: o.build, hc: HC_VERSION,
-    changed: steps.some((s) => (s.action === "create" || s.action === "update") && !s.error),
+    changed: steps.some((s) => changes(s) && !s.error),
     ok: steps.every((s) => !s.error), steps, notes: notes(steps, o, env, !!o.dryRun),
   };
 }
@@ -267,7 +285,7 @@ export function formatReport(r: Report): string {
     return r.dryRun ? `will ${s.action}` : `${s.action}d`;
   };
   const lines = r.steps.map((s) => [`${verb(s).padEnd(13)} ${s.id.padEnd(13)} ${s.detail}`, ...(s.error?.split("\n") ?? []).map((l) => `${" ".repeat(28)}${l}`)].join("\n"));
-  const n = r.steps.filter((s) => s.action === "create" || s.action === "update").length;
+  const n = r.steps.filter(changes).length;
   const plural = `${n} change${n === 1 ? "" : "s"}`;
   if (r.dryRun) lines.push(n ? `${plural} to make for shoji ${r.build} (dry run: nothing written)` : `nothing to change: shoji ${r.build} is already set up here`);
   else if (!r.ok) lines.push(`shoji ${r.build}: some steps failed (above)`);
