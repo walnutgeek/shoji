@@ -7,15 +7,27 @@ A workspace client for a farm of coding agents: humans talk, agents show. See [D
 ## Use
 
 ```sh
-scripts/install.sh <ssh-host|local>   # binary + `show` symlink in ~/.local/bin, kit skill for claude and pi
+scripts/install.sh <ssh-host|local>   # builds shoji, then runs its `shoji install-local` there
 shoji view <ssh-host|local>           # on your laptop: SSH tunnel + isolated Chromium app window
 ```
 
 Agents learn the rest from the `shoji-kit` skill and `show help`.
 
+### What install-local does
+
+`shoji install-local` sets up the machine it runs on from the binary it runs as. `scripts/install.sh` runs it in every mode. It:
+
+- copies itself to `~/.local/bin/shoji`, renamed over the old one, and leaves it alone when it is already the same build;
+- links `~/.local/bin/show` to it;
+- writes the kit skill (inside the binary) to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`;
+- installs claude's status hooks (`shoji install-claude-hooks`) and pi's status extension (`shoji install-pi-extension`), unless you pass `--skip-hooks`;
+- installs hc at the version the binary pins (`HC_VERSION` in `mise.toml`), into `~/.local/bin`. hc is downloaded, not bundled, by the same script as `scripts/install-hc.sh`: it checks the archive, leaves the pinned version alone, and upgrades an older one with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`).
+
+Each step changes only what isn't right yet, so a second run changes nothing and says so. `--dry-run` lists what it would change and writes nothing; `--json` prints the same as JSON. It exits 1 when a step fails (or, with `--dry-run`, would fail, such as an hc newer than the pin), after doing the steps that can be done.
+
 ### Install from a release
 
-`scripts/install.sh` builds from the checkout by default, which needs bun. `--release` downloads a prebuilt binary from [GitHub Releases](https://github.com/walnutgeek/shoji/releases) instead: it needs only bash, curl and `sha256sum` (or `shasum` on macOS), on the machine you run it from. It refuses a binary that doesn't match the release's `SHA256SUMS`, and takes the kit skill and the hc pin from the same tag. Everything else is as above.
+`scripts/install.sh` builds from the checkout by default, which needs bun. `--release` downloads a prebuilt binary from [GitHub Releases](https://github.com/walnutgeek/shoji/releases) instead: it needs only bash, curl and `sha256sum` (or `shasum` on macOS), on the machine you run it from. It refuses a binary that doesn't match the release's `SHA256SUMS`, then runs that binary's `install-local` on the machine, so the kit skill and the hc pin are the tag's. Over ssh it uploads the binary to a temp dir there first, unless that release is already installed.
 
 ```sh
 scripts/install.sh <ssh-host|local> --release           # the latest release
@@ -55,7 +67,7 @@ The package holds:
 | `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
 | `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
 
-The package only puts files in the store. The rest of what `scripts/install.sh` does is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so copy `bin/shoji` there (a link into the store would keep a running supervisor on the old build, see below) and link `show` to it; copy the skill to `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`; then run `shoji install-claude-hooks`, `shoji install-pi-extension` and `share/shoji/install-hc.sh`.
+The package only puts files in the store. The rest is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so run the package's `bin/shoji install-local`, which copies it there (a link into the store would keep a running supervisor on the old build, see below) and does the rest of [what install-local does](#what-install-local-does).
 
 #### Shoji.app (macOS)
 
