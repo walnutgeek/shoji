@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// shoji: gateway | show | view | install-claude-hooks | install-pi-extension. Invoked as `show` (symlink), it behaves as `shoji show`.
+// shoji: gateway | show | view | install-claude-hooks | install-pi-extension | install-local. Invoked as `show` (symlink), it behaves as `shoji show`.
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -9,6 +9,7 @@ import { hcTargetFromEnv, herdrTargetFromEnv } from "./nudge";
 import { installAllClaudeHooks } from "./claude-hooks";
 import { installPiExtension } from "./pi-extension";
 import { BUILD_ID, judgeGateway, type Health } from "./build";
+import { formatReport, installLocal } from "./install-local";
 // @ts-ignore -- text import, bundled into the binary
 import HELP from "./help.md" with { type: "text" };
 
@@ -25,6 +26,9 @@ const USAGE = `usage:
   shoji view <box|local>
   shoji install-claude-hooks                        (claude status hooks, for hc terminals; also box.json's claude dirs)
   shoji install-pi-extension                        (pi status extension, for hc terminals)
+  shoji install-local [--dry-run] [--skip-hooks] [--json]
+                                                    (set up this machine from this binary: ~/.local/bin/shoji and show,
+                                                     the kit skill, the hooks above, the pinned hc; see src/install-local.ts)
   shoji build-id                                    (this binary's build, see src/build.ts)`;
 
 class Exit extends Error {
@@ -39,7 +43,7 @@ function parseArgs(argv: string[]) {
     if (a.startsWith("--")) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      if (["review", "json", "ensure", "supervise"].includes(key) || next === undefined || next.startsWith("--")) flags[key] = true;
+      if (["review", "json", "ensure", "supervise", "dry-run", "skip-hooks"].includes(key) || next === undefined || next.startsWith("--")) flags[key] = true;
       else { flags[key] = next; i++; }
     } else pos.push(a);
   }
@@ -482,6 +486,20 @@ class Tunnel {
   close() { this.closed = true; this.proc?.kill(); }
 }
 
+// ---------------- install-local ----------------
+
+/** `shoji install-local`: see src/install-local.ts. Exits 1 when a step fails (or, dry, would). */
+async function installLocalCmd(flags: Record<string, string | true>) {
+  // It copies the running binary; run from source, that would be bun itself.
+  if (!import.meta.path.startsWith("/$bunfs")) throw new Exit(1, "install-local copies the running binary, so it runs from a built binary: bun run scripts/build.ts, then dist/shoji-<target> install-local");
+  const r = await installLocal({
+    self: process.execPath, build: BUILD_ID, shojiHome: HOME,
+    dryRun: flags["dry-run"] === true, skipHooks: flags["skip-hooks"] === true,
+  });
+  console.log(flags.json === true ? JSON.stringify(r, null, 2) : formatReport(r));
+  if (!r.ok) throw new Exit(1);
+}
+
 // ---------------- main ----------------
 
 async function main() {
@@ -505,9 +523,10 @@ async function main() {
     return;
   }
   if (cmd === "install-pi-extension") {
-    try { console.log(installPiExtension()); } catch (e) { throw new Exit(1, (e as Error).message); }
+    try { console.log(installPiExtension().message); } catch (e) { throw new Exit(1, (e as Error).message); }
     return;
   }
+  if (cmd === "install-local") return installLocalCmd(flags);
   throw new Exit(cmd ? 1 : 0, USAGE);
 }
 
