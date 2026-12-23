@@ -32,9 +32,13 @@ jobs:
 
   # Apple Silicon kills unsigned binaries; an ad-hoc signature is enough without an Apple identity.
   # Signing happens before the checksums, which are of the bytes people download.
+  # The Mac arm64 jobs run on the maintainer's own Mac (a self-hosted runner labelled shoji-release),
+  # because hosted macOS arm64 runners went unassigned for hours. Only this workflow, started by a
+  # pushed tag, uses that label: ci.yml runs on pull requests and stays on hosted runners, so no PR
+  # runs on the Mac. Workflows from outside contributors' PRs also wait for approval.
   sign:
     needs: build
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64, shoji-release]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -61,7 +65,7 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64, shoji-release]
             target: darwin-arm64
           - os: macos-15-intel
             target: darwin-x64
@@ -90,7 +94,7 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64, shoji-release]
             target: darwin-arm64
           - os: macos-15-intel
             target: darwin-x64

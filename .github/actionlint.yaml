@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # The maintainer's Mac, used by release.yml's Mac arm64 jobs.
+  labels:
+    - shoji-release
