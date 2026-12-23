@@ -1,5 +1,5 @@
 // Finished tiles in the built client, on a scratch local hc behind a relay the test can cut: the
-// strip under a terminal whose program ended, starting it again under the same tile (its buttons
+// strip under a terminal whose program ended, starting it afresh (resuming is resume.spec.ts) under the same tile (its buttons
 // and keys, also with a second client), a start that fails, and that typing starts nothing.
 // Agents are stand-in commands from box.json.
 import { execFileSync } from "node:child_process";
@@ -94,9 +94,6 @@ test("after exit 0 the strip names it and offers a new session; the keyboard sta
   await page.keyboard.type("Rr x R\n ");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  // The key for #42 starts nothing yet.
-  await prefix(page, "r");
-  await expect(page.getByTestId("keys")).toContainText("Ctrl+B R starts a new session here");
   await page.waitForTimeout(300);
   expect((await view(agent)).terminal).toBe(terminal);
   await expect(strip(agent)).toBeVisible();

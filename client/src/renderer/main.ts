@@ -40,7 +40,7 @@ import { Attention, mostUrgent, type Shown } from "../space/attention";
 import { pickShown, refKey, splitRef, visibleSpaces } from "../space/box-set";
 import { columnIdFor, spaceEntry } from "../space/doc";
 import { accountOfTile, isUnknownAgent } from "../space/agents";
-import { finishedStrip, restartKey, type FinishedBox } from "../space/finished";
+import { finishedStrip, restartKey, type FinishedBox, type StartAgain } from "../space/finished";
 import { spineLabel, tileLabel, windowTitle } from "../space/label";
 import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
@@ -1055,8 +1055,8 @@ function mount(box: string, tile: TileView): TermUi {
   const strip = new FinishedStripUi((what) => {
     if (box !== spaceBox) return;
     if (what === "close") void closeTile(key);
-    else if (what === "restart") startAgain(key);
-    else userFocusTitle(tile.id);
+    else if (what === "focus") userFocusTitle(tile.id);
+    else startAgain(key, what);
   });
   const overlay = el("div", { class: "reconnecting", "data-testid": "reconnecting", "aria-live": "polite" }, el("span", {}, "Reconnecting…"));
   // A box that's down: its tiles can't attach until it's back.
@@ -1212,7 +1212,7 @@ function finishedBox(box: string): FinishedBox {
  * You start a finished tile again (its strip's button, or its key). The tile's next state brings the
  * new terminal (`takeTerminal`); if it can't start, the old screen stays and the strip says why.
  */
-function startAgain(key: string): void {
+function startAgain(key: string, how: StartAgain): void {
   const t = termUi(key);
   const id = shownId(key);
   const tile = id ? space!.tiles.find((x) => x.id === id) : undefined;
@@ -1228,7 +1228,7 @@ function startAgain(key: string): void {
   t.strip.starting = true;
   t.strip.error = null;
   render();
-  tileApi.restart(key, tile.terminal, { cols: t.term.cols, rows: t.term.rows }).then((r) => done(r.error), (e: Error) => done(e.message));
+  tileApi.restart(key, tile.terminal, { cols: t.term.cols, rows: t.term.rows }, how === "resume").then((r) => done(r.error), (e: Error) => done(e.message));
 }
 
 /**
@@ -1363,7 +1363,7 @@ function runCommand(c: Command): void {
     case "restart": {
       const does = restartKey(c.key, space?.tiles.find((x) => x.id === id) ?? null, finishedBox(spaceBox ?? ""));
       if ("hint" in does) return hint(does.hint);
-      return startAgain(keyOf(id!));
+      return startAgain(keyOf(id!), does.start);
     }
     case "space": {
       // Only the spaces you can see count: a collapsed box's are skipped.

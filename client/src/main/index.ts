@@ -581,10 +581,10 @@ ipcMain.handle("tile:close-check", async (_e, key: string) => {
   const { box, id } = splitRef(key);
   return (await spacesOf(box)).closeCheck(id);
 });
-ipcMain.handle("tile:restart", async (_e, key: string, finished: string, size: Size): Promise<{ error: string | null }> => {
+ipcMain.handle("tile:restart", async (_e, key: string, finished: string, size: Size, resume: boolean): Promise<{ error: string | null }> => {
   const { box, id } = splitRef(key);
   try {
-    await (await spacesOf(box)).restartTile(id, { finished, size });
+    await (await spacesOf(box)).restartTile(id, { finished, size, resume });
     return { error: null };
   } catch (err) {
     // Not a rejection: that would reach the strip behind Electron's own words.

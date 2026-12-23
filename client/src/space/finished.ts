@@ -2,6 +2,7 @@
 // what `Ctrl+B r` and `Ctrl+B R` do in a tile. Pure: the renderer draws it (`finished-strip.ts`).
 // The keys are prefix keys only: a program can end while you are typing, so a plain key does nothing.
 import type { AgentChoice } from "./agents";
+import { resumes } from "./sessions";
 import type { TileView } from "./spaces";
 
 export type FinishedTile = Pick<TileView, "type" | "status" | "agentEntry" | "parent">;
@@ -12,9 +13,11 @@ export interface FinishedBox {
   choices: readonly AgentChoice[] | null;
 }
 
-/** `restart`: starts the tile again (`restartTile`): a new session of its entry, or a new shell. */
+/** Starts the tile again (`restartTile`). `resume`: its agent in the session that ran there; `restart`: a new session of its entry, or a new shell. */
+export type StartAgain = "resume" | "restart";
+
 export interface FinishedAction {
-  do: "restart" | "close";
+  do: StartAgain | "close";
   label: string;
   /** Its key, as the button shows it. */
   key: string;
@@ -28,6 +31,7 @@ export interface FinishedStrip {
 }
 
 const CLOSE: FinishedAction = { do: "close", label: "Close", key: "Ctrl+B x" };
+const RESUME: FinishedAction = { do: "resume", label: "Resume session", key: "Ctrl+B r" };
 
 /** The tile's strip; null while its program runs, and while its box is reconnecting (what it had is then not known to be gone). */
 export function finishedStrip(tile: FinishedTile, box: FinishedBox): FinishedStrip | null {
@@ -36,7 +40,9 @@ export function finishedStrip(tile: FinishedTile, box: FinishedBox): FinishedStr
   const who = tile.type === "agent" ? "Agent" : tile.parent ? "Program" : "Shell";
   const note = tile.type === "agent" ? cannotStart(tile.agentEntry, box.choices) : null;
   const start: FinishedAction = tile.type === "agent" ? { do: "restart", label: "New session", key: "Ctrl+B R" } : { do: "restart", label: "New shell", key: "Ctrl+B r" };
-  return { text: `${who} ${ending(tile.status)}`, note, actions: note ? [CLOSE] : [start, CLOSE] };
+  // Only an entry known to be claude or pi: another agent has no session Shoji could name.
+  const kind = tile.type === "agent" ? (box.choices?.find((c) => c.name === tile.agentEntry)?.kind ?? null) : null;
+  return { text: `${who} ${ending(tile.status)}`, note, actions: note ? [CLOSE] : [...(resumes(kind) ? [RESUME] : []), start, CLOSE] };
 }
 
 function ending(status: Exclude<TileView["status"], { state: "live" }>): string {
@@ -53,13 +59,13 @@ function cannotStart(entry: string | null, choices: readonly AgentChoice[] | nul
   return choices && !choices.some((c) => c.name === entry) ? `unknown agent ${entry}` : null;
 }
 
-/** What `Ctrl+B r` or `R` does in the focused tile (null: none): starts it again, or only hints. */
-export function restartKey(key: "r" | "R", tile: FinishedTile | null, box: FinishedBox): { start: true } | { hint: string } {
+/** What `Ctrl+B r` or `R` does in the focused tile (null: none): starts it again, one way or the other, or only hints. */
+export function restartKey(key: "r" | "R", tile: FinishedTile | null, box: FinishedBox): { start: StartAgain } | { hint: string } {
   if (tile && box.down) return { hint: "The box is reconnecting" };
   const strip = tile && finishedStrip(tile, box);
   if (!strip) return { hint: "Nothing has finished in this tile" };
   if (strip.note) return { hint: `${strip.note}: Ctrl+B x closes the tile` };
+  for (const a of strip.actions) if (a.do !== "close" && a.key.endsWith(key)) return { start: a.do };
   const start = strip.actions.find((a) => a.do === "restart")!;
-  if (start.key.endsWith(key)) return { start: true };
   return { hint: `${start.key} starts a ${start.label.toLowerCase()} here` };
 }

@@ -45,7 +45,7 @@ const api: ShojiApi = {
     put: (key, name, bytes) => ipcRenderer.invoke("tile:put", key, name, bytes),
     closeCheck: (key) => ipcRenderer.invoke("tile:close-check", key),
     close: (key, cell) => ipcRenderer.invoke("tile:close", key, cell),
-    restart: (key, finished, size) => ipcRenderer.invoke("tile:restart", key, finished, size),
+    restart: (key, finished, size, resume) => ipcRenderer.invoke("tile:restart", key, finished, size, resume),
     onData: (cb) => void ipcRenderer.on("tile:data", (_e, key: string, address: string, bytes: Uint8Array) => cb(key, address, bytes)),
     onEnd: (cb) => void ipcRenderer.on("tile:end", (_e, key: string, address: string, ended) => cb(key, address, ended)),
     onLink: (cb) => void ipcRenderer.on("tile:link", (_e, key: string, address: string, state) => cb(key, address, state)),

@@ -177,9 +177,10 @@ export interface TileApi {
   /**
    * Starts a finished tile again under the same tile, for every client (`BoxSpaces.restartTile`).
    * `finished`: the terminal (`t7`) that finished here; if another client was first, nothing more
-   * starts. Resolves with why it didn't start (the tile is then as it was), or a null error.
+   * starts. `resume`: its agent goes on with the session that ran there. Resolves with why it
+   * didn't start (the tile is then as it was), or a null error.
    */
-  restart(key: string, finished: string, size: Size): Promise<{ error: string | null }>;
+  restart(key: string, finished: string, size: Size, resume: boolean): Promise<{ error: string | null }>;
   // Each comes with the terminal it is from (`box/t7`): a tile started again is on another one, and
   // what is still on its way from the old one isn't its own any more.
   onData(cb: (key: string, address: string, bytes: Uint8Array) => void): void;

@@ -179,7 +179,7 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   - Escape cancels any drag. A drop is written once, and other clients follow it.
 - **The inspector** (ⓘ, or right-click a spine): the column's id, position, state, width now, minimum and maximum and where each comes from (type a number to set one for every client, ↺ to clear just that one, an empty maximum for none), where it stands in the auto-fold order ("folds 2nd if the window shrinks"), and a reset widths button; then each tile's address, type, size, height share, pin and who started it. Escape or a click outside closes it.
 - **+ tile** (at the bottom of the sidebar, or `Ctrl+B A`) lists what a new tile can be: the space's own agent, the box's other agents, a shell or a viewer. It opens over the place the new column goes, marked by a line. Click a row or press its key; Escape or a click outside closes it.
-- **A finished tile** (its program exited, crashed or was killed, or its terminal is gone from the box) keeps its last screen, with a strip under it to start again in the same tile or close it. An agent whose entry isn't known or isn't listed any more can only be closed.
+- **A finished tile** (its program exited, crashed or was killed, or its terminal is gone from the box) keeps its last screen, with a strip under it to resume the agent's session, start again in the same tile, or close it. Resuming goes on with the session that ran in that tile, also after `/clear`, `/new` or `/resume` in it; when its id isn't known, the agent's own list of sessions opens. The agents don't save a session that was never used: resuming one ends at once with their error, and the strip is back to start a new one. Agents of kind `other` can't be resumed. An agent whose entry isn't known or isn't listed any more can only be closed.
 - **Keys** (`Ctrl+B ?`, or the **?** at the bottom of the sidebar, lists them all):
 
   | Key | Does |
@@ -192,7 +192,7 @@ A space's tiles form a row of **columns**, each 1 to 3 tiles stacked. The column
   | `Ctrl+B t` | pin or unpin the focused tile (its column auto-folds last) |
   | `Ctrl+B x` | close the focused tile |
   | `Ctrl+B R` | in a finished agent tile: start a new session in it |
-  | `Ctrl+B r` | in a finished shell tile: start a new shell in it |
+  | `Ctrl+B r` | in a finished tile: resume its agent's session (claude or pi), or start a new shell |
   | `Ctrl+,` (`Cmd+,` on macOS) | the settings |
 
 - **Settings** (the gear at the bottom of the sidebar, or `Ctrl+,`): this client's terminal floor (columns) and viewer floor (px). A change applies as you type; a value out of range is refused beside the field and the last good one stays. ↺ puts a field back to its default. Escape or a click outside closes it. They are kept in `~/.config/shoji/.settings.json`.
@@ -218,16 +218,17 @@ Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the bo
 |---|---|
 | `name` | Required. Unique on the box, 1–32 letters, digits, `.`, `_`, `-`, and not `shell`. The + tile dialog and sidebar show it, and a space remembers it. |
 | `kind` | Required. `claude`, `pi` or `other`. It sets which status integration applies (claude's hooks and its own status reports, pi's extension, or none). |
-| `command` | Optional argv. It defaults to the kind's program (`claude`, `pi`), and `other` must give one. A word starting `~/` is the box's home. |
+| `command` | Optional argv. It defaults to the kind's program (`claude`, `pi`), and `other` must give one. A word starting `~/` is the box's home. A wrapper must pass its arguments on, since Resume session adds `--resume <id>` or `--session <id>` after them: end a script with `exec claude "$@"`, or write `["sh", "-c", "exec claude --model opus \"$@\"", "claude"]` (the last word is `sh`'s `$0`). |
 | `env` | Optional. These variables are set for that agent's process only, never for shell tiles, and never logged. A value of `~` or one starting `~/` is the box's home. `HC_*` and `HERDR_*` are refused. |
 | `note` | Optional free text, shown in the + tile dialog. |
-| `check` | Optional argv, `claude` entries only: what the account check runs, as `<check> auth status` and `<check> -p /usage`, with the entry's `env`. It defaults to the entry's program (the first word of `command`, else `claude`). Set it when `command` is a wrapper, e.g. `"command": ["sh", "-c", "exec claude --model opus"], "check": ["claude"]`: otherwise the check runs `sh auth status` and the + tile dialog says `account unknown`. |
+| `check` | Optional argv, `claude` entries only: what the account check runs, as `<check> auth status` and `<check> -p /usage`, with the entry's `env`. It defaults to the entry's program (the first word of `command`, else `claude`). Set it when `command` is a wrapper, e.g. `"command": ["sh", "-c", "exec claude --model opus \"$@\"", "claude"], "check": ["claude"]`: otherwise the check runs `sh auth status` and the + tile dialog says `account unknown`. |
 
 - **No file, or no `agents` key:** the box offers `claude` and `pi` if its login shell finds them on PATH. Detection runs once per connection.
 - **A bad file:** invalid JSON or any bad entry puts a warning under the box in the sidebar naming each problem. The box then offers what detection finds, until the file is fixed.
 - `shell` is always offered as well, in the new space form and in the **+ tile** dialog.
 - **Accounts (claude entries):** the + tile dialog shows each claude entry's plan, email, login end and usage, checked on connect, every 10 minutes, and when you open it (see `check` above for wrappers). An agent tile shows a usage badge while a limit is above 80%.
 - **Status hooks for other config dirs:** `scripts/install.sh <box>` installs claude's status hooks into `~/.claude` and into each `CLAUDE_CONFIG_DIR` a claude entry names. It prints the entry names and the number of config dirs (`claude status hooks installed for claude, claude-ultra (2 config dirs)`). Rerun it after adding such an entry.
+- **Reinstall the hooks and the extension on each box** after updating Shoji (`scripts/install.sh <box>`, or `shoji install-local` on the box), and start the agents again: resuming a session needs the ones that report its id. Until then **Resume session** opens the agent's list of sessions.
 - **Status follows `kind`** for every agent tile, also one placed later (an agent's `hc run`, an unplaced terminal added by hand): a terminal whose argv is an entry's start (the program by basename, more arguments allowed after) is an agent tile of that kind, whatever the program is called.
 - Agents start through the box's login shell, as before.
 - A space keeps the entry's name. New agent tiles in it (`Ctrl+B a`) start that same entry. If you remove the entry, the space still opens, but it says "unknown agent <name>" and you pick another one with `Ctrl+B A`.

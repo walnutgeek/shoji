@@ -65,7 +65,7 @@ A marker on a tile (its name on a spine, or its header) or on a space in the sid
 _Avoid_: Notification, alert
 
 **Finished strip**:
-The bar under a terminal tile's last screen once its program has ended, saying how it ended and offering to start again in the same tile or close it.
+The bar under a terminal tile's last screen once its program has ended, saying how it ended and offering to resume its agent's session, start again in the same tile, or close it.
 _Avoid_: Exit banner, restart prompt, overlay
 
 ## Agent communication

@@ -5,6 +5,8 @@ import { finishedStrip, restartKey, type FinishedTile } from "../src/space/finis
 const choices = [
   { name: "claude", kind: "claude" as const, note: null },
   { name: "ultra", kind: "claude" as const, note: null },
+  { name: "pi", kind: "pi" as const, note: null },
+  { name: "aider", kind: "other" as const, note: null },
 ];
 const box = { down: false, choices };
 const exited = (exitCode: number | null, reason = "exited") => ({ state: "finished" as const, reason, exitCode });
@@ -32,8 +34,10 @@ describe("the finished strip", () => {
     for (const status of [exited(0), { state: "missing" as const }]) expect(finishedStrip(agent({ status }), { ...box, down: true })).toBeNull();
   });
 
-  test("an agent tile offers a new session, a shell tile a new shell, and both to close, with their keys", () => {
-    expect(offered(agent())).toEqual(["New session Ctrl+B R", "Close Ctrl+B x"]);
+  test("a claude or pi tile offers to resume its session, or a new one; an agent of another kind only a new one; a shell tile a new shell, and both to close, with their keys", () => {
+    expect(offered(agent())).toEqual(["Resume session Ctrl+B r", "New session Ctrl+B R", "Close Ctrl+B x"]);
+    expect(offered(agent({ agentEntry: "pi" }))).toEqual(["Resume session Ctrl+B r", "New session Ctrl+B R", "Close Ctrl+B x"]);
+    expect(offered(agent({ agentEntry: "aider" }))).toEqual(["New session Ctrl+B R", "Close Ctrl+B x"]);
     expect(offered(shell())).toEqual(["New shell Ctrl+B r", "Close Ctrl+B x"]);
   });
 
@@ -51,13 +55,14 @@ describe("the finished strip", () => {
 });
 
 describe("Ctrl+B r and R in the focused tile", () => {
-  test("R starts a new session in a finished agent tile, r a new shell in a finished shell tile", () => {
-    expect(restartKey("R", agent(), box)).toEqual({ start: true });
-    expect(restartKey("r", shell(), box)).toEqual({ start: true });
+  test("in a finished agent tile r resumes its session and R starts a new one; in a finished shell tile r starts a new shell", () => {
+    expect(restartKey("r", agent(), box)).toEqual({ start: "resume" });
+    expect(restartKey("R", agent(), box)).toEqual({ start: "restart" });
+    expect(restartKey("r", shell(), box)).toEqual({ start: "restart" });
   });
 
-  test("the other one of the two only hints", () => {
-    expect(restartKey("r", agent(), box)).toEqual({ hint: "Ctrl+B R starts a new session here" });
+  test("a key with nothing to start there only hints", () => {
+    expect(restartKey("r", agent({ agentEntry: "aider" }), box)).toEqual({ hint: "Ctrl+B R starts a new session here" });
     expect(restartKey("R", shell(), box)).toEqual({ hint: "Ctrl+B r starts a new shell here" });
   });
 
