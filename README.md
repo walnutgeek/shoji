@@ -21,7 +21,7 @@ Homebrew is coming.
 
 Then:
 
-1. **Open Shoji.** On first run it shows a setup screen: what it will install on this machine (the `shoji` CLI and `show` in `~/.local/bin`, the agent skill for claude and pi, their status hooks, and hc, which runs the terminals), and a button that does it. The screen is still being built ([#36](https://github.com/walnutgeek/shoji/issues/36)). Until it lands, run the `--cli-only` line below on the laptop too.
+1. **Open Shoji.** On first run it shows a setup screen listing what it will install on this machine, one line each: the `shoji` CLI and `show` in `~/.local/bin`, the agent skill for claude and pi, their status hooks, and hc, which runs the terminals. **Set up** runs the app's own `shoji install-local` and shows how each step went. **Skip hooks** leaves claude's and pi's settings alone, but then the agents' status dots don't work. **Not now** closes it, and a note at the top of the sidebar opens it again; the local box can't start until it's done. With no boxes yet, setup then opens the new space form on `local`. After an app upgrade the screen comes back once to update the CLI, and the running gateway is replaced.
 2. **Start a space on `local`**, which is this machine: **+ new space** under it, pick a directory and an agent (claude or pi, whichever is on your PATH). The agent starts in a terminal tile, with a viewer beside it for what it shows you.
 3. **Add an ssh box.** On the box, run:
 
@@ -29,7 +29,7 @@ Then:
    curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only
    ```
 
-   It needs no bun or checkout: it downloads the `shoji` binary, checks it, and runs its [`install-local`](#what-install-local-does). Then **+ box** at the bottom of the sidebar, and give its ssh host name.
+   It needs no bun or checkout: it downloads the `shoji` binary, checks it, and runs its [`install-local`](#what-install-local-does). Then **+ box** at the bottom of the sidebar, and give its ssh host name. A box with no `shoji`, or another release than the app's, gets a note under its name with this line to copy.
 
 ## Use
 
@@ -84,7 +84,7 @@ Each [release](https://github.com/walnutgeek/shoji/releases) also has the client
 | Debian, Ubuntu | `shoji_<ver>_amd64.deb`, `shoji_<ver>_arm64.deb` |
 | Other Linux | `shoji-<ver>-linux-x64.tar.gz`, `shoji-<ver>-linux-arm64.tar.gz` |
 
-All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open of a downloaded `.dmg` or `.zip` until you allow it in System Settings → Privacy & Security (Open Anyway); the install script's copy opens as is, because curl doesn't mark it as downloaded. Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. For now the app still uses `~/.local/bin/shoji` and hc as a checkout does, so install those as above (`--cli-only` does it from the same release).
+All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open of a downloaded `.dmg` or `.zip` until you allow it in System Settings → Privacy & Security (Open Anyway); the install script's copy opens as is, because curl doesn't mark it as downloaded. Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. The app runs `~/.local/bin/shoji` and hc as a checkout does, and its setup screen installs them from the `shoji` it carries, of the same release.
 
 The install script, with no box named, installs one of these for this machine ([Try it](#try-it)):
 
