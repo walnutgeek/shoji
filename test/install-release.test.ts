@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -426,7 +426,8 @@ test("laptop mode on Linux, user namespaces restricted: recommends the .deb or p
   const mm = r.out.match(/^sudo tee (\S+) >\/dev\/null <<'PROFILE'\n([\s\S]*?)\nPROFILE\nsudo apparmor_parser -r \1$/m);
   expect(mm).not.toBeNull();
   expect(mm![1]).toBe(profile);
-  expect(mm![2]).toContain(`profile shoji-tarball "${join(appDir(m.home), "shoji-app")}" flags=(unconfined) {\n  userns,`);
+  // The profile names the real path: on macOS the temp dir is under /var, a link to /private/var.
+  expect(mm![2]).toContain(`profile shoji-tarball "${join(realpathSync(appDir(m.home)), "shoji-app")}" flags=(unconfined) {\n  userns,`);
   expect(r.out).not.toContain("no-sandbox");
   expect(r.out.trimEnd().split("\n").at(-1)).toContain("Open Shoji to finish setting up");
 
