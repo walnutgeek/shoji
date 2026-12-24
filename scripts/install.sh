@@ -84,13 +84,14 @@ put() {
   fi
 }
 
-# Records how the app at $1 was installed, for its update notice: ~/.config/shoji/.install.json,
-# outside the app (a file inside Shoji.app would break its signature). Written only after an
-# install, and like `put`, only when it changes.
+# Records how the app at $1 was installed, for its update notice: .install.json in the client's
+# config dir (~/.config/shoji; $XDG_CONFIG_HOME/shoji or $SHOJI_CONFIG_DIR when set, as the client
+# finds it: client/src/main/client-state.ts's configDir), outside the app (a file inside Shoji.app
+# would break its signature). Written only after an install, and like `put`, only when it changes.
 marker() {
   esc=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
   printf '{"schema":1,"method":"curl","path":"%s","version":"%s"}\n' "$esc" "$version" >"$tmp/install.json"
-  put "$HOME/.config/shoji/.install.json" "$tmp/install.json"
+  put "${SHOJI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/shoji}/.install.json" "$tmp/install.json"
 }
 
 # Puts the unpacked app $1 at $2, beside it first, then by rename: a failure leaves the old one.

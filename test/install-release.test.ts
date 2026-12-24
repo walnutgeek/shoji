@@ -338,6 +338,17 @@ test("laptop mode on Linux, piped into sh: the app in ~/.local/share/shoji/app, 
   expect(readdirSync(join(m.home, ".local", "share", "shoji"))).toEqual(["app"]);
 });
 
+test("laptop mode: the marker goes where the client finds its config dir ($SHOJI_CONFIG_DIR, else $XDG_CONFIG_HOME/shoji)", async () => {
+  const m = linuxHome();
+  const xdg = join(m.home, "xdg-config");
+  expect((await sh(m.home, { args: [], os: "Linux x86_64", env: { ...m.env, XDG_CONFIG_HOME: xdg } })).code).toBe(0);
+  expect(JSON.parse(read(join(xdg, "shoji", ".install.json")))).toMatchObject({ method: "curl", path: appDir(m.home) });
+  expect(existsSync(markerOf(m.home))).toBe(false);
+  const own = join(m.home, "own-config");
+  expect((await sh(m.home, { args: [], os: "Linux x86_64", env: { ...m.env, XDG_CONFIG_HOME: xdg, SHOJI_CONFIG_DIR: own } })).code).toBe(0);
+  expect(JSON.parse(read(join(own, ".install.json")))).toMatchObject({ method: "curl", path: appDir(m.home) });
+});
+
 test("laptop mode on Linux arm64 takes the arm64 tarball, and --version picks the release", async () => {
   const m = linuxHome();
   const r = await linux(m, ["--version", "v0.0.1"], "aarch64");

@@ -2,7 +2,8 @@
 // HTTP server whose /releases/latest redirects to a tag, as GitHub's does). The checkout acts as a
 // packaged app through SHOJI_UPDATE_AS (read only in a checkout), installed one way or another:
 // a newer release shows "vX.Y.Z available" in the sidebar footer, and a click shows the step for
-// that install (the .deb's download, brew's and the curl install's command, the release page);
+// that install (the .deb's download, brew's and the curl install's command, the release page; a
+// curl install into /Applications is known by install.sh's marker in the config dir);
 // the same or an older release shows nothing; a failed check shows nothing and no error; × hides
 // it until a newer one; the setting off makes no request at all, and a plain checkout never asks.
 // Same setup as settings.spec.ts: scratch local hc, stand-in agent, headless, a config dir per client.
@@ -128,20 +129,45 @@ test("brew (Shoji.app with a Caskroom): the command, copied; a prerelease is old
   await expect.poll(() => app!.evaluate(() => (globalThis as { shojiWritten?: string[] }).shojiWritten)).toEqual(["brew upgrade --cask shoji"]);
 });
 
+/** install.sh's marker in the client's config dir, as laptop mode writes it after installing to `path`. */
+function marker(client: string, path: string): void {
+  mkdirSync(configOf(client), { recursive: true });
+  writeFileSync(join(configOf(client), ".install.json"), `${JSON.stringify({ schema: 1, method: "curl", path, version: "v0.1.0" })}\n`);
+}
+
 test("the curl install (under ~/.local/share/shoji): the one-liner", async () => {
   stub = { tag: "v0.2.0", fail: false };
   const home = join(dir, "home");
   await start("-curl", { version: "0.1.0", execPath: join(home, ".local/share/shoji/shoji-0.1.0-linux-x64/shoji-app"), home, ...linux });
   await page.getByTestId("update-open").click();
+  await expect(notice()).toHaveAttribute("data-method", "curl");
   await expect(page.getByTestId("update-command")).toHaveText(LAPTOP_INSTALL);
 });
 
-test("a .dmg dragged to /Applications: the release page", async () => {
+test("the curl install into /Applications (install.sh's marker names the bundle): the one-liner, not the release page", async () => {
+  stub = { tag: "v0.2.0", fail: false };
+  marker("-curl-apps", "/Applications/Shoji.app");
+  await start("-curl-apps", { version: "0.1.0", execPath: "/Applications/Shoji.app/Contents/MacOS/Shoji", ...mac });
+  await page.getByTestId("update-open").click();
+  await expect(notice()).toHaveAttribute("data-method", "curl");
+  await expect(page.getByTestId("update-command")).toHaveText(LAPTOP_INSTALL);
+});
+
+test("a .dmg dragged to /Applications (no marker, or one for another copy): the release page", async () => {
   stub = { tag: "v0.2.0", fail: false };
   await start("-dmg", { version: "0.1.0", execPath: "/Applications/Shoji.app/Contents/MacOS/Shoji", ...mac });
   await page.getByTestId("update-open").click();
+  // The release page is unknown's step too: the method says it was judged a .dmg.
+  await expect(notice()).toHaveAttribute("data-method", "dmg");
   await expect(page.getByTestId("update-link")).toHaveText("Open the release page ↗");
   await expect(page.getByTestId("update-link")).toHaveAttribute("data-url", `${releases}/tag/v0.2.0`);
+  await app!.close();
+
+  // A curl install into ~/Applications left its marker; this copy is the one in /Applications.
+  marker("-dmg", "/Users/u/Applications/Shoji.app");
+  await start("-dmg", { version: "0.1.0", execPath: "/Applications/Shoji.app/Contents/MacOS/Shoji", home: "/Users/u", ...mac });
+  await page.getByTestId("update-open").click();
+  await expect(notice()).toHaveAttribute("data-method", "dmg");
 });
 
 for (const [what, tag] of [

@@ -24,6 +24,30 @@ export function tagFromUrl(url: string): string | null {
 /** How this copy was installed, and so how it is upgraded. */
 export type InstallMethod = "brew" | "deb" | "curl" | "dmg" | "unknown";
 
+/**
+ * What scripts/install.sh (laptop mode) records after it installs the app, outside the app (a
+ * file inside Shoji.app would break its signature): `{"schema":1,"method":"curl","path":…,
+ * "version":…}`, the path being the Shoji.app bundle on macOS, the app's directory on Linux.
+ */
+export interface InstallMarker {
+  method: "curl";
+  path: string;
+}
+
+/** The marker's text read; null for anything that isn't one (no file, garbage, another schema). */
+export function parseInstallMarker(text: string): InstallMarker | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof v !== "object" || v === null) return null;
+  const m = v as Record<string, unknown>;
+  if (m.schema !== 1 || m.method !== "curl" || typeof m.path !== "string" || !/^\/.*[^/]/.test(m.path)) return null;
+  return { method: "curl", path: m.path };
+}
+
 export interface InstallPaths {
   platform: string;
   /** The app's executable (`process.execPath`). */
@@ -33,18 +57,37 @@ export interface InstallPaths {
   dataHome?: string;
   /** Whether brew has a `Caskroom/shoji` (under /opt/homebrew or /usr/local). */
   caskroom: boolean;
+  /** install.sh's marker, if there is one. */
+  marker?: InstallMarker | null;
 }
 
 /** `dir` is `parent` or below it (with `/` paths). */
 const under = (path: string, dir: string) => path.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
 
+/** `path` is `dir` itself or below it. */
+const within = (path: string, dir: string) => {
+  const d = dir.replace(/\/+$/, "");
+  return path === d || under(path, d);
+};
+
+/** The running app's own install: the Shoji.app bundle its executable is in (macOS), else the executable. */
+function appOf(p: InstallPaths): string | null {
+  if (p.platform !== "darwin") return p.execPath;
+  const at = p.execPath.indexOf(".app/");
+  return at < 0 ? null : p.execPath.slice(0, at + 4);
+}
+
 /**
+ * install.sh's marker first: when the path it installed to holds the running app, the curl
+ * install (also into /Applications, where the path rules would say a .dmg). Otherwise the paths:
  * Linux: under /opt or /usr is the .deb (/opt/Shoji); under ~/.local/share/shoji (or
  * $XDG_DATA_HOME/shoji) the curl tarball.
  * macOS: Shoji.app in /Applications or ~/Applications, brew's when a Caskroom/shoji exists; else in
  * ~/Applications the curl install, in /Applications a .dmg dragged there. Anything else: unknown.
  */
 export function installMethod(p: InstallPaths): InstallMethod {
+  const app = appOf(p);
+  if (p.marker && app && (p.platform === "darwin" || p.platform === "linux") && within(app, p.marker.path)) return "curl";
   if (p.platform === "linux") {
     if (under(p.execPath, "/opt") || under(p.execPath, "/usr")) return "deb";
     const data = [`${p.home}/.local/share`, ...(p.dataHome ? [p.dataHome] : [])];
@@ -52,9 +95,8 @@ export function installMethod(p: InstallPaths): InstallMethod {
     return "unknown";
   }
   if (p.platform === "darwin") {
-    const at = p.execPath.indexOf(".app/");
-    if (at < 0) return "unknown";
-    const bundle = p.execPath.slice(0, at + 4);
+    const bundle = app;
+    if (!bundle) return "unknown";
     const system = bundle === "/Applications/Shoji.app";
     const user = bundle === `${p.home}/Applications/Shoji.app`;
     if (!system && !user) return "unknown";

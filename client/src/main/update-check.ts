@@ -13,15 +13,17 @@
 //   SHOJI_UPDATE_AS     JSON, read only in a checkout (e2e; checkout-seam.ts): run as a packaged app would, with
 //                       {"version", "execPath", "platform"?, "arch"?, "home"?, "caskroom"?}
 //
-// Dismissing the notice keeps that version in `<config>/.update.json`, until a newer one.
+// Dismissing the notice keeps that version in `<config>/.update.json`, until a newer one. How this
+// copy was installed is scripts/install.sh's marker, `<config>/.install.json`, when it names this
+// app; else the app's paths.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
 import { RELEASES_URL } from "../shared/links";
-import { installMethod, noticeFor, tagFromUrl, upgradeStep, type UpdateNotice } from "../update/update";
+import { installMethod, noticeFor, tagFromUrl, upgradeStep, type InstallMarker, type UpdateNotice } from "../update/update";
 import { checkoutSeam } from "./checkout-seam";
 import type { SettingsStore } from "./settings";
-import { loadUpdateState, saveUpdateState, type UpdateState } from "./update-state";
+import { loadInstallMarker, loadUpdateState, saveUpdateState, type UpdateState } from "./update-state";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 20_000;
@@ -60,6 +62,8 @@ class UpdateChecker {
   private latest: string | null = null;
   private state: UpdateState;
   private checking: Promise<void> | null = null;
+  /** install.sh's marker, read once: how this copy was installed doesn't change while it runs. */
+  private readonly marker: InstallMarker | null;
 
   constructor(
     private readonly me: Running,
@@ -69,6 +73,7 @@ class UpdateChecker {
     private readonly told: (n: UpdateNotice | null) => void,
   ) {
     this.state = loadUpdateState(base);
+    this.marker = loadInstallMarker(base);
   }
 
   private on(): boolean {
@@ -92,7 +97,7 @@ class UpdateChecker {
     if (!this.on()) return null;
     const version = noticeFor({ current: this.me.version, latest: this.latest, dismissed: this.state.dismissed });
     if (!version) return null;
-    const method = installMethod({ platform: this.me.platform, execPath: this.me.execPath, home: this.me.home, dataHome: process.env.XDG_DATA_HOME, caskroom: this.me.caskroom });
+    const method = installMethod({ platform: this.me.platform, execPath: this.me.execPath, home: this.me.home, dataHome: process.env.XDG_DATA_HOME, caskroom: this.me.caskroom, marker: this.marker });
     return { version, method, step: upgradeStep(method, version, this.me.arch, this.releases) };
   }
 
