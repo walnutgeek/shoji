@@ -4,6 +4,33 @@ A workspace client for a farm of coding agents: humans talk, agents show. See [D
 
 **Current state: build step 1** ([spec](docs/slice-1-spec.md)). Agents push decision cards, diff walkthroughs and pages to a per-box gateway with `show`; you view and answer them in an isolated browser window.
 
+## Try it
+
+Shoji runs on macOS and Linux, x64 and arm64. Install the app one of two ways:
+
+- Download it from [Releases](https://github.com/walnutgeek/shoji/releases): the `.dmg` on macOS, the `.deb` on Debian and Ubuntu, the `.tar.gz` on other Linux ([Packages](#packages)). For now macOS asks you to allow a downloaded app once, in System Settings → Privacy & Security.
+- Or run the install script. It picks the package for this OS and arch, checks it against the release's `SHA256SUMS`, and installs it: `Shoji.app` in `/Applications` on macOS; on Linux, `~/.local/share/shoji/app` with `shoji-app` in `~/.local/bin` and a launcher entry.
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh
+  ```
+
+  `sh -s -- --version v0.1.0` picks a release. The latest skips prereleases. Running it again changes nothing.
+
+Homebrew is coming.
+
+Then:
+
+1. **Open Shoji.** On first run it shows a setup screen: what it will install on this machine (the `shoji` CLI and `show` in `~/.local/bin`, the agent skill for claude and pi, their status hooks, and hc, which runs the terminals), and a button that does it. The screen is still being built ([#36](https://github.com/walnutgeek/shoji/issues/36)). Until it lands, run the `--cli-only` line below on the laptop too.
+2. **Start a space on `local`**, which is this machine: **+ new space** under it, pick a directory and an agent (claude or pi, whichever is on your PATH). The agent starts in a terminal tile, with a viewer beside it for what it shows you.
+3. **Add an ssh box.** On the box, run:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only
+   ```
+
+   It needs no bun or checkout: it downloads the `shoji` binary, checks it, and runs its [`install-local`](#what-install-local-does). Then **+ box** at the bottom of the sidebar, and give its ssh host name.
+
 ## Use
 
 ```sh
@@ -27,111 +54,23 @@ Each step changes only what isn't right yet, so a second run changes nothing and
 
 ### Install from a release
 
-`scripts/install.sh` builds from the checkout by default, which needs bun. `--release` downloads a prebuilt binary from [GitHub Releases](https://github.com/walnutgeek/shoji/releases) instead: it needs only bash, curl and `sha256sum` (or `shasum` on macOS), on the machine you run it from. It refuses a binary that doesn't match the release's `SHA256SUMS`, then runs that binary's `install-local` on the machine, so the kit skill and the hc pin are the tag's. Over ssh it uploads the binary to a temp dir there first, unless that release is already installed.
+`scripts/install.sh <box>` builds from the checkout, which needs bun. `--release` downloads a prebuilt binary from [GitHub Releases](https://github.com/walnutgeek/shoji/releases) instead: it needs only `sh`, curl and `sha256sum` (or `shasum` on macOS), on the machine you run it from. It refuses a binary that doesn't match the release's `SHA256SUMS`, then runs that binary's `install-local` on the machine, so the kit skill and the hc pin are the tag's. Over ssh it uploads the binary to a temp dir there first, unless that release is already installed.
 
 ```sh
 scripts/install.sh <ssh-host|local> --release           # the latest release
 scripts/install.sh <ssh-host|local> --release v0.1.0    # exactly this one
-# without a checkout:
-curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | bash -s -- local --release
+# without a checkout, on the box itself:
+curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only
+curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only --version v0.1.0
 ```
+
+`--cli-only` is `local --release`: it sets up the machine it runs on. The script is POSIX sh, so `| bash` works too, as does the older `| bash -s -- local --release`. With no box and no `--cli-only` it installs the app instead (see [Packages](#packages)).
 
 The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name one to install it. Assets are `shoji-<target>` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64`, plus `SHA256SUMS`, so you can also fetch one by hand and check it with `sha256sum -c --ignore-missing SHA256SUMS`. The darwin binaries are ad-hoc signed.
 
 **Upgrade:** run the same command again. Running it with the release already installed changes nothing. A newer release replaces the binary; a running gateway keeps the old one until the next `show` (or the client's supervisor) sees the new build id and replaces it. `shoji build-id` prints the installed release's tag.
 
 Releases are made by pushing a `v*` tag (`.github/workflows/release.yml`).
-
-### Install with Nix
-
-The flake builds `shoji` from source for the machine it runs on (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`):
-
-```sh
-nix profile install github:walnutgeek/shoji
-```
-
-Or as a flake input, pinned by your own `flake.lock`:
-
-```nix
-inputs.shoji.url = "github:walnutgeek/shoji";
-# then: shoji.packages.${system}.shoji (also .default)
-```
-
-The package holds:
-
-| Path | |
-|---|---|
-| `bin/shoji` | the binary; its build id is the flake revision, so an upgrade replaces the running gateway on the next `show` |
-| `bin/show` | a symlink to `shoji` |
-| `share/shoji/skills/shoji-kit/SKILL.md` | the kit skill |
-| `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
-| `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
-
-The package only puts files in the store. The rest is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so run the package's `bin/shoji install-local`, which copies it there (a link into the store would keep a running supervisor on the old build, see below) and does the rest of [what install-local does](#what-install-local-does).
-
-#### Shoji.app (macOS)
-
-On `aarch64-darwin` and `x86_64-darwin` the flake also builds the client as an app:
-
-```sh
-nix build github:walnutgeek/shoji#shoji-app    # result/Applications/Shoji.app
-```
-
-It is the Electron release the client pins (`client/bun.lock`; `nix/electron.json` holds the hashes) with the client built inside, renamed to Shoji and signed ad hoc: no Apple identity or notarization, which is enough on the machine that built it. It reaches boxes as `bun run dev` does, and for a local box it runs `~/.local/bin/shoji` and hc, so install those too; the home-manager module below does both. On Linux, install the release's `.deb` or `.tar.gz` (see [Packages](#packages)), or run the client from a checkout.
-
-#### home-manager
-
-`homeManagerModules.default` does all of that. With home-manager on its own:
-
-```nix
-{
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.home-manager.url = "github:nix-community/home-manager";
-  inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
-  inputs.shoji.url = "github:walnutgeek/shoji";
-  inputs.shoji.inputs.nixpkgs.follows = "nixpkgs";
-
-  outputs = { nixpkgs, home-manager, shoji, ... }: {
-    homeConfigurations.me = home-manager.lib.homeManagerConfiguration {
-      pkgs = nixpkgs.legacyPackages.x86_64-linux;
-      modules = [
-        shoji.homeManagerModules.default
-        { programs.shoji.enable = true; /* plus home.username etc. */ }
-      ];
-    };
-  };
-}
-```
-
-As a module of nix-darwin or NixOS, with home-manager's own module imported there:
-
-```nix
-home-manager.users.me = {
-  imports = [ shoji.homeManagerModules.default ];
-  programs.shoji.enable = true;
-};
-```
-
-On each activation it:
-
-- links the kit skill into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`, replacing plain copies `install.sh` left there;
-- runs the package's `shoji install-local` ([what install-local does](#what-install-local-does)): it copies the package's `shoji` to `~/.local/bin/shoji` (a copy, not a link; only when that isn't the same build already, renamed over the old one) and links `show` to it, installs the status hooks and the pi extension, and hc at the pinned version. It finds the skill links current and leaves them.
-
-hc stays outside the store, in `~/.local/bin`: install-local leaves it alone when it is already the pinned version (or newer), and upgrades it with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`). On NixOS the downloaded `herdr-core` has to run as is; install-local refuses one that doesn't. A hooks or hc step that fails (offline, or a `settings.json` home-manager made read-only) prints a warning and doesn't fail the switch; only a binary that didn't get into `~/.local/bin` does. A second activation changes nothing.
-
-**Upgrade:** update the `shoji` input and switch. The new binary's build id is the new flake revision. The next `show` sees the running gateway's build id differ and replaces it; so does a running supervisor, because it reruns `~/.local/bin/shoji`, which the copy replaced. (Through a link, the supervisor would rerun its old store path and put the old gateway back.)
-
-On macOS, `programs.shoji.app.enable = true;` installs Shoji.app too: it goes into `home.packages`, and home-manager puts it in `~/Applications/Home Manager Apps`. From `home.stateVersion = "25.11"` home-manager copies apps there (`targets.darwin.copyApps`); older state versions link them into the store (`targets.darwin.linkApps`), and Spotlight doesn't find a linked app. To copy with an older state version:
-
-```nix
-programs.shoji.app.enable = true;
-targets.darwin.copyApps.enable = true;
-targets.darwin.linkApps.enable = false;
-```
-
-The app comes from the same input as the binary, so one update and switch moves both to the same revision. On Linux the option fails the switch.
-
-`programs.shoji.package` and `programs.shoji.app.package` pick other builds. Turning the module off leaves the copied binary, hc and the hooks in place. CI builds a configuration with the module (`nix/hm-check.nix`) but can't activate it; [docs/home-manager-checklist.md](docs/home-manager-checklist.md) is the check by hand on a real machine.
 
 ## Client (step 2)
 
@@ -145,7 +84,16 @@ Each [release](https://github.com/walnutgeek/shoji/releases) also has the client
 | Debian, Ubuntu | `shoji_<ver>_amd64.deb`, `shoji_<ver>_arm64.deb` |
 | Other Linux | `shoji-<ver>-linux-x64.tar.gz`, `shoji-<ver>-linux-arm64.tar.gz` |
 
-All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open until you allow it in System Settings → Privacy & Security (Open Anyway); Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. For now the app still uses `~/.local/bin/shoji` and hc as a checkout does, so install those as above. To build a package yourself: `bun run scripts/package-client.ts` (into `client/dist/`).
+All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open of a downloaded `.dmg` or `.zip` until you allow it in System Settings → Privacy & Security (Open Anyway); the install script's copy opens as is, because curl doesn't mark it as downloaded. Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. For now the app still uses `~/.local/bin/shoji` and hc as a checkout does, so install those as above (`--cli-only` does it from the same release).
+
+The install script, with no box named, installs one of these for this machine ([Try it](#try-it)):
+
+- **macOS:** the `.zip`'s `Shoji.app` into `/Applications`, or `~/Applications` when `/Applications` isn't writable (or `Shoji.app` is there already). A newer release is unpacked beside the old app, then renamed over it.
+- **Linux:** the `.tar.gz` into `~/.local/share/shoji/app` (only `app/`: the rest of `~/.local/share/shoji` is the gateway's), a link `~/.local/bin/shoji-app` to it, `~/.local/share/applications/shoji.desktop` (`StartupWMClass=shoji`) and the icon. A tarball gets no AppArmor profile, so where user namespaces are restricted (Ubuntu 24.04+) it prints the `.deb`'s download link for this arch, or the one-time `sudo` commands for a profile that lets `~/.local/share/shoji/app/shoji-app` sandbox. With the `.deb` installed too, its entry is hidden by this one.
+
+It checks the package against `SHA256SUMS` first: a mismatch installs nothing. It doesn't set up the CLI; the app does. A rerun with the installed release changes nothing and says so; a newer release replaces the app (quit it first). It needs curl, `sha256sum` or `shasum`, and tar or ditto.
+
+To build a package yourself: `bun run scripts/package-client.ts` (into `client/dist/`).
 
 ### From a checkout
 
@@ -158,7 +106,7 @@ bun run dev                    # the boxes you added last time, else hc on this 
 SHOJI_BOX=local,oma bun run dev    # or exactly these boxes (ssh hosts, or local)
 ```
 
-On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away. Its `~/.local/share/applications/shoji.desktop` has the same name as the `.deb`'s, so with both installed the launcher shows one Shoji, the checkout's, until `--remove`.
+On a Linux desktop, `scripts/install-desktop.sh` adds Shoji to the app launcher, with its icon: it runs the client from this checkout (`bun run start`). `--remove` takes it away. Its `~/.local/share/applications/shoji.desktop` has the same name as the `.deb`'s, so with both installed the launcher shows one Shoji, the checkout's, until `--remove`. The install script's Linux app writes that same file: the checkout's entry wins there too. `install-desktop.sh` replaces the script's entry and says so; the script leaves a checkout's entry alone and says how to switch (`install-desktop.sh --remove`, then run the script again).
 
 On Ubuntu 24.04 and later, the client aborts at start with `The SUID sandbox helper binary was found, but is not configured correctly`. Ubuntu denies user namespaces to programs without an AppArmor profile (`kernel.apparmor_restrict_unprivileged_userns = 1`), and Electron's sandbox needs them. When this applies, `install-desktop.sh` prints the commands that install a profile allowing them for this checkout's Electron and for worktrees under the checkout. Run them once, and again after moving the checkout (the script prints them again). `--remove` prints how to take the profile away. Don't use `--no-sandbox` instead, since the client renders what agents send. Don't set the sysctl to `0` either: that turns the protection off for every program.
 
@@ -233,6 +181,97 @@ Each box can list its **agent entries** in `~/.config/shoji/box.json`, on the bo
 - Agents start through the box's login shell, as before.
 - A space keeps the entry's name. New agent tiles in it (`Ctrl+B a`) start that same entry. If you remove the entry, the space still opens, but it says "unknown agent <name>" and you pick another one with `Ctrl+B A`.
 - Spaces that use the names `claude` and `pi` are stored exactly as before. A space of any other entry raises the box's doc to schema 2, as a shell space does. Clients from before ticket 21 then show the spaces but refuse to write the doc.
+
+## Install with Nix
+
+The flake builds `shoji` from source for the machine it runs on (`x86_64-linux`, `aarch64-linux`, `aarch64-darwin`, `x86_64-darwin`):
+
+```sh
+nix profile install github:walnutgeek/shoji
+```
+
+Or as a flake input, pinned by your own `flake.lock`:
+
+```nix
+inputs.shoji.url = "github:walnutgeek/shoji";
+# then: shoji.packages.${system}.shoji (also .default)
+```
+
+The package holds:
+
+| Path | |
+|---|---|
+| `bin/shoji` | the binary; its build id is the flake revision, so an upgrade replaces the running gateway on the next `show` |
+| `bin/show` | a symlink to `shoji` |
+| `share/shoji/skills/shoji-kit/SKILL.md` | the kit skill |
+| `share/shoji/install-hc.sh` | installs hc; with no argument, the pinned version |
+| `share/shoji/hc-version` | that pinned version (`HC_VERSION` in `mise.toml`) |
+
+The package only puts files in the store. The rest is still yours, unless you use the home-manager module below: the client and the gateway supervisor run `~/.local/bin/shoji` and `~/.local/bin/show`, so run the package's `bin/shoji install-local`, which copies it there (a link into the store would keep a running supervisor on the old build, see below) and does the rest of [what install-local does](#what-install-local-does).
+
+### Shoji.app (macOS)
+
+On `aarch64-darwin` and `x86_64-darwin` the flake also builds the client as an app:
+
+```sh
+nix build github:walnutgeek/shoji#shoji-app    # result/Applications/Shoji.app
+```
+
+It is the Electron release the client pins (`client/bun.lock`; `nix/electron.json` holds the hashes) with the client built inside, renamed to Shoji and signed ad hoc: no Apple identity or notarization, which is enough on the machine that built it. It reaches boxes as `bun run dev` does, and for a local box it runs `~/.local/bin/shoji` and hc, so install those too; the home-manager module below does both. On Linux, install the release's `.deb` or `.tar.gz` (see [Packages](#packages)), or run the client from a checkout.
+
+### home-manager
+
+`homeManagerModules.default` does all of that. With home-manager on its own:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.home-manager.url = "github:nix-community/home-manager";
+  inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
+  inputs.shoji.url = "github:walnutgeek/shoji";
+  inputs.shoji.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, home-manager, shoji, ... }: {
+    homeConfigurations.me = home-manager.lib.homeManagerConfiguration {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      modules = [
+        shoji.homeManagerModules.default
+        { programs.shoji.enable = true; /* plus home.username etc. */ }
+      ];
+    };
+  };
+}
+```
+
+As a module of nix-darwin or NixOS, with home-manager's own module imported there:
+
+```nix
+home-manager.users.me = {
+  imports = [ shoji.homeManagerModules.default ];
+  programs.shoji.enable = true;
+};
+```
+
+On each activation it:
+
+- links the kit skill into `~/.claude/skills/shoji-kit/` and `~/.agents/skills/shoji-kit/`, replacing plain copies `install.sh` left there;
+- runs the package's `shoji install-local` ([what install-local does](#what-install-local-does)): it copies the package's `shoji` to `~/.local/bin/shoji` (a copy, not a link; only when that isn't the same build already, renamed over the old one) and links `show` to it, installs the status hooks and the pi extension, and hc at the pinned version. It finds the skill links current and leaves them.
+
+hc stays outside the store, in `~/.local/bin`: install-local leaves it alone when it is already the pinned version (or newer), and upgrades it with `herdr-core update --from` so terminals keep running (on macOS, as the signed `Herdr Core.app`). On NixOS the downloaded `herdr-core` has to run as is; install-local refuses one that doesn't. A hooks or hc step that fails (offline, or a `settings.json` home-manager made read-only) prints a warning and doesn't fail the switch; only a binary that didn't get into `~/.local/bin` does. A second activation changes nothing.
+
+**Upgrade:** update the `shoji` input and switch. The new binary's build id is the new flake revision. The next `show` sees the running gateway's build id differ and replaces it; so does a running supervisor, because it reruns `~/.local/bin/shoji`, which the copy replaced. (Through a link, the supervisor would rerun its old store path and put the old gateway back.)
+
+On macOS, `programs.shoji.app.enable = true;` installs Shoji.app too: it goes into `home.packages`, and home-manager puts it in `~/Applications/Home Manager Apps`. From `home.stateVersion = "25.11"` home-manager copies apps there (`targets.darwin.copyApps`); older state versions link them into the store (`targets.darwin.linkApps`), and Spotlight doesn't find a linked app. To copy with an older state version:
+
+```nix
+programs.shoji.app.enable = true;
+targets.darwin.copyApps.enable = true;
+targets.darwin.linkApps.enable = false;
+```
+
+The app comes from the same input as the binary, so one update and switch moves both to the same revision. On Linux the option fails the switch.
+
+`programs.shoji.package` and `programs.shoji.app.package` pick other builds. Turning the module off leaves the copied binary, hc and the hooks in place. CI builds a configuration with the module (`nix/hm-check.nix`) but can't activate it; [docs/home-manager-checklist.md](docs/home-manager-checklist.md) is the check by hand on a real machine.
 
 ## Develop
 

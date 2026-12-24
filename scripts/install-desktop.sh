@@ -4,6 +4,8 @@
 # Rerun it after moving the checkout. `--remove` takes both away again.
 # Where Ubuntu restricts user namespaces (24.04+), it also prints the AppArmor profile Electron's sandbox needs.
 # With Shoji's .deb installed, this entry takes the place of the package's (same name), and says so.
+# The release app that `install.sh` (laptop mode) puts in ~/.local/share/shoji/app writes this same
+# file: this checkout's entry replaces it, install.sh leaves a checkout's entry alone, and both say so.
 # Usage: scripts/install-desktop.sh [--remove]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,6 +21,9 @@ sizes=(16 32 64 128 256 512)
 if [[ "${1:-}" == --remove ]]; then
   rm -f "$apps/shoji.desktop" "$icons/scalable/apps/shoji.svg"
   for n in "${sizes[@]}"; do rm -f "$icons/${n}x${n}/apps/shoji.png"; done
+  if [[ -x "$data/shoji/app/shoji-app" ]]; then
+    echo "The Shoji release in $data/shoji/app (from install.sh) has no launcher entry now: run install.sh again to put it back."
+  fi
 else
   bun=$(command -v bun) || { echo "bun not found on PATH" >&2; exit 1; }
   # mise's shim, not the versioned path it resolves to, so a bun upgrade doesn't break the entry.
@@ -28,6 +33,10 @@ else
   done
   install -Dm644 client/resources/icon.svg "$icons/scalable/apps/shoji.svg"
   mkdir -p "$apps"
+  # scripts/install.sh's laptop mode (the release's tarball) writes this same file: this one replaces it.
+  if grep -q '^Exec=.*/shoji/app/shoji-app"' "$apps/shoji.desktop" 2>/dev/null; then
+    echo "This replaces the launcher entry of the Shoji release in $data/shoji/app (from install.sh) until --remove."
+  fi
   # StartupWMClass is the window's class (Wayland app id), from package.json's productName.
   cat > "$apps/shoji.desktop" <<EOF
 [Desktop Entry]

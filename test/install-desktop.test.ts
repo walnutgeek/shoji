@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -101,6 +101,21 @@ linux("--remove prints how to remove the profile only when one is installed", ()
   const out = run(repo, b, "--remove");
   const file = join(b.profiles, "shoji-electron");
   expect(out).toContain(`sudo apparmor_parser -R ${file}\nsudo rm ${file}`);
+});
+
+linux("over the release app's entry (install.sh's laptop mode): replaces it, and says how to get it back", () => {
+  const repo = checkout(join(work, "g", "shoji"));
+  const b = box("0");
+  const share = join(b.dir, "share");
+  const app = join(share, "shoji", "app", "shoji-app");
+  mkdirSync(dirname(app), { recursive: true });
+  writeFileSync(app, "#!/bin/sh\n", { mode: 0o755 });
+  mkdirSync(join(share, "applications"), { recursive: true });
+  writeFileSync(join(share, "applications", "shoji.desktop"), `[Desktop Entry]\nExec="${app}"\nStartupWMClass=shoji\n`);
+  expect(run(repo, b)).toContain(`This replaces the launcher entry of the Shoji release in ${join(share, "shoji", "app")}`);
+  expect(readFileSync(join(share, "applications", "shoji.desktop"), "utf8")).toContain("run start");
+  expect(run(repo, b)).not.toContain("release");
+  expect(run(repo, b, "--remove")).toContain("run install.sh again to put it back");
 });
 
 linux("with the .deb installed: says this checkout's entry, of the same name, hides the package's", () => {
