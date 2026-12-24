@@ -12,9 +12,6 @@ import { compareVersions, parseVersion } from "../shared/version";
 /** A release tag (`v0.1.0`, `v0.1.0-rc2`); null for any other build id. */
 const parseTag = (id: string) => parseVersion(id, { requireV: true });
 
-/** What to run on an ssh box to install the CLI there. #35's install.sh; kept in this one place. */
-export const INSTALL_ONE_LINER = "curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only";
-
 /** The same from a machine with a checkout of the repo: the release's binary, pushed over ssh. */
 export function checkoutInstall(box: string): string {
   return `scripts/install.sh ${box} --release`;

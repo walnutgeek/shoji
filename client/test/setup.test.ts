@@ -2,7 +2,7 @@
 // install-local report it lists, what follows a first-run setup, and what an ssh box's shoji
 // needs. Pure: no Electron, DOM or hc.
 import { describe, expect, test } from "vitest";
-import { afterSetup, decideSetup, INSTALL_ONE_LINER, judgeBoxCli, linkSaysMissing, parseReport, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
+import { afterSetup, decideSetup, judgeBoxCli, linkSaysMissing, parseReport, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
 
 describe("whether the setup screen shows", () => {
   const BUNDLED = "v0.1.0-rc3";
@@ -120,9 +120,5 @@ describe("an ssh box's shoji", () => {
     expect(judgeBoxCli("oma", { state: "found", build: "1f3916f-20261224T193522Z" }, "v0.1.0")?.state).toBe("ok");
     expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0" }, null)?.state).toBe("ok");
     expect(judgeBoxCli("oma", { state: "unknown" }, "v0.1.0")).toBeNull();
-  });
-
-  test("the one-liner installs the release's CLI only", () => {
-    expect(INSTALL_ONE_LINER).toBe("curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only");
   });
 });

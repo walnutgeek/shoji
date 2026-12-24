@@ -10,7 +10,7 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { scratchHcEnv } from "../src/runtime/connect";
-import { INSTALL_ONE_LINER } from "../src/setup/setup";
+import { BOX_INSTALL } from "../src/shared/links";
 import { fakeSsh, findHc, pinnedHcVersion, shortTempDir } from "../test/hc";
 import { appHcEnv, launchApp, stopHc } from "./app";
 
@@ -260,11 +260,11 @@ test("+ box with an ssh box without shoji: the one-liner to run there, with a co
     const cli = oma.getByTestId("box-cli");
     await expect(cli).toHaveAttribute("data-state", "missing", { timeout: 30_000 });
     await expect(cli).toContainText("oma has no shoji. Run this there to install it:");
-    await expect(cli.getByTestId("box-cli-command")).toHaveText(INSTALL_ONE_LINER);
+    await expect(cli.getByTestId("box-cli-command")).toHaveText(BOX_INSTALL);
     await expect(cli.getByTestId("box-cli-checkout")).toHaveText("scripts/install.sh oma --release");
     await cli.getByTestId("box-cli-command-copy").click();
     await expect(cli.getByTestId("box-cli-command-copy")).toHaveText("Copied");
-    expect(await app!.evaluate(() => (globalThis as { written?: string[] }).written)).toEqual([INSTALL_ONE_LINER]);
+    expect(await app!.evaluate(() => (globalThis as { written?: string[] }).written)).toEqual([BOX_INSTALL]);
 
     put(join(omaHome, ".local", "bin", "shoji"), fakeShoji("v0.1.0-rc2"));
     await cli.getByTestId("box-cli-check").click();

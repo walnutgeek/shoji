@@ -17,7 +17,8 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
-import { installMethod, noticeFor, RELEASES_URL, tagFromUrl, upgradeStep, type UpdateNotice } from "../update/update";
+import { RELEASES_URL } from "../shared/links";
+import { installMethod, noticeFor, tagFromUrl, upgradeStep, type UpdateNotice } from "../update/update";
 import type { SettingsStore } from "./settings";
 import { loadUpdateState, saveUpdateState, type UpdateState } from "./update-state";
 

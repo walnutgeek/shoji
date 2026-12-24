@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { findHc, shortTempDir } from "../test/hc";
-import { CURL_INSTALL } from "../src/update/update";
+import { LAPTOP_INSTALL } from "../src/shared/links";
 import { appHcEnv, launchApp, stopHc } from "./app";
 
 const hc = findHc();
@@ -133,7 +133,7 @@ test("the curl install (under ~/.local/share/shoji): the one-liner", async () =>
   const home = join(dir, "home");
   await start("-curl", { version: "0.1.0", execPath: join(home, ".local/share/shoji/shoji-0.1.0-linux-x64/shoji-app"), home, ...linux });
   await page.getByTestId("update-open").click();
-  await expect(page.getByTestId("update-command")).toHaveText(CURL_INSTALL);
+  await expect(page.getByTestId("update-command")).toHaveText(LAPTOP_INSTALL);
 });
 
 test("a .dmg dragged to /Applications: the release page", async () => {

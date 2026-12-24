@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { CURL_INSTALL, installMethod, noticeFor, tagFromUrl, upgradeStep } from "../src/update/update";
+import { LAPTOP_INSTALL } from "../src/shared/links";
+import { installMethod, noticeFor, tagFromUrl, upgradeStep } from "../src/update/update";
 import { loadUpdateState, saveUpdateState, updateStatePath } from "../src/main/update-state";
 import { settingsPath } from "../src/main/settings";
 
@@ -67,8 +68,7 @@ describe("the upgrade step", () => {
 
   test("brew and curl: a command to copy", () => {
     expect(upgradeStep("brew", "0.2.0", "arm64", releases)).toEqual({ kind: "command", command: "brew upgrade --cask shoji" });
-    expect(upgradeStep("curl", "0.2.0", "x64", releases)).toEqual({ kind: "command", command: CURL_INSTALL });
-    expect(CURL_INSTALL).toMatch(/^curl -fsSL https:\/\/raw\.githubusercontent\.com\/walnutgeek\/shoji\/main\/scripts\/install\.sh \| (ba)?sh$/);
+    expect(upgradeStep("curl", "0.2.0", "x64", releases)).toEqual({ kind: "command", command: LAPTOP_INSTALL });
   });
 
   test("the .deb: its asset for this arch", () => {

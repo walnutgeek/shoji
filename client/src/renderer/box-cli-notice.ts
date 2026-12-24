@@ -3,7 +3,8 @@
 // machine with a checkout, and Check again. The main process asks the box over its line each time
 // the line comes up (`Box.checkCli`). The app installs nothing over ssh itself.
 import type { BoxApi, BoxCli } from "../shared/api";
-import { checkoutInstall, INSTALL_ONE_LINER } from "../setup/setup";
+import { BOX_INSTALL } from "../shared/links";
+import { checkoutInstall } from "../setup/setup";
 import { el } from "./sidebar";
 
 export class BoxCliNotices {
@@ -66,7 +67,7 @@ export class BoxCliNotices {
       "div",
       { class: "box-notice box-cli", "data-testid": "box-cli", "data-state": cli.state, role: "status" },
       el("span", {}, what),
-      this.command(INSTALL_ONE_LINER, "box-cli-command"),
+      this.command(BOX_INSTALL, "box-cli-command"),
       el("span", {}, "Or, from a machine with a checkout of Shoji:"),
       this.command(checkoutInstall(cli.box), "box-cli-checkout"),
       check,

@@ -6,13 +6,8 @@
 // GitHub's releases/latest skips prereleases, so a prerelease is only ever the version running,
 // never one offered.
 
+import { LAPTOP_INSTALL, RELEASES_URL } from "../shared/links";
 import { compareVersions, parseVersion } from "../shared/version";
-
-/** The curl install's one-liner (scripts/install.sh, laptop mode), here once so a change of shell is one edit. */
-export const CURL_INSTALL = "curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh";
-
-/** The releases page every link is under; `SHOJI_RELEASES_URL` points elsewhere (tests), as for scripts/install.sh. */
-export const RELEASES_URL = "https://github.com/walnutgeek/shoji/releases";
 
 /** The tag `releases/latest` redirected to (its URL's last part, `v…`); null when it landed elsewhere (no release yet). */
 export function tagFromUrl(url: string): string | null {
@@ -79,7 +74,7 @@ export function upgradeStep(method: InstallMethod, version: string, arch: string
   const base = releases.replace(/\/+$/, "");
   const tag = `v${version.replace(/^v/, "")}`;
   if (method === "brew") return { kind: "command", command: "brew upgrade --cask shoji" };
-  if (method === "curl") return { kind: "command", command: CURL_INSTALL };
+  if (method === "curl") return { kind: "command", command: LAPTOP_INSTALL };
   const debArch = DEB_ARCH[arch];
   if (method === "deb" && debArch) return { kind: "link", url: `${base}/download/${tag}/shoji_${tag.slice(1)}_${debArch}.deb`, label: "Download the .deb" };
   return { kind: "link", url: `${base}/tag/${tag}`, label: "Open the release page" };
