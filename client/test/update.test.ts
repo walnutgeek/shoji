@@ -5,48 +5,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { CURL_INSTALL, compareVersions, installMethod, noticeFor, parseVersion, tagFromUrl, upgradeStep } from "../src/update/update";
+import { CURL_INSTALL, installMethod, noticeFor, tagFromUrl, upgradeStep } from "../src/update/update";
 import { loadUpdateState, saveUpdateState, updateStatePath } from "../src/main/update-state";
 import { settingsPath } from "../src/main/settings";
 
-describe("versions", () => {
-  test("parses X.Y.Z with an optional v and prerelease; anything else is null", () => {
-    expect(parseVersion("0.1.0")).toEqual({ core: [0, 1, 0], pre: [] });
-    expect(parseVersion("v1.22.3-rc.2")).toEqual({ core: [1, 22, 3], pre: ["rc", "2"] });
-    for (const bad of ["", "v", "1.2", "1.2.3.4", "01.2.3", "1.2.3-", "latest", "1.2.3+build"]) expect(parseVersion(bad)).toBeNull();
-  });
-
-  const lower = (a: string, b: string) => {
-    expect(compareVersions(a, b)).toBeLessThan(0);
-    expect(compareVersions(b, a)).toBeGreaterThan(0);
-  };
-
-  test("numbers compare as numbers, major before minor before patch", () => {
-    lower("0.1.0", "0.2.0");
-    lower("0.9.0", "0.10.0");
-    lower("0.1.9", "0.2.0");
-    lower("1.9.9", "2.0.0");
-    expect(compareVersions("v0.2.0", "0.2.0")).toBe(0);
-  });
-
-  test("a prerelease is lower than its release, and higher than the release before", () => {
-    lower("0.1.0-rc2", "0.1.0");
-    lower("0.0.9", "0.1.0-rc2");
-  });
-
-  test("prereleases compare by identifier: numbers as numbers, below words; fewer below more", () => {
-    lower("1.0.0-alpha", "1.0.0-alpha.1");
-    lower("1.0.0-alpha.1", "1.0.0-alpha.beta");
-    lower("1.0.0-beta.2", "1.0.0-beta.11");
-    lower("1.0.0-rc1", "1.0.0-rc2");
-    lower("1.0.0-1", "1.0.0-alpha");
-  });
-
-  test("a version that can't be read compares as null", () => {
-    expect(compareVersions("nope", "0.1.0")).toBeNull();
-    expect(compareVersions("0.1.0", "")).toBeNull();
-  });
-
+describe("the latest release", () => {
   test("the tag is the last part of the URL releases/latest lands on; no v tag there is null", () => {
     expect(tagFromUrl("https://github.com/walnutgeek/shoji/releases/tag/v0.2.0")).toBe("v0.2.0");
     expect(tagFromUrl("http://127.0.0.1:4000/releases/tag/v0.2.0/")).toBe("v0.2.0");
@@ -129,6 +92,10 @@ describe("when the notice shows", () => {
     expect(noticeFor({ current: "0.2.0", latest: "0.1.0", dismissed: null })).toBeNull();
     expect(noticeFor({ current: "0.2.0", latest: null, dismissed: null })).toBeNull();
     expect(noticeFor({ current: "0.2.0", latest: "garbage", dismissed: null })).toBeNull();
+    // Versions as shared/version.ts orders them: rc10 after rc2.
+    expect(noticeFor({ current: "0.1.0-rc2", latest: "0.1.0-rc10", dismissed: null })).toBe("0.1.0-rc10");
+    // A build id that isn't a version (a checkout's) is never older.
+    expect(noticeFor({ current: "1f3916f-20261224T193522Z", latest: "0.2.0", dismissed: null })).toBeNull();
   });
 
   test("dismissed, it stays away for that version and any older one, and comes back for a newer one", () => {

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hcVersion } from "../scripts/hc-pin";
-import { compareVersions, hcNewer } from "../src/install-local";
+import { compareHcVersions, hcNewer } from "../src/install-local";
 
 // scripts/install-hc.sh against a fake release service: no network, never the real HOME.
 const SCRIPT = join(import.meta.dir, "..", "scripts", "install-hc.sh");
@@ -149,7 +149,7 @@ test("its newer-than-the-pin compare and wording are install-local's", () => {
     ["0.1.21-rc1", "0.1.21"], ["0.2", "0.1.9"], ["0.1.9", "0.2"]];
   for (const [a, b] of pairs) {
     const newer = Bun.spawnSync(["awk", "-v", `a=${a}`, "-v", `b=${b}`, awk!]).exitCode === 0;
-    expect([a, b, newer]).toEqual([a!, b!, compareVersions(a!, b!) > 0]);
+    expect([a, b, newer]).toEqual([a!, b!, compareHcVersions(a!, b!) > 0]);
   }
   expect(hcNewer("0.1.22", "0.1.21")).toBe("hc 0.1.22 is newer than the pin 0.1.21; left alone");
 });

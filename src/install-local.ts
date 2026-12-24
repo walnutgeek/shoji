@@ -88,8 +88,8 @@ const binDir = (env: NodeJS.ProcessEnv) => join(home(env), ".local", "bin");
 const hcDir = (env: NodeJS.ProcessEnv) => env.HC_INSTALL_DIR || binDir(env);
 const tilde = (p: string, env: NodeJS.ProcessEnv) => (p.startsWith(`${home(env)}/`) ? `~${p.slice(home(env).length)}` : p);
 
-/** Whether a.b.c version `a` is older (-1), the same (0) or newer (1) than `b`. */
-export function compareVersions(a: string, b: string): number {
+/** Whether hc version `a` (a.b.c, as `herdr-core --version` and the pin give it) is older (-1), the same (0) or newer (1) than `b`: hc's numbers only, not a Shoji release tag (client/src/shared/version.ts compares those). */
+export function compareHcVersions(a: string, b: string): number {
   const x = a.split(/[.-]/).map((n) => Number(n) || 0);
   const y = b.split(/[.-]/).map((n) => Number(n) || 0);
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1;
@@ -179,7 +179,7 @@ function hcStep(env: NodeJS.ProcessEnv): Step {
   if (!exists(path)) return { id: "hc", action: "create", path, detail: `download hc ${HC_VERSION} into ${at}` };
   const have = output(path, ["--version"], env).replace(/^hc /, "");
   if (!have) return { id: "hc", action: "update", path, detail: `replace ${at} (it doesn't run) with hc ${HC_VERSION}` };
-  const cmp = compareVersions(have, HC_VERSION);
+  const cmp = compareHcVersions(have, HC_VERSION);
   if (cmp === 0) return { id: "hc", action: "none", path, detail: `hc ${HC_VERSION} is already in ${at}` };
   if (cmp < 0) return { id: "hc", action: "update", path, detail: `upgrade hc ${have} to ${HC_VERSION} in ${at} (herdr-core update --from: terminals keep running)` };
   // hc's saved state only moves forward, so it is never downgraded: left alone, in install-hc.sh's words.

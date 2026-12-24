@@ -2,56 +2,17 @@
 // upgrade step for that, and whether the notice shows. The main process (`main/update-check.ts`)
 // reads the latest release and the paths; the sidebar footer (`renderer/update-notice.ts`) shows it.
 //
-// Versions are semver without build metadata, `v` optional: X.Y.Z, then `-` and a prerelease that
-// is lower than its release (0.1.0-rc2 < 0.1.0). GitHub's releases/latest skips prereleases, so a
-// prerelease is only ever the version running, never one offered.
+// Versions are compared as shared/version.ts does, `v` optional (app.getVersion() has none).
+// GitHub's releases/latest skips prereleases, so a prerelease is only ever the version running,
+// never one offered.
+
+import { compareVersions, parseVersion } from "../shared/version";
 
 /** The curl install's one-liner (scripts/install.sh, laptop mode), here once so a change of shell is one edit. */
 export const CURL_INSTALL = "curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh";
 
 /** The releases page every link is under; `SHOJI_RELEASES_URL` points elsewhere (tests), as for scripts/install.sh. */
 export const RELEASES_URL = "https://github.com/walnutgeek/shoji/releases";
-
-export interface Version {
-  core: [number, number, number];
-  pre: string[];
-}
-
-const NUM = "(0|[1-9]\\d*)";
-const IDENT = "[0-9A-Za-z-]+";
-const VERSION = new RegExp(`^v?${NUM}\\.${NUM}\\.${NUM}(?:-(${IDENT}(?:\\.${IDENT})*))?$`);
-
-/** `v1.2.3-rc.1` read; null when it isn't a version. */
-export function parseVersion(s: string): Version | null {
-  const m = VERSION.exec(s);
-  if (!m) return null;
-  return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : [] };
-}
-
-const isNum = (id: string) => /^\d+$/.test(id);
-
-function comparePre(a: string[], b: string[]): number {
-  // No prerelease is higher than any.
-  if (a.length === 0 || b.length === 0) return b.length - a.length;
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    const x = a[i]!;
-    const y = b[i]!;
-    if (x === y) continue;
-    if (isNum(x) && isNum(y)) return Number(x) - Number(y);
-    if (isNum(x) !== isNum(y)) return isNum(x) ? -1 : 1;
-    return x < y ? -1 : 1;
-  }
-  return a.length - b.length;
-}
-
-/** Below zero when `a` is older than `b`, zero when the same, above when newer; null when either isn't a version. */
-export function compareVersions(a: string, b: string): number | null {
-  const x = parseVersion(a);
-  const y = parseVersion(b);
-  if (!x || !y) return null;
-  for (let i = 0; i < 3; i++) if (x.core[i] !== y.core[i]) return x.core[i]! - y.core[i]!;
-  return comparePre(x.pre, y.pre);
-}
 
 /** The tag `releases/latest` redirected to (its URL's last part, `v…`); null when it landed elsewhere (no release yet). */
 export function tagFromUrl(url: string): string | null {
@@ -130,10 +91,12 @@ export function upgradeStep(method: InstallMethod, version: string, arch: string
  */
 export function noticeFor(s: { current: string; latest: string | null; dismissed: string | null }): string | null {
   if (!s.latest) return null;
-  const newer = compareVersions(s.latest, s.current);
-  if (newer === null || newer <= 0) return null;
-  const past = s.dismissed ? compareVersions(s.latest, s.dismissed) : null;
-  if (past !== null && past <= 0) return null;
+  const latest = parseVersion(s.latest);
+  const current = parseVersion(s.current);
+  if (!latest || !current || compareVersions(latest, current) <= 0) return null;
+  // A dismissed version that can't be read dismisses nothing.
+  const dismissed = s.dismissed ? parseVersion(s.dismissed) : null;
+  if (dismissed && compareVersions(latest, dismissed) <= 0) return null;
   return s.latest.replace(/^v/, "");
 }
 

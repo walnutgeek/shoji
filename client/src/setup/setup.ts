@@ -4,10 +4,13 @@
 // repo root), listing what it would change from its `--dry-run --json` report. An ssh box gets no
 // screen: when its shoji is missing or of another release, the sidebar shows what to run there.
 //
-// "Older" compares release tags (`v` + semver) as semver does, a prerelease below its release,
-// except that a prerelease word with a number in it is in natural order (rc2 before rc10). A build
-// id that isn't a release tag (a checkout's `1f3916f-20261224T193522Z`, `dev`) is someone's own
-// build: it is never called older or newer.
+// "Older" compares release tags (`v` + semver) as shared/version.ts does. A build id that isn't a
+// release tag (a checkout's `1f3916f-20261224T193522Z`, `dev`) is someone's own build: it is never
+// called older or newer.
+import { compareVersions, parseVersion } from "../shared/version";
+
+/** A release tag (`v0.1.0`, `v0.1.0-rc2`); null for any other build id. */
+const parseTag = (id: string) => parseVersion(id, { requireV: true });
 
 /** What to run on an ssh box to install the CLI there. #35's install.sh; kept in this one place. */
 export const INSTALL_ONE_LINER = "curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh -s -- --cli-only";
@@ -15,57 +18,6 @@ export const INSTALL_ONE_LINER = "curl -fsSL https://raw.githubusercontent.com/w
 /** The same from a machine with a checkout of the repo: the release's binary, pushed over ssh. */
 export function checkoutInstall(box: string): string {
   return `scripts/install.sh ${box} --release`;
-}
-
-export interface Tag {
-  major: number;
-  minor: number;
-  patch: number;
-  /** The prerelease's dot-separated identifiers; none for a release. */
-  pre: string[];
-}
-
-const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
-
-/** A release tag (`v0.1.0`, `v0.1.0-rc2`), or null for any other build id. */
-export function parseTag(id: string): Tag | null {
-  const m = TAG.exec(id);
-  if (!m) return null;
-  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre: m[4] ? m[4].split(".") : [] };
-}
-
-const sign = (n: number) => (n < 0 ? -1 : n > 0 ? 1 : 0);
-const numeric = (s: string) => /^\d+$/.test(s);
-
-/** Runs of digits by value, other runs as text: `rc2` < `rc10`. */
-function natural(a: string, b: string): number {
-  const ra = a.match(/\d+|\D+/g) ?? [];
-  const rb = b.match(/\d+|\D+/g) ?? [];
-  for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
-    const x = ra[i]!;
-    const y = rb[i]!;
-    if (x === y) continue;
-    if (numeric(x) && numeric(y)) return sign(Number(x) - Number(y));
-    return x < y ? -1 : 1;
-  }
-  return sign(ra.length - rb.length);
-}
-
-function preIdentifier(a: string, b: string): number {
-  if (numeric(a) && numeric(b)) return sign(Number(a) - Number(b));
-  if (numeric(a) !== numeric(b)) return numeric(a) ? -1 : 1;
-  return natural(a, b);
-}
-
-/** -1, 0 or 1 as `a` is older than, the same as, or newer than `b`. */
-export function compareTags(a: Tag, b: Tag): number {
-  for (const k of ["major", "minor", "patch"] as const) if (a[k] !== b[k]) return sign(a[k] - b[k]);
-  if (a.pre.length === 0 || b.pre.length === 0) return sign(b.pre.length - a.pre.length);
-  for (let i = 0; i < Math.min(a.pre.length, b.pre.length); i++) {
-    const c = preIdentifier(a.pre[i]!, b.pre[i]!);
-    if (c) return c;
-  }
-  return sign(a.pre.length - b.pre.length);
 }
 
 /** `~/.local/bin/shoji` as found: not there, or there with the build id it gave (null: it gave none). */
@@ -92,7 +44,7 @@ export function decideSetup(installed: InstalledCli, bundled: string | null): Se
   const have = parseTag(installed.build);
   const ours = parseTag(bundled);
   if (!have || !ours) return { kind: "none" };
-  const c = compareTags(have, ours);
+  const c = compareVersions(have, ours);
   if (c < 0) return { kind: "upgrade", installed: installed.build, bundled };
   if (c > 0) return { kind: "app-older", installed: installed.build, bundled };
   return { kind: "none" };

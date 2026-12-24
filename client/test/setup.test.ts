@@ -2,40 +2,7 @@
 // install-local report it lists, what follows a first-run setup, and what an ssh box's shoji
 // needs. Pure: no Electron, DOM or hc.
 import { describe, expect, test } from "vitest";
-import { afterSetup, compareTags, decideSetup, INSTALL_ONE_LINER, judgeBoxCli, linkSaysMissing, parseReport, parseTag, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
-
-const older = (a: string, b: string) => compareTags(parseTag(a)!, parseTag(b)!) < 0;
-
-describe("release tags", () => {
-  test("a release tag is v + semver; anything else (a dev build id, a bare version) is none", () => {
-    expect(parseTag("v0.1.0")).toEqual({ major: 0, minor: 1, patch: 0, pre: [] });
-    expect(parseTag("v1.22.3-rc.2")).toEqual({ major: 1, minor: 22, patch: 3, pre: ["rc", "2"] });
-    expect(parseTag("v0.1.0-rc2")).toEqual({ major: 0, minor: 1, patch: 0, pre: ["rc2"] });
-    for (const id of ["1f3916f-20261224T193522Z", "1f3916f-dirty-20261224T193522Z", "dev", "0.1.0", "v0.1", "v0.1.0-", "v0.1.0-rc..1", " v0.1.0", ""]) expect(parseTag(id)).toBeNull();
-  });
-
-  test("ordered as semver: by major, minor, patch; a prerelease is lower than its release", () => {
-    expect(older("v0.1.0", "v0.1.1")).toBe(true);
-    expect(older("v0.1.9", "v0.2.0")).toBe(true);
-    expect(older("v0.9.0", "v0.10.0")).toBe(true);
-    expect(older("v0.10.0", "v1.0.0")).toBe(true);
-    expect(older("v0.1.0-rc2", "v0.1.0")).toBe(true);
-    expect(older("v0.1.0", "v0.1.0-rc2")).toBe(false);
-    expect(older("v0.1.0", "v0.1.1-rc1")).toBe(true);
-    expect(compareTags(parseTag("v0.1.0-rc2")!, parseTag("v0.1.0-rc2")!)).toBe(0);
-  });
-
-  test("prereleases: numbers by value, below words; words in natural order, so rc10 is after rc2", () => {
-    expect(older("v0.1.0-rc1", "v0.1.0-rc2")).toBe(true);
-    expect(older("v0.1.0-rc2", "v0.1.0-rc10")).toBe(true);
-    expect(older("v0.1.0-rc.2", "v0.1.0-rc.10")).toBe(true);
-    expect(older("v0.1.0-alpha", "v0.1.0-beta")).toBe(true);
-    expect(older("v0.1.0-beta", "v0.1.0-rc1")).toBe(true);
-    expect(older("v0.1.0-1", "v0.1.0-alpha")).toBe(true);
-    // More identifiers, the rest equal: higher.
-    expect(older("v0.1.0-rc", "v0.1.0-rc.1")).toBe(true);
-  });
-});
+import { afterSetup, decideSetup, INSTALL_ONE_LINER, judgeBoxCli, linkSaysMissing, parseReport, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
 
 describe("whether the setup screen shows", () => {
   const BUNDLED = "v0.1.0-rc3";
@@ -50,6 +17,7 @@ describe("whether the setup screen shows", () => {
   });
 
   test("an older release installed: the upgrade screen, from that release", () => {
+    expect(decideSetup({ state: "present", build: "v0.1.0-rc2" }, "v0.1.0-rc10")).toEqual({ kind: "upgrade", installed: "v0.1.0-rc2", bundled: "v0.1.0-rc10" });
     expect(decideSetup({ state: "present", build: "v0.1.0-rc2" }, BUNDLED)).toEqual({ kind: "upgrade", installed: "v0.1.0-rc2", bundled: BUNDLED });
     expect(decideSetup({ state: "present", build: "v0.1.0-rc3" }, "v0.1.0")).toEqual({ kind: "upgrade", installed: "v0.1.0-rc3", bundled: "v0.1.0" });
   });
