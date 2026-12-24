@@ -20,6 +20,8 @@
 //   SHOJI_GATEWAY_LOCAL_PORT  the local end of the first ssh box's forward (default: a free port;
 //                             every other ssh box gets a free port)
 //   SHOJI_SPACE_VIEWER  "off": a new space opens its agent tile only, no viewer tile (tests)
+//   SHOJI_BUNDLED_SHOJI  read only in a checkout (e2e): a `shoji` to treat as the packaged app's own, so the setup
+//                        screen (ticket 36, setup.ts) can be tried from a checkout
 //   SHOJI_RELEASES_URL, SHOJI_UPDATE_AS  the update check's releases page, and in a checkout a
 //                       packaged app to act as (tests; see update-check.ts)
 import { execFileSync } from "node:child_process";
@@ -36,7 +38,10 @@ import type { KindPrograms } from "../space/agents";
 import { BoxAgents } from "../space/box-agents";
 import { AccountChecks } from "../space/account-checks";
 import { BoxSpaces, type AgentTileOpts, type TileOpts } from "../space/spaces";
-import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway } from "../space/gateway";
+import { DEFAULT_GATEWAY_PORT, gatewayArgv, keepGateway, restartGateway } from "../space/gateway";
+import { probeBoxCli } from "../space/box-cli";
+import { afterSetup, judgeBoxCli, linkSaysMissing, type BoxCli, type SetupReport } from "../setup/setup";
+import { LocalSetup } from "./setup";
 import { watchFeed } from "../space/feed";
 import { addBox, isLocal, knownSpaces, parentDir, parseBoxList, refKey, removeBox, splitRef, startingBoxes, type ClientPrefs } from "../space/box-set";
 import type { BoxLink, BoxList, BoxState, PutResult } from "../shared/api";
@@ -70,6 +75,8 @@ const windowKeeper = new WindowKeeper(configBase);
 let localUsed = false;
 /** The ssh box that gets SHOJI_GATEWAY_LOCAL_PORT (the first one made). */
 let fixedPortTaken = false;
+/** This machine's shoji against the packaged app's own (ticket 36). */
+const localSetup = new LocalSetup(app.isPackaged);
 
 function savePrefsNow(): void {
   try {
@@ -94,6 +101,8 @@ class Box {
   private accounts: AccountChecks | null = null;
   /** Whether its gateway feed is being read now (for the e2e tests). */
   feedUp = false;
+  /** An ssh box's shoji, as last asked (ticket 36); null for a local box, and until asked. */
+  cli: BoxCli | null = null;
   closed = false;
 
   constructor(readonly name: string) {
@@ -130,6 +139,11 @@ class Box {
         if (!this.closed) broadcast("box:link", linkOf(this.name, rt));
       });
       if (gatewaySupervisor) keepGateway(rt, { argv: gatewaySupervisor, onError: (e) => console.error(`cannot start the gateway terminal on ${this.name}:`, e) });
+      // Whether an ssh box has the shoji its gateway runs: asked each time its line comes up.
+      if (!isLocal(this.name)) {
+        void this.checkCli(rt);
+        rt.onLink(() => void this.checkCli(rt));
+      }
       // What agents show there, for spaces whose viewer is folded or closed here (ticket 22).
       if (rt.gatewayPort) {
         this.stopFeed = watchFeed(rt.gatewayPort, (shown) => {
@@ -139,6 +153,38 @@ class Box {
       return rt;
     });
     return this.rtP;
+  }
+
+  /**
+   * Asks an ssh box which shoji it has, over its line; one whose line can't even start hc there
+   * has none. Told to every window when the answer changes. Null for a local box.
+   */
+  async checkCli(given?: BoxRuntime): Promise<BoxCli | null> {
+    if (isLocal(this.name)) return null;
+    const rt = given ?? (await this.runtime());
+    const expected = await localSetup.bundledBuild();
+    let cli: BoxCli | null = this.cli;
+    if (rt.link === "connected") cli = judgeBoxCli(this.name, await probeBoxCli(rt), expected);
+    else if (linkSaysMissing(rt.linkProblem)) cli = judgeBoxCli(this.name, { state: "missing" }, expected);
+    if (!this.closed && JSON.stringify(cli) !== JSON.stringify(this.cli)) {
+      this.cli = cli;
+      broadcast("box:cli", this.name, cli);
+    }
+    return this.cli;
+  }
+
+  /**
+   * This machine was just set up (a local box): a line waiting for hc to appear tries again now,
+   * and with another shoji binary installed, the gateway terminal is started again, so its
+   * supervisor (of the old build) makes way for one of the new build, which replaces the gateway.
+   */
+  async setUp(report: SetupReport): Promise<void> {
+    if (!this.rtP) return;
+    const rt = await this.rtP;
+    if (rt.link !== "connected") return rt.retryNow();
+    const binary = report.steps.find((s) => s.id === "binary");
+    if (!gatewaySupervisor || !binary || binary.error || (binary.action !== "create" && binary.action !== "update")) return;
+    await restartGateway(rt, gatewaySupervisor).catch((e) => console.error(`cannot restart the gateway terminal on ${this.name}:`, e));
   }
 
   /** The box's agent entries (its box.json, else what its login shell finds), made with the line. */
@@ -414,6 +460,31 @@ ipcMain.on("boxes:collapse", (_e, name: string, collapsed: boolean) => {
 ipcMain.handle("window:last-space", () => windowKeeper.lastSpace);
 ipcMain.on("window:set-last-space", (_e, key: string | null) => windowKeeper.setLastSpace(key));
 ipcMain.handle("box:link",async (_e, box: string) => linkOf(box, await boxOf(box).runtime()));
+ipcMain.handle("box:cli", (_e, box: string) => boxes.get(box)?.cli ?? null);
+ipcMain.handle("box:check-cli", (_e, box: string) => boxes.get(box)?.checkCli() ?? null);
+
+// --- Setting up this machine (ticket 36): the packaged app's own shoji install-local --------------
+
+ipcMain.handle("setup:need", () => localSetup.need());
+ipcMain.handle("setup:plan", () => localSetup.plan());
+ipcMain.handle("setup:run", async (_e, skipHooks: boolean) => {
+  const before = await localSetup.need();
+  const out = await localSetup.apply(skipHooks === true);
+  const need = await localSetup.need();
+  broadcast("setup:need", need);
+  let openForm: string | null = null;
+  if (out.report?.ok) {
+    await boxes.get("local")?.setUp(out.report);
+    // A first run on a client with no boxes: local, and its new space form.
+    const next = afterSetup({ kind: before.kind, ok: true, remembered: prefs.boxes, override: boxOverride, current: [...boxes.keys()] });
+    if (next.boxes) {
+      for (const b of next.boxes) if (!boxes.has(b)) boxes.set(b, new Box(b));
+      listChanged();
+    }
+    openForm = next.openForm;
+  }
+  return { ...out, need, openForm };
+});
 
 // --- Viewer tiles --------------------------------------------------------------------------------
 

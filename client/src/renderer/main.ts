@@ -51,6 +51,8 @@ import { AgentMissing, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector } from "./inspector";
 import { TileDialog } from "./tile-dialog";
 import { SettingsDialog } from "./settings-dialog";
+import { SetupScreen } from "./setup-screen";
+import { BoxCliNotices } from "./box-cli-notice";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
 import { FinishedStripUi } from "./finished-strip";
@@ -376,6 +378,11 @@ function render(): void {
   renderBanner();
   const numbers = new Map(visibleSpaces(boxes).slice(0, 9).map((k, i) => [k, i + 1] as const));
   sidebar.render({ boxes, shown: shownSpace, numbers, lastDir: boxList.lastDir, lastAgent: boxList.lastAgent });
+  boxCliNotices.render(boxList.boxes);
+  if (formAfterSetup && boxList.boxes.includes(formAfterSetup)) {
+    sidebar.openForm(formAfterSetup);
+    if (sidebar.formOpen(formAfterSetup)) formAfterSetup = null;
+  }
 }
 
 /**
@@ -1507,6 +1514,25 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
   report,
 });
 
+// --- Setting up this machine (ticket 36) and ssh boxes without shoji -----------------------------
+
+/** After a first-run setup on a client with no boxes: the box whose new space form opens once listed. */
+let formAfterSetup: string | null = null;
+const setupScreen = new SetupScreen(window.shoji.setup, document.getElementById("sidebar")!, {
+  opened() {
+    if (!help.hidden) closeHelp();
+    settingsDialog.close();
+    keyboardToPage();
+  },
+  closed: () => keyboardToFocusedTile(),
+  openForm(box) {
+    formAfterSetup = box;
+    render();
+  },
+  report,
+});
+void setupScreen.start();
+const boxCliNotices = new BoxCliNotices(boxApi, (text) => window.shoji.clipboard.write(text), (box) => sidebar.slot(box));
 // The update notice (ticket 37), above the sidebar footer's line.
 new UpdateNoticeUi(document.getElementById("update")!, window.shoji.update, window.shoji.clipboard);
 

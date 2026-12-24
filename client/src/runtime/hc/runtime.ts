@@ -103,6 +103,10 @@ export class HcBoxRuntime implements BoxRuntime {
     return this.line.state === "reconnecting" ? this.line.problem : null;
   }
 
+  retryNow(): void {
+    this.line.retryNow();
+  }
+
   onLink(cb: (state: LinkState) => void): () => void {
     return this.line.onState(cb);
   }

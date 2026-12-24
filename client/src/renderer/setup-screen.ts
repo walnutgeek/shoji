@@ -1,0 +1,235 @@
+// The setup screen (ticket 36): the packaged app setting up this machine with its own `shoji
+// install-local`. It opens by itself at start when ~/.local/bin/shoji is missing (first run) or an
+// older release (upgrade): a modal like the settings, listing each change install-local's dry run
+// would make (what is written where, and its notes), with Set up, Skip hooks and Not now. Set up
+// shows each step's outcome, errors too. Not now (or Escape) closes it, and a notice at the top of
+// the sidebar says the local box needs it, with a button that opens it again. A newer release
+// installed than the app's own shows no screen, only a hint there to update the app. Run from a
+// checkout, the app has no shoji of its own and none of this shows.
+import type { SetupApi, SetupNeed, SetupOutcome, SetupReport } from "../shared/api";
+import { STEP_NAMES, stepVerb } from "../setup/setup";
+import { onEscape } from "./overlay";
+import { popup } from "./popups";
+import { el } from "./sidebar";
+
+export interface SetupScreenHooks {
+  /** It opened: the keyboard comes to this page. */
+  opened(): void;
+  /** It closed: the keyboard goes back to the tiles. */
+  closed(): void;
+  /** A first-run setup on a client with no boxes finished: open this box's new space form. */
+  openForm(box: string): void;
+  report(e: Error): void;
+}
+
+const SKIP_HOOKS_NOTE = "Skip hooks leaves claude's and pi's settings as they are; the agents' status dots won't work then.";
+
+export class SetupScreen {
+  readonly el: HTMLElement;
+  readonly notice: HTMLElement;
+  private need: SetupNeed = { kind: "none" };
+  private shown = false;
+  private running = false;
+  /** The hint that the app is older, dismissed for this run. */
+  private hintDismissed = false;
+  /** After a successful first run: the box whose new space form opens when this closes. */
+  private formAfter: string | null = null;
+  /** Each show; a plan that comes back after the screen closed (or opened again) is dropped. */
+  private showing = 0;
+
+  /** `sidebar`: the notice goes at its top. */
+  constructor(
+    private readonly api: SetupApi,
+    sidebar: HTMLElement,
+    private readonly hooks: SetupScreenHooks,
+  ) {
+    this.el = el("div", { class: "setup", "data-testid": "setup", role: "dialog", "aria-label": "Set up Shoji" });
+    this.el.hidden = true;
+    document.body.append(this.el);
+    this.notice = el("div", { class: "setup-notice", "data-testid": "setup-notice", role: "status" });
+    this.notice.hidden = true;
+    sidebar.prepend(this.notice);
+    onEscape(() => this.close(), { when: () => this.shown && !this.running });
+    api.onNeed((need) => this.take(need));
+  }
+
+  get open(): boolean {
+    return this.shown;
+  }
+
+  /** At start: what this machine needs; the screen opens by itself when it needs setting up. */
+  async start(): Promise<void> {
+    let need: SetupNeed;
+    try {
+      need = await this.api.need();
+    } catch (e) {
+      return this.hooks.report(e as Error);
+    }
+    this.take(need);
+    if (needsScreen(need)) this.show();
+  }
+
+  private take(need: SetupNeed): void {
+    this.need = need;
+    this.renderNotice();
+  }
+
+  /** Opens it on install-local's dry run, read anew. */
+  show(): void {
+    if (this.shown || !needsScreen(this.need)) return;
+    this.shown = true;
+    this.formAfter = null;
+    const n = ++this.showing;
+    this.hooks.opened();
+    this.el.replaceChildren(this.heading(), el("p", { "data-testid": "setup-progress" }, "Looking at what is there…"));
+    this.el.hidden = false;
+    popup(this.el, true);
+    this.renderNotice();
+    void this.api.plan().then(
+      (plan) => {
+        if (this.showing === n && this.shown) this.drawPlan(plan);
+      },
+      (e: Error) => {
+        if (this.showing === n && this.shown) this.drawPlan({ report: null, error: e.message });
+      },
+    );
+  }
+
+  close(): void {
+    if (!this.shown || this.running) return;
+    this.shown = false;
+    this.showing++;
+    this.el.hidden = true;
+    this.el.replaceChildren();
+    popup(this.el, false);
+    this.renderNotice();
+    this.hooks.closed();
+    const box = this.formAfter;
+    this.formAfter = null;
+    if (box) this.hooks.openForm(box);
+  }
+
+  private heading(): HTMLElement {
+    return el("h2", {}, this.need.kind === "upgrade" ? "Update Shoji on this machine" : "Set up Shoji on this machine");
+  }
+
+  private intro(): string {
+    const n = this.need;
+    if (n.kind === "upgrade") return `This app is Shoji ${n.bundled}; this machine has ${n.installed ? `shoji ${n.installed}` : "a shoji that gives no build id"}. Updating makes these changes:`;
+    return "The local box runs shoji and hc on this machine, and neither is set up yet. Setting up makes these changes:";
+  }
+
+  private drawPlan(plan: SetupOutcome): void {
+    const run = button("Set up", "setup-run", () => void this.run(false));
+    run.classList.add("primary");
+    const skip = button("Skip hooks", "setup-skip-hooks", () => void this.run(true));
+    skip.title = SKIP_HOOKS_NOTE;
+    const later = button("Not now", "setup-not-now", () => this.close());
+    this.el.replaceChildren(
+      this.heading(),
+      el("p", {}, this.intro()),
+      ...reportParts(plan, true),
+      el("div", { class: "actions" }, run, skip, later),
+      el("p", { class: "aside" }, SKIP_HOOKS_NOTE),
+      el("p", { class: "aside" }, "Not now leaves the local box unusable until you set up, from the note in the sidebar. Esc: not now."),
+    );
+    run.focus();
+  }
+
+  private async run(skipHooks: boolean): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    for (const b of this.el.querySelectorAll("button")) b.disabled = true;
+    this.el.querySelector(".actions")!.after(el("p", { "data-testid": "setup-progress" }, skipHooks ? "Setting up, without the hooks…" : "Setting up…"));
+    let out: Awaited<ReturnType<SetupApi["run"]>>;
+    try {
+      out = await this.api.run(skipHooks);
+    } catch (e) {
+      out = { report: null, error: (e as Error).message, need: this.need, openForm: null };
+    }
+    this.running = false;
+    this.take(out.need);
+    if (!this.shown) return;
+    const ok = out.report?.ok === true;
+    this.formAfter = ok ? out.openForm : null;
+    const parts: HTMLElement[] = [el("h2", {}, ok ? "Shoji is set up" : "Setup didn't finish"), ...reportParts(out, false)];
+    if (ok && skipHooks) parts.push(el("p", { class: "aside", "data-testid": "setup-hooks-skipped" }, "Hooks skipped: the agents' status dots won't work. To add them later, run shoji install-local in a terminal."));
+    if (ok) {
+      const done = button(this.formAfter ? "Done: new space" : "Done", "setup-done", () => this.close());
+      done.classList.add("primary");
+      parts.push(el("div", { class: "actions" }, done));
+      this.el.replaceChildren(...parts);
+      done.focus();
+    } else {
+      const again = button("Try again", "setup-retry", () => {
+        this.close();
+        this.show();
+      });
+      parts.push(el("div", { class: "actions" }, again, button("Close", "setup-close", () => this.close())));
+      this.el.replaceChildren(...parts);
+      again.focus();
+    }
+  }
+
+  private renderNotice(): void {
+    const n = this.need;
+    if (n.kind === "app-older" && !this.hintDismissed) {
+      const x = button("×", "setup-hint-dismiss", () => {
+        this.hintDismissed = true;
+        this.renderNotice();
+      });
+      x.classList.add("dismiss");
+      x.title = "Dismiss";
+      this.notice.dataset.kind = "app-older";
+      this.notice.replaceChildren(el("span", {}, `This app (Shoji ${n.bundled}) is older than the shoji installed here (${n.installed}): update the app.`), x);
+      this.notice.hidden = false;
+      return;
+    }
+    if (needsScreen(n) && !this.shown) {
+      this.notice.dataset.kind = n.kind;
+      const text = n.kind === "upgrade" ? `Shoji ${n.bundled} is ready to update this machine${n.installed ? ` (it has ${n.installed})` : ""}.` : "Shoji isn't set up on this machine, so the local box can't start.";
+      this.notice.replaceChildren(el("span", {}, text), button(n.kind === "upgrade" ? "Update…" : "Set up…", "setup-reopen", () => this.show()));
+      this.notice.hidden = false;
+      return;
+    }
+    this.notice.hidden = true;
+    this.notice.replaceChildren();
+  }
+}
+
+function needsScreen(n: SetupNeed): n is Extract<SetupNeed, { kind: "first-run" | "upgrade" }> {
+  return n.kind === "first-run" || n.kind === "upgrade";
+}
+
+function button(text: string, testid: string, onclick: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", "data-testid": testid }, text) as HTMLButtonElement;
+  b.onclick = onclick;
+  return b;
+}
+
+/** A report's steps (one line each: what, where), its notes, and an error without a report. */
+function reportParts(out: SetupOutcome, dryRun: boolean): HTMLElement[] {
+  const parts: HTMLElement[] = [];
+  if (out.error) parts.push(el("p", { class: "error", "data-testid": "setup-error" }, out.error));
+  const r: SetupReport | null = out.report;
+  if (!r) return parts;
+  parts.push(
+    el(
+      "ul",
+      { class: "steps", "data-testid": "setup-steps" },
+      ...r.steps.map((s) =>
+        el(
+          "li",
+          { "data-testid": "setup-step", "data-step": s.id, "data-action": s.action, "data-failed": String(!!s.error), title: s.path },
+          el("span", { class: "verb" }, stepVerb(s, dryRun)),
+          el("span", { class: "name" }, STEP_NAMES[s.id] ?? s.id),
+          el("span", { class: "detail" }, s.detail),
+          ...(s.error ? [el("span", { class: "step-error", "data-testid": "setup-step-error" }, s.error)] : []),
+        ),
+      ),
+    ),
+  );
+  if (r.notes.length) parts.push(el("ul", { class: "notes" }, ...r.notes.map((n) => el("li", { "data-testid": "setup-note" }, n))));
+  if (dryRun && !r.changed && r.ok) parts.push(el("p", { class: "aside" }, `Nothing to change: shoji ${r.build} is already set up here.`));
+  return parts;
+}

@@ -13,6 +13,9 @@ const api: ShojiApi = {
     link: (box) => ipcRenderer.invoke("box:link", box),
     onLink: (cb) => void ipcRenderer.on("box:link", (_e, link) => cb(link)),
     onShown: (cb) => void ipcRenderer.on("box:shown", (_e, box: string, shown) => cb(box, shown)),
+    cli: (box) => ipcRenderer.invoke("box:cli", box),
+    checkCli: (box) => ipcRenderer.invoke("box:check-cli", box),
+    onCli: (cb) => void ipcRenderer.on("box:cli", (_e, box: string, cli) => cb(box, cli)),
   },
   spaces: {
     state: (box) => ipcRenderer.invoke("spaces:state", box),
@@ -72,6 +75,12 @@ const api: ShojiApi = {
     set: (key, value) => ipcRenderer.invoke("settings:set", key, value),
     reset: (key) => ipcRenderer.invoke("settings:reset", key),
     onChange: (cb) => void ipcRenderer.on("settings:changed", (_e, settings) => cb(settings)),
+  },
+  setup: {
+    need: () => ipcRenderer.invoke("setup:need"),
+    onNeed: (cb) => void ipcRenderer.on("setup:need", (_e, need) => cb(need)),
+    plan: () => ipcRenderer.invoke("setup:plan"),
+    run: (skipHooks) => ipcRenderer.invoke("setup:run", skipHooks),
   },
   update: {
     get: () => ipcRenderer.invoke("update:get"),

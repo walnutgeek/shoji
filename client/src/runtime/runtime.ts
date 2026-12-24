@@ -260,6 +260,8 @@ export interface BoxRuntime {
    * reconnect; for a local box, the gateway's own port. Null when no gateway was asked for.
    */
   readonly gatewayPort: number | null;
+  /** While reconnecting: try again now rather than after the backoff (hc was just installed). */
+  retryNow(): void;
   /** Line state changes; returns an unsubscribe. */
   onLink(cb: (state: LinkState) => void): () => void;
   /** Follow the box's terminals: a snapshot, then events; kept across reconnects. Returns a stop. */

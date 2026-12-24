@@ -15,9 +15,12 @@ import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 import type { SettingKey, Settings } from "../settings/settings";
+import type { BoxCli, SetupNeed, SetupReport, SetupStep } from "../setup/setup";
+
 import type { UpdateNotice } from "../update/update";
 
 export type { SettingKey, Settings, UpdateNotice };
+export type { BoxCli, SetupNeed, SetupReport, SetupStep };
 export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, TileDrop, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
@@ -89,6 +92,15 @@ export interface BoxApi {
   onLink(cb: (link: BoxLink) => void): void;
   /** Each artifact an agent shows on the box (its gateway's feed, ticket 22): for which project, and whether it is a review. */
   onShown(cb: (box: string, shown: FeedShown) => void): void;
+  /**
+   * An ssh box's shoji (ticket 36), as last asked on its line: null when not asked yet, or it
+   * couldn't be (a local box is never asked: the setup screen is for it).
+   */
+  cli(box: string): Promise<BoxCli | null>;
+  /** Asks the box again now (its "Check again"). */
+  checkCli(box: string): Promise<BoxCli | null>;
+  /** Each answer, when the box's line comes up and when asked again. */
+  onCli(cb: (box: string, cli: BoxCli | null) => void): void;
 }
 
 /** Tile options: `id` is the tile's id (so the renderer knows it as its own), `after` the tile it goes after in the row. */
@@ -271,6 +283,30 @@ export interface SettingsApi {
   onChange(cb: (settings: Settings) => void): void;
 }
 
+/** What a run of the bundled `shoji install-local` came to: its report, or why there is none. */
+export interface SetupOutcome {
+  report: SetupReport | null;
+  error: string | null;
+}
+
+/**
+ * The packaged app setting up this machine (ticket 36): the bundled `shoji install-local`, run by
+ * the main process. From a checkout there is no bundled binary, and `need` is always `none`.
+ */
+export interface SetupApi {
+  /** What this machine needs: the first-run or upgrade screen, the hint that the app is older, or nothing. */
+  need(): Promise<SetupNeed>;
+  /** Each change of it (after a run, in any window). */
+  onNeed(cb: (need: SetupNeed) => void): void;
+  /** install-local's dry run: each change it would make. */
+  plan(): Promise<SetupOutcome>;
+  /**
+   * Sets this machine up (`skipHooks`: leaves claude's and pi's settings alone). After a
+   * first-run with no boxes remembered, `openForm` is the box whose new space form to open (local).
+   */
+  run(skipHooks: boolean): Promise<SetupOutcome & { need: SetupNeed; openForm: string | null }>;
+}
+
 /**
  * The update notice (ticket 37): a packaged app's daily check for a newer release, by the main
  * process (`main/update-check.ts`). Never in a checkout, nor with the `updates.check` setting off.
@@ -294,5 +330,6 @@ export interface ShojiApi {
   viewer: ViewerApi;
   clipboard: ClipboardApi;
   settings: SettingsApi;
+  setup: SetupApi;
   update: UpdateApi;
 }

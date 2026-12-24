@@ -37,6 +37,8 @@ export class HcLink {
   private stateCbs: ((s: LinkState) => void)[] = [];
   private waiters: { resolve(c: HcConnection): void; reject(e: Error): void }[] = [];
   private retry: ReturnType<typeof setTimeout> | null = null;
+  /** The wait the pending retry was scheduled with, so one made early keeps the backoff going. */
+  private retryDelay: number | undefined;
 
   private current: HcConnection | null = null;
 
@@ -110,7 +112,16 @@ export class HcLink {
 
   private schedule(previous: number | undefined): void {
     const delay = backoffDelay(previous, this.opts.backoff);
+    this.retryDelay = delay;
     this.retry = setTimeout(() => void this.attempt(delay), delay);
+  }
+
+  /** While waiting out the backoff: the next attempt now (something it needed was just installed). */
+  retryNow(): void {
+    if (this.state !== "reconnecting" || !this.retry) return;
+    clearTimeout(this.retry);
+    this.retry = null;
+    void this.attempt(this.retryDelay ?? this.opts.backoff.firstMs);
   }
 
   private async attempt(delay: number): Promise<void> {

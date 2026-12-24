@@ -59,3 +59,21 @@ export function keepGateway(rt: BoxRuntime, options: KeepGatewayOptions = {}): (
     stop();
   };
 }
+
+/**
+ * Ends the box's gateway terminal and starts it again (ticket 36: after setup installed another
+ * build). The supervisor keeps the gateway it started, of its own build, for as long as that runs;
+ * a new one, from the binary now on disk, judges the old gateway stale and replaces it.
+ */
+export async function restartGateway(rt: BoxRuntime, argv: string[] = gatewayArgv(DEFAULT_GATEWAY_PORT)): Promise<void> {
+  const t = await rt.get(GATEWAY_TERMINAL);
+  if (t) {
+    if (t.state === "live") await rt.kill(t.address);
+    await rt.remove(t.address).catch(() => {});
+  }
+  try {
+    await rt.run({ name: GATEWAY_TERMINAL, argv });
+  } catch (e) {
+    if (!(e instanceof NameTaken)) throw e; // another client started it a moment ago
+  }
+}

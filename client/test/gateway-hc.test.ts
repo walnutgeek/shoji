@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { connectBox, freeLocalPort, type ConnectOptions, type Transport } from "../src/runtime/connect";
 import { sshArgs } from "../src/runtime/hc/transport";
 import type { BoxRuntime, TerminalInfo } from "../src/runtime/runtime";
-import { GATEWAY_TERMINAL, gatewayArgv, keepGateway } from "../src/space/gateway";
+import { GATEWAY_TERMINAL, gatewayArgv, keepGateway, restartGateway } from "../src/space/gateway";
 import { BoxSpaces } from "../src/space/spaces";
 import { fakeSsh, findHc, relay, scratchHc } from "./hc";
 
@@ -102,6 +102,22 @@ describe.skipIf("missing" in hc || !bun)("the gateway as an hc terminal", () => 
     await new Promise((r) => setTimeout(r, 1000));
     expect((await gateways(rt)).map((g) => g.address)).toEqual([t!.address]);
     expect([...errors, ...otherErrors]).toEqual([]);
+  });
+
+  test("restartGateway (after a setup): the gateway terminal is ended and started again, and its gateway answers", async () => {
+    const b = await box();
+    const rt = await connect({ kind: "local", command: path, env: b.scratch.env });
+    const errors = keep(rt, b.argv);
+    await expect.poll(() => health(b.port), { timeout: 15_000 }).toMatchObject({ ok: true });
+    const [before] = await gateways(rt);
+    const firstPid = b.gatewayPid();
+    await restartGateway(rt, b.argv);
+    const after = await gateways(rt);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.address).not.toBe(before!.address);
+    await expect.poll(async () => (b.gatewayPid() !== firstPid ? await health(b.port) : null), { timeout: 15_000 }).toMatchObject({ ok: true });
+    expect(alive(firstPid!)).toBe(false);
+    expect(errors).toEqual([]);
   });
 
   test("two clients connecting at once start one gateway terminal between them", async () => {

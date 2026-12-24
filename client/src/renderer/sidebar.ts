@@ -72,6 +72,8 @@ interface BoxUi {
   note: HTMLElement;
   newer: HTMLElement;
   agentsProblem: HTMLElement;
+  /** Where other components put their notices about the box (box-cli-notice.ts). */
+  extra: HTMLElement;
   plus: HTMLButtonElement;
   count: HTMLElement;
   list: HTMLElement;
@@ -106,6 +108,11 @@ export class Sidebar {
     this.addTile = nav.querySelector<HTMLButtonElement>("[data-testid=add-tile]")!;
     this.addTile.onclick = () => host.newTile();
     nav.querySelector<HTMLElement>("[data-testid=help-open]")!.onclick = () => host.help();
+  }
+
+  /** The box's place for notices under its header (null until it has a section). */
+  slot(box: string): HTMLElement | null {
+    return this.boxUis.get(box)?.extra ?? null;
   }
 
   /** Whether the new space form is open (on `box`, if given). */
@@ -254,14 +261,15 @@ export class Sidebar {
     newer.hidden = true;
     const agentsProblem = el("div", { class: "box-notice", "data-testid": "box-agents-problem", role: "status" });
     agentsProblem.hidden = true;
-    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, agentsProblem, list, unplaced);
+    const extra = el("div", { class: "box-extra" });
+    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, agentsProblem, extra, list, unplaced);
     chev.onclick = () => {
       const b = this.model.boxes.find((x) => x.box === box);
       if (b) this.host.boxes.setCollapsed(box, !b.collapsed);
     };
     plus.onclick = () => (this.formBox === box ? this.closeForm() : this.openForm(box));
     forget.onclick = () => void this.host.boxes.remove(box).catch((e: Error) => this.host.report(e));
-    const ui: BoxUi = { section, chev, conn, agg, note, newer, agentsProblem, plus, count, list, unplaced, unplacedTitle, unplacedList };
+    const ui: BoxUi = { section, chev, conn, agg, note, newer, agentsProblem, extra, plus, count, list, unplaced, unplacedTitle, unplacedList };
     this.boxUis.set(box, ui);
     return ui;
   }

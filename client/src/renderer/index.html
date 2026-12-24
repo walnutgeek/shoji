@@ -210,7 +210,38 @@
       .inspector section { border-top: 1px solid #3a3a3a; margin-top: 6px; }
       .inspector .actions { display: flex; gap: 8px; margin-top: 8px; }
       .inspector button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; cursor: pointer; }
-      /* The settings dialog (tickets 18, 20): a small modal, like the help; two sections (Layout, Terminal), a row per setting. */
+      /* The setup screen (ticket 36): a modal like the settings, a line per install-local step; its note at the sidebar's top; an ssh box's shoji notice under its header. */
+      .setup[hidden], .setup-notice[hidden] { display: none; }
+      .setup { position: fixed; inset: 0; z-index: 22; margin: auto; box-sizing: border-box; width: min(720px, calc(100vw - 32px)); height: max-content; max-height: 90vh; overflow: auto; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
+      .setup h2 { font-size: 14px; margin: 0 0 8px; }
+      .setup p { margin: 8px 0; }
+      .setup p.aside { color: #999; font-size: 12px; }
+      .setup .error, .setup .step-error { color: #f48771; overflow-wrap: anywhere; }
+      .setup ul { list-style: none; margin: 0; padding: 0; }
+      .setup .steps li { display: grid; grid-template-columns: 11ch 16ch 1fr; column-gap: 8px; padding: 2px 0; align-items: baseline; }
+      .setup .steps .verb { color: #9cc2ff; white-space: nowrap; }
+      .setup .steps li[data-action=none] .verb, .setup .steps li[data-action=skip] .verb { color: #888; }
+      .setup .steps li[data-failed=true] .verb { color: #f48771; }
+      .setup .steps .name { color: #bbb; white-space: nowrap; }
+      .setup .steps .detail { overflow-wrap: anywhere; }
+      .setup .steps .step-error { grid-column: 3; font-size: 12px; white-space: pre-wrap; }
+      .setup .notes { margin-top: 8px; }
+      .setup .notes li { color: #d7ba7d; font-size: 12px; }
+      .setup .notes li::before { content: "note: "; color: #999; }
+      .setup .actions { display: flex; gap: 8px; margin-top: 12px; }
+      .setup button { font: inherit; background: #333; color: #ddd; border: 1px solid #555; border-radius: 3px; padding: 2px 10px; cursor: pointer; }
+      .setup button.primary { background: #37507a; border-color: #4e7bbf; color: #fff; }
+      .setup button:disabled { opacity: .5; cursor: default; }
+      .setup-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 6px; border-radius: 3px; background: #5a4a1e; color: #fff; font-size: 12px; }
+      .setup-notice[data-kind=app-older] { background: #2d2d2d; color: #ccc; }
+      .setup-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      #sidebar .setup-notice .dismiss { background: none; border: none; color: #aaa; cursor: pointer; padding: 0 2px; }
+      .box-extra:empty { display: none; }
+      .box-notice.box-cli { display: flex; flex-direction: column; gap: 4px; }
+      .box-cli .command { display: flex; align-items: center; gap: 4px; }
+      .box-cli code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: #ddd; background: #1e1e1e; padding: 2px 4px; border-radius: 3px; user-select: all; }
+      #sidebar .box-cli button { font-size: 11px; padding: 0 5px; }
+      /* The settings dialog (tickets 18, 20):a small modal, like the help; two sections (Layout, Terminal), a row per setting. */
       .settings[hidden] { display: none; }
       .settings { position: fixed; inset: 0; z-index: 20; margin: auto; width: max-content; height: max-content; padding: 12px 18px; border-radius: 6px; background: #252526; border: 1px solid #4e7bbf; box-shadow: 0 4px 24px #000a; }
       .settings h2 { font-size: 14px; margin: 0 0 8px; }
