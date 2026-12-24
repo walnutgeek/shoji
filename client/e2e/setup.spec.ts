@@ -86,7 +86,7 @@ function scratch(files: Record<string, string> = {}): { dir: string; home: strin
 }
 
 /** The app on `home`, with the bundled stand-in; `boxes` "" leaves the client's remembered list to say. */
-async function launch(dir: string, home: string, opts: { boxes?: string; ssh?: string } = {}): Promise<Page> {
+async function launch(dir: string, home: string, opts: { boxes?: string; ssh?: string; releases?: string } = {}): Promise<Page> {
   const launched = await launchApp(dir, hcPath(), { width: 1400, height: 900 }, "", {
     ssh: opts.ssh,
     env: {
@@ -97,7 +97,7 @@ async function launch(dir: string, home: string, opts: { boxes?: string; ssh?: s
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
       PI_CODING_AGENT_DIR: join(home, ".pi", "agent"),
       SHOJI_HOME: join(home, ".local", "share", "shoji"),
-      HERDR_RELEASES_URL: releases,
+      HERDR_RELEASES_URL: opts.releases ?? releases,
     },
   });
   app = launched.app;
@@ -171,6 +171,29 @@ test("Not now (Escape) leaves a note in the sidebar that opens the screen again;
   await expect(notice).toBeHidden();
   // SHOJI_BOX gave the boxes: no form opens.
   await expect(page.getByTestId("new-space")).toBeHidden();
+});
+
+test("a step that fails (hc's download) is shown with its error; Try again shows the plan again, and the note stays until it works", async () => {
+  const { dir, home } = scratch();
+  // Nothing listens there: install-hc.sh can't fetch the manifest.
+  const page = await launch(dir, home, { releases: "http://127.0.0.1:9" });
+  const screen = page.getByTestId("setup");
+  await screen.getByTestId("setup-run").click();
+  await expect(screen.getByTestId("setup-retry")).toBeVisible({ timeout: 30_000 });
+  await expect(screen.locator("h2")).toHaveText("Setup didn't finish");
+  await expect(screen.locator("[data-step=hc]")).toHaveAttribute("data-failed", "true");
+  await expect(screen.locator("[data-step=hc] .verb")).toHaveText("failed");
+  await expect(screen.locator("[data-step=hc]").getByTestId("setup-step-error")).toContainText("cannot fetch http://127.0.0.1:9/core/");
+  await expect(screen.locator("[data-step=binary] .verb")).toHaveText("created");
+  // The binary is in place now, yet the setup isn't done: still offered.
+  expect(await need(page)).toEqual({ kind: "first-run", bundled: BUNDLED_BUILD });
+
+  await screen.getByTestId("setup-retry").click();
+  await expect(screen.getByTestId("setup-run")).toBeVisible();
+  await expect(screen.locator("[data-step=binary] .verb")).toHaveText("ok");
+  await expect(screen.locator("[data-step=hc] .verb")).toHaveText("will create");
+  await screen.getByTestId("setup-not-now").click();
+  await expect(page.getByTestId("setup-notice").getByTestId("setup-reopen")).toBeVisible();
 });
 
 test("an older release installed: the upgrade screen updates it, once; the next start shows nothing", async () => {

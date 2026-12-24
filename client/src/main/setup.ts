@@ -53,6 +53,12 @@ export class LocalSetup {
   private bundledBuildP: Promise<string | null> | null = null;
   private needP: Promise<SetupNeed> | null = null;
   private running = false;
+  /**
+   * A run that didn't finish (a step failed: hc's download, say) after the binary was copied: what
+   * is installed then looks set up, so the screen it came from stays offered until a run succeeds.
+   * This run only: the next start judges by the binary alone.
+   */
+  private unfinished: SetupNeed | null = null;
 
   /** `packaged`: app.isPackaged; the test seam is read only when false, as SHOJI_UPDATE_AS is. */
   constructor(packaged: boolean, private readonly env: NodeJS.ProcessEnv = process.env) {
@@ -80,7 +86,9 @@ export class LocalSetup {
     this.needP ??= (async () => {
       const bundled = await this.bundledBuild();
       // No bundled binary: ~/.local/bin is not even looked at.
-      return bundled === null ? { kind: "none" as const } : decideSetup(await this.installed(), bundled);
+      if (bundled === null) return { kind: "none" as const };
+      const now = decideSetup(await this.installed(), bundled);
+      return now.kind === "none" && this.unfinished ? this.unfinished : now;
     })();
     return this.needP;
   }
@@ -106,8 +114,11 @@ export class LocalSetup {
   async apply(skipHooks: boolean): Promise<SetupOutcome> {
     if (this.running) return { report: null, error: "setup is already running" };
     this.running = true;
+    const before = await this.need();
     try {
-      return await this.installLocal(skipHooks ? ["--skip-hooks"] : []);
+      const out = await this.installLocal(skipHooks ? ["--skip-hooks"] : []);
+      this.unfinished = out.report?.ok ? null : before.kind === "first-run" || before.kind === "upgrade" ? before : this.unfinished;
+      return out;
     } finally {
       this.running = false;
       this.needP = null;
