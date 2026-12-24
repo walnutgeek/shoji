@@ -2,7 +2,7 @@
 // install-local report it lists, what follows a first-run setup, and what an ssh box's shoji
 // needs. Pure: no Electron, DOM or hc.
 import { describe, expect, test } from "vitest";
-import { afterSetup, decideSetup, judgeBoxCli, linkSaysMissing, parseReport, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
+import { afterSetup, decideSetup, judgeBoxCli, judgePlan, linkSaysMissing, parseReport, planNeeded, probeResult, stepVerb, type SetupReport } from "../src/setup/setup";
 
 describe("whether the setup screen shows", () => {
   const BUNDLED = "v0.1.0-rc3";
@@ -46,6 +46,38 @@ describe("whether the setup screen shows", () => {
   });
 });
 
+describe("a setup that didn't finish (the same build installed)", () => {
+  const BUNDLED = "v0.1.0";
+  const step = (id: string, action: string, error?: string) => ({ id, action, path: `/h/${id}`, detail: id, ...(error ? { error } : {}) });
+  const report = (steps: ReturnType<typeof step>[]) => ({ report: { format: 1 as const, dryRun: true, build: BUNDLED, hc: "0.1.23", changed: false, ok: true, steps, notes: [] } as SetupReport, error: null });
+
+  test("only the same release build installed asks install-local's dry run", () => {
+    expect(planNeeded({ state: "present", build: BUNDLED }, BUNDLED)).toBe(true);
+    // Each of these is decided by the binary alone: no dry run.
+    expect(planNeeded({ state: "missing" }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: null }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: "v0.0.9" }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: "v0.2.0" }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: "1f3916f-20261224T193522Z" }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: "dev" }, BUNDLED)).toBe(false);
+    expect(planNeeded({ state: "present", build: BUNDLED }, null)).toBe(false);
+  });
+
+  test("a step to create or update, or one with an error: unfinished", () => {
+    expect(judgePlan(BUNDLED, report([step("binary", "none"), step("hc", "create")]))).toEqual({ kind: "unfinished", bundled: BUNDLED });
+    expect(judgePlan(BUNDLED, report([step("binary", "none"), step("claude-hooks", "update")]))).toEqual({ kind: "unfinished", bundled: BUNDLED });
+    expect(judgePlan(BUNDLED, report([step("binary", "none"), step("claude-hooks", "none", "cannot parse settings.json")]))).toEqual({ kind: "unfinished", bundled: BUNDLED });
+  });
+
+  test("everything in place, or skipped: nothing to do", () => {
+    expect(judgePlan(BUNDLED, report([step("binary", "none"), step("claude-hooks", "skip"), step("pi-extension", "skip"), step("hc", "none")]))).toEqual({ kind: "none" });
+  });
+
+  test("a dry run that gave no report: nothing shown (it isn't known to be unfinished)", () => {
+    expect(judgePlan(BUNDLED, { report: null, error: "cannot run it" })).toEqual({ kind: "none" });
+  });
+});
+
 const STEPS = [
   { id: "binary", action: "create", path: "/h/.local/bin/shoji", detail: "copy shoji v0.1.0 to ~/.local/bin/shoji" },
   { id: "show", action: "create", path: "/h/.local/bin/show", detail: "link ~/.local/bin/show to shoji" },
@@ -86,6 +118,10 @@ describe("after a setup", () => {
   test("a first-run setup with no boxes remembered: local is remembered and its new space form opens", () => {
     expect(afterSetup({ kind: "first-run", ok: true, remembered: null, override: false, current: ["local"] })).toEqual({ boxes: ["local"], openForm: "local" });
     expect(afterSetup({ kind: "first-run", ok: true, remembered: [], override: false, current: [] })).toEqual({ boxes: ["local"], openForm: "local" });
+  });
+
+  test("finishing an unfinished first run counts as one", () => {
+    expect(afterSetup({ kind: "unfinished", ok: true, remembered: null, override: false, current: ["local"] })).toEqual({ boxes: ["local"], openForm: "local" });
   });
 
   test("boxes already remembered, a failed setup, an upgrade, or SHOJI_BOX: nothing more", () => {

@@ -110,7 +110,7 @@ const need = (page: Page) => page.evaluate(() => window.shoji.setup.need());
 test("a fresh HOME and no boxes: the first-run screen lists each change; Skip hooks leaves settings.json alone, then local's new space form opens", async () => {
   const SETTINGS = '{ "theme": "dark" }\n';
   const { dir, home } = scratch({ ".claude/settings.json": SETTINGS });
-  const page = await launch(dir, home, { boxes: "" });
+  let page = await launch(dir, home, { boxes: "" });
   const screen = page.getByTestId("setup");
   await expect(screen).toBeVisible();
   await expect(screen.locator("h2")).toHaveText("Set up Shoji on this machine");
@@ -142,6 +142,13 @@ test("a fresh HOME and no boxes: the first-run screen lists each change; Skip ho
   await expect(form).toBeVisible();
   await expect(form).toHaveAttribute("data-box", "local");
   expect(JSON.parse(readFileSync(join(dir, "config", ".boxes.json"), "utf8")).boxes).toEqual(["local"]);
+  // The choice is remembered, so the next start's dry run leaves the hooks out too: no screen.
+  expect(JSON.parse(readFileSync(join(dir, "config", ".settings.json"), "utf8"))["setup.skipHooks"]).toBe(true);
+  await app!.close();
+  page = await launch(dir, home, { boxes: "" });
+  expect(await need(page)).toEqual({ kind: "none" });
+  await expect(page.getByTestId("setup")).toBeHidden();
+  await expect(page.getByTestId("setup-notice")).toBeHidden();
 });
 
 test("Not now (Escape) leaves a note in the sidebar that opens the screen again; Set up writes the hooks", async () => {
@@ -173,10 +180,10 @@ test("Not now (Escape) leaves a note in the sidebar that opens the screen again;
   await expect(page.getByTestId("new-space")).toBeHidden();
 });
 
-test("a step that fails (hc's download) is shown with its error; Try again shows the plan again, and the note stays until it works", async () => {
+test("a step that fails (hc's download) is shown with its error; Try again shows the plan again; the next start offers to finish", async () => {
   const { dir, home } = scratch();
   // Nothing listens there: install-hc.sh can't fetch the manifest.
-  const page = await launch(dir, home, { releases: "http://127.0.0.1:9" });
+  let page = await launch(dir, home, { releases: "http://127.0.0.1:9" });
   const screen = page.getByTestId("setup");
   await screen.getByTestId("setup-run").click();
   await expect(screen.getByTestId("setup-retry")).toBeVisible({ timeout: 30_000 });
@@ -185,15 +192,26 @@ test("a step that fails (hc's download) is shown with its error; Try again shows
   await expect(screen.locator("[data-step=hc] .verb")).toHaveText("failed");
   await expect(screen.locator("[data-step=hc]").getByTestId("setup-step-error")).toContainText("cannot fetch http://127.0.0.1:9/core/");
   await expect(screen.locator("[data-step=binary] .verb")).toHaveText("created");
-  // The binary is in place now, yet the setup isn't done: still offered.
-  expect(await need(page)).toEqual({ kind: "first-run", bundled: BUNDLED_BUILD });
+  // The binary is in place now, yet the setup isn't done: install-local's dry run says so.
+  expect(await need(page)).toEqual({ kind: "unfinished", bundled: BUNDLED_BUILD });
 
   await screen.getByTestId("setup-retry").click();
   await expect(screen.getByTestId("setup-run")).toBeVisible();
+  await expect(screen.locator("h2")).toHaveText("Finish setting up Shoji on this machine");
   await expect(screen.locator("[data-step=binary] .verb")).toHaveText("ok");
   await expect(screen.locator("[data-step=hc] .verb")).toHaveText("will create");
   await screen.getByTestId("setup-not-now").click();
-  await expect(page.getByTestId("setup-notice").getByTestId("setup-reopen")).toBeVisible();
+  await expect(page.getByTestId("setup-notice")).toContainText("Setting up Shoji on this machine didn't finish.");
+  await expect(page.getByTestId("setup-notice").getByTestId("setup-reopen")).toHaveText("Finish…");
+
+  // A new start judges by more than the binary: the screen is back, to finish.
+  await app!.close();
+  page = await launch(dir, home);
+  await expect(page.getByTestId("setup").locator("h2")).toHaveText("Finish setting up Shoji on this machine");
+  await expect(page.getByTestId("setup").locator("[data-step=hc] .verb")).toHaveText("will create");
+  await page.getByTestId("setup").getByTestId("setup-run").click();
+  await expect(page.getByTestId("setup").getByTestId("setup-done")).toBeVisible({ timeout: 30_000 });
+  expect(await need(page)).toEqual({ kind: "none" });
 });
 
 test("an older release installed: the upgrade screen updates it, once; the next start shows nothing", async () => {
@@ -239,8 +257,8 @@ test("a newer release installed: no screen, a hint that the app is older; a dev 
 });
 
 test("+ box with an ssh box without shoji: the one-liner to run there, with a copy button; another release there is said too", async () => {
-  // Already set up here, so no screen is in the way.
-  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji(BUNDLED_BUILD) });
+  // A dev build here, so no screen is in the way (and no dry run).
+  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji("1f3916f-20261224T193522Z") });
   const omaHome = join(dir, "oma-hc");
   const omaEnv = scratchHcEnv(process.env, omaHome);
   const ssh = fakeSsh(hcPath(), omaEnv, dir);

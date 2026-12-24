@@ -14,6 +14,7 @@ const DEFAULTS = {
   "terminal.lineHeight": 1,
   "terminal.copyOnSelect": false,
   "updates.check": true,
+  "setup.skipHooks": false,
 };
 
 describe("the settings and their ranges", () => {
@@ -31,6 +32,10 @@ describe("the settings and their ranges", () => {
 
   test("the update check (ticket 37): on by default", () => {
     expect(SETTINGS["updates.check"]).toMatchObject({ kind: "onOff", default: true });
+  });
+
+  test("skip hooks (ticket 36): the setup screen's choice, off by default", () => {
+    expect(SETTINGS["setup.skipHooks"]).toMatchObject({ kind: "onOff", default: false });
   });
 
   test("the defaults; the floors are the engine's", () => {
@@ -110,7 +115,7 @@ describe("writing the file", () => {
   });
 
   test("what is written reads back the same", () => {
-    const s = { "floor.terminal": 100, "floor.viewer": 1200, "terminal.font": "Iosevka", "terminal.fontSize": 9, "terminal.lineHeight": 1.4, "terminal.copyOnSelect": true, "updates.check": false };
+    const s = { "floor.terminal": 100, "floor.viewer": 1200, "terminal.font": "Iosevka", "terminal.fontSize": 9, "terminal.lineHeight": 1.4, "terminal.copyOnSelect": true, "updates.check": false, "setup.skipHooks": true };
     expect(parseSettings(JSON.parse(JSON.stringify(serializeSettings(s))))).toEqual(s);
   });
 });

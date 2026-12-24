@@ -75,8 +75,10 @@ const windowKeeper = new WindowKeeper(configBase);
 let localUsed = false;
 /** The ssh box that gets SHOJI_GATEWAY_LOCAL_PORT (the first one made). */
 let fixedPortTaken = false;
-/** This machine's shoji against the packaged app's own (ticket 36). */
-const localSetup = new LocalSetup(app.isPackaged);
+/** This client's settings (`<config>/.settings.json`), one copy for every window. */
+const settingsStore = new SettingsStore(configBase);
+/** This machine's shoji against the packaged app's own (ticket 36); a remembered Skip hooks is the setting's. */
+const localSetup = new LocalSetup(app.isPackaged, process.env, () => settingsStore.get()["setup.skipHooks"]);
 
 function savePrefsNow(): void {
   try {
@@ -469,6 +471,12 @@ ipcMain.handle("setup:need", () => localSetup.need());
 ipcMain.handle("setup:plan", () => localSetup.plan());
 ipcMain.handle("setup:run", async (_e, skipHooks: boolean) => {
   const before = await localSetup.need();
+  // The choice is remembered: the check at start leaves skipped hooks out too.
+  try {
+    settingsStore.set("setup.skipHooks", skipHooks === true);
+  } catch (e) {
+    console.error(`cannot save the Skip hooks choice to ${configBase}:`, e);
+  }
   const out = await localSetup.apply(skipHooks === true);
   const need = await localSetup.need();
   broadcast("setup:need", need);
@@ -678,13 +686,15 @@ ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(ke
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
-const settingsStore = new SettingsStore(configBase);
 handleSettings(settingsStore);
 
 // The packaged app's start check (smoke.ts) opens no client window, and checks for no update.
 if (process.argv.includes(SMOKE_FLAG)) runSmokeTest();
 else void app.whenReady().then(() => {
   handleUpdates(settingsStore, configBase);
+  // What this machine needs (and, for the same build, install-local's one dry run), asked now
+  // beside the window's start rather than after it; the renderer asks for the same promise.
+  void localSetup.need();
   app.dock?.setIcon(nativeImage.createFromPath(ICON));
   grantLocalFonts((wc) => viewers.has(wc));
   createWindow();

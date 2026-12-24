@@ -1,14 +1,18 @@
 // The setup screen's main-process side (ticket 36): what this machine has in ~/.local/bin/shoji
 // against the packaged app's own `shoji` (bundled.ts), and running that one's `install-local`
 // (`--dry-run --json` for the screen's list, `--json` to set up). Which screen shows is
-// `decideSetup` (setup/setup.ts). Without a bundled binary (a checkout, the Nix app) nothing shows.
+// `decideSetup` (setup/setup.ts), by the binary; when that is the same build, one dry run at
+// start (`judgePlan`) tells whether the rest is in place, so a run that failed after copying the
+// binary is offered again on the next start too. A remembered Skip hooks (the `setup.skipHooks`
+// setting) is passed to that dry run. Without a bundled binary (a checkout, the Nix app) nothing
+// shows and nothing runs.
 //   SHOJI_BUNDLED_SHOJI  read only in a checkout (e2e; checkout-seam.ts): the binary to treat as the bundled
 //                        one, since an app run from a checkout has none
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { decideSetup, parseReport, type InstalledCli, type SetupNeed, type SetupReport } from "../setup/setup";
+import { decideSetup, judgePlan, parseReport, planNeeded, type InstalledCli, type SetupNeed, type SetupReport } from "../setup/setup";
 import { bundledShoji } from "./bundled";
 import { checkoutSeam } from "./checkout-seam";
 
@@ -54,19 +58,18 @@ export class LocalSetup {
   private bundledBuildP: Promise<string | null> | null = null;
   private needP: Promise<SetupNeed> | null = null;
   private running = false;
-  /**
-   * A run that didn't finish (a step failed: hc's download, say) after the binary was copied: what
-   * is installed then looks set up, so the screen it came from stays offered until a run succeeds.
-   * This run only: the next start judges by the binary alone.
-   */
-  private unfinished: SetupNeed | null = null;
 
   /**
    * `packaged`: app.isPackaged. A packaged app's bundled binary is the one in its resources (none
    * in the Nix app); from a checkout, SHOJI_BUNDLED_SHOJI's when set (checkout-seam.ts), else none,
    * as Electron's own resources hold no shoji.
    */
-  constructor(packaged: boolean, private readonly env: NodeJS.ProcessEnv = process.env) {
+  constructor(
+    packaged: boolean,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    /** Whether Skip hooks was the last choice (the `setup.skipHooks` setting). */
+    private readonly skipHooks: () => boolean = () => false,
+  ) {
     this.bundled = checkoutSeam("SHOJI_BUNDLED_SHOJI", packaged, env) ?? bundledShoji();
   }
 
@@ -86,14 +89,17 @@ export class LocalSetup {
     return { state: "present", build: await buildIdOf(this.installedPath, this.env) };
   }
 
-  /** What to offer now; looked at once, and again after each run. */
+  /** What to offer now; looked at once (at start), and again after each run. */
   need(): Promise<SetupNeed> {
-    this.needP ??= (async () => {
+    this.needP ??= (async (): Promise<SetupNeed> => {
       const bundled = await this.bundledBuild();
       // No bundled binary: ~/.local/bin is not even looked at.
-      if (bundled === null) return { kind: "none" as const };
-      const now = decideSetup(await this.installed(), bundled);
-      return now.kind === "none" && this.unfinished ? this.unfinished : now;
+      if (bundled === null) return { kind: "none" };
+      const installed = await this.installed();
+      if (!planNeeded(installed, bundled)) return decideSetup(installed, bundled);
+      const plan = await this.plan(this.skipHooks());
+      if (plan.error) console.warn(`setup: install-local --dry-run: ${plan.error}`);
+      return judgePlan(bundled, plan);
     })();
     return this.needP;
   }
@@ -119,11 +125,8 @@ export class LocalSetup {
   async apply(skipHooks: boolean): Promise<SetupOutcome> {
     if (this.running) return { report: null, error: "setup is already running" };
     this.running = true;
-    const before = await this.need();
     try {
-      const out = await this.installLocal(skipHooks ? ["--skip-hooks"] : []);
-      this.unfinished = out.report?.ok ? null : before.kind === "first-run" || before.kind === "upgrade" ? before : this.unfinished;
-      return out;
+      return await this.installLocal(skipHooks ? ["--skip-hooks"] : []);
     } finally {
       this.running = false;
       this.needP = null;

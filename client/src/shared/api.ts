@@ -294,7 +294,7 @@ export interface SetupOutcome {
  * the main process. From a checkout there is no bundled binary, and `need` is always `none`.
  */
 export interface SetupApi {
-  /** What this machine needs: the first-run or upgrade screen, the hint that the app is older, or nothing. */
+  /** What this machine needs: the first-run, upgrade or unfinished screen, the hint that the app is older, or nothing. */
   need(): Promise<SetupNeed>;
   /** Each change of it (after a run, in any window). */
   onNeed(cb: (need: SetupNeed) => void): void;

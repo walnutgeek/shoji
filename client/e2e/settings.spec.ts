@@ -57,7 +57,7 @@ test("Ctrl+, opens the settings and closes them; so does Escape", async () => {
   await expect(dialog().getByTestId("setting-floor.viewer").getByTestId("field-input")).toHaveValue("640");
   await expect(dialog().getByTestId("setting-floor.viewer").getByTestId("field-unit")).toHaveText("px");
   // At the defaults, no ↺: one per setting, all hidden.
-  await expect(dialog().getByTestId("field-reset")).toHaveCount(7);
+  await expect(dialog().getByTestId("field-reset")).toHaveCount(8);
   for (const r of await dialog().getByTestId("field-reset").all()) await expect(r).toBeHidden();
   // The keyboard is in the first field.
   await expect(input()).toBeFocused();

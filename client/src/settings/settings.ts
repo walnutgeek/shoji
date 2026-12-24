@@ -2,8 +2,8 @@
 // doc. The floors came first: what fits is worked out per client from its own screen and font, so a
 // laptop and a big monitor want different floors. The terminal's font, size, line height and copy
 // on select (ticket 20) are per client for the same reason: the font decides the cell, and a font
-// named on one machine may not be installed on another. The update check (ticket 37) is per
-// install. Pure: the main process keeps the file
+// named on one machine may not be installed on another. The update check (ticket 37) and the
+// setup screen's Skip hooks (ticket 36) are per install. Pure: the main process keeps the file
 // (`main/settings.ts`), and a settings form can check a value here before it sets it.
 //
 // A setting is one of four kinds: a whole number in a range, a number in a range in steps (the line
@@ -66,6 +66,11 @@ export const SETTINGS = {
   "terminal.copyOnSelect": { kind: "onOff", default: false },
   /** Whether a packaged app checks GitHub Releases for a newer version (ticket 37); off, it makes no request. */
   "updates.check": { kind: "onOff", default: true },
+  /**
+   * Whether the setup screen's last choice was Skip hooks (ticket 36): its check at start then
+   * leaves the hooks out too, so hooks skipped on purpose don't bring the screen back.
+   */
+  "setup.skipHooks": { kind: "onOff", default: false },
 } as const satisfies Record<string, SettingSpec>;
 
 export type SettingKey = keyof typeof SETTINGS;

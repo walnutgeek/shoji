@@ -3,7 +3,8 @@
 // `renderer/settings-dialog.ts` draws it.
 //
 // **Layout** has the floors; **Terminal** has the font, its size and line height, and copy on
-// select; **Updates** whether to check for a newer release (ticket 37). Each setting's kind says
+// select; **Updates** whether to check for a newer release (ticket 37); **Setup** whether the
+// setup screen leaves the agents' hooks out (ticket 36). Each setting's kind says
 // how it is edited: a number field (whole, or with its step's decimals), a text field, or a
 // checkbox. A text setting whose spec says `control: "font"` (the
 // font) is a text field with the installed monospace fonts to pick from (a font field).
@@ -36,6 +37,10 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
   {
     title: "Updates",
     fields: [{ key: "updates.check", label: "Check for updates" }],
+  },
+  {
+    title: "Setup",
+    fields: [{ key: "setup.skipHooks", label: "Skip agent hooks" }],
   },
 ];
 

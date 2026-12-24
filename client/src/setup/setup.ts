@@ -24,14 +24,24 @@ export type InstalledCli = { state: "missing" } | { state: "present"; build: str
  * What the app should offer, given what is installed and its own bundled build (null: it has
  * none, run from a checkout or the Nix app):
  * - `first-run`: nothing installed; `upgrade`: an older release, or one that gives no build id;
+ * - `unfinished`: the same build installed, but install-local's dry run still has changes to make
+ *   (a run that failed after copying the binary: hc's download, say);
  * - `app-older`: a newer release installed; no screen, a hint to update the app;
- * - `none`: the same build, a dev build installed, or no bundled binary.
+ * - `none`: the same build and nothing left to do, a dev build installed, or no bundled binary.
  */
 export type SetupNeed =
   | { kind: "first-run"; bundled: string }
   | { kind: "upgrade"; installed: string | null; bundled: string }
+  | { kind: "unfinished"; bundled: string }
   | { kind: "app-older"; installed: string; bundled: string }
   | { kind: "none" };
+
+/** The kinds the setup screen opens for. */
+export type ScreenNeed = Extract<SetupNeed, { kind: "first-run" | "upgrade" | "unfinished" }>;
+
+export function needsScreen(n: SetupNeed): n is ScreenNeed {
+  return n.kind === "first-run" || n.kind === "upgrade" || n.kind === "unfinished";
+}
 
 export function decideSetup(installed: InstalledCli, bundled: string | null): SetupNeed {
   if (bundled === null) return { kind: "none" };
@@ -45,6 +55,20 @@ export function decideSetup(installed: InstalledCli, bundled: string | null): Se
   if (c < 0) return { kind: "upgrade", installed: installed.build, bundled };
   if (c > 0) return { kind: "app-older", installed: installed.build, bundled };
   return { kind: "none" };
+}
+
+/**
+ * Whether the binary alone can't tell (the same release build installed as bundled), so
+ * install-local's dry run is asked whether the rest is in place. Any other answer is the binary's.
+ */
+export function planNeeded(installed: InstalledCli, bundled: string | null): boolean {
+  return bundled !== null && installed.state === "present" && installed.build === bundled;
+}
+
+/** The dry run's verdict for the same build: `unfinished` while a step would create or update, or has an error. */
+export function judgePlan(bundled: string, plan: { report: SetupReport | null; error?: string | null }): SetupNeed {
+  const left = plan.report?.steps.some((s) => s.error || s.action === "create" || s.action === "update");
+  return left ? { kind: "unfinished", bundled } : { kind: "none" };
 }
 
 // --- install-local's report (`--json`, format 1) ------------------------------------------------
@@ -129,11 +153,12 @@ export const STEP_NAMES: Record<string, string> = {
 };
 
 /**
- * What follows a setup: after a first-run that worked, a client that remembers no boxes (and
- * isn't on SHOJI_BOX) remembers `local` (`boxes`, to set) and opens its new space form.
+ * What follows a setup: after a first-run (or the finish of an unfinished one) that worked, a
+ * client that remembers no boxes (and isn't on SHOJI_BOX) remembers `local` (`boxes`, to set) and
+ * opens its new space form.
  */
 export function afterSetup(o: { kind: SetupNeed["kind"]; ok: boolean; remembered: string[] | null; override: boolean; current: string[] }): { boxes: string[] | null; openForm: string | null } {
-  if (!o.ok || o.kind !== "first-run" || o.override || (o.remembered && o.remembered.length > 0)) return { boxes: null, openForm: null };
+  if (!o.ok || (o.kind !== "first-run" && o.kind !== "unfinished") || o.override || (o.remembered && o.remembered.length > 0)) return { boxes: null, openForm: null };
   return { boxes: o.current.includes("local") ? o.current : [...o.current, "local"], openForm: "local" };
 }
 

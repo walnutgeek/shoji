@@ -5,7 +5,7 @@ import { settingField, SETTING_SECTIONS } from "../src/settings/form";
 import { defaultSettings, SETTINGS } from "../src/settings/settings";
 
 describe("the sections", () => {
-  test("Layout has the floors; Terminal has font, size, line height and copy on select; Updates the check", () => {
+  test("Layout has the floors; Terminal has font, size, line height and copy on select; Updates the check; Setup the hooks", () => {
     expect(SETTING_SECTIONS.map((s) => [s.title, s.fields.map((f) => [f.key, f.label])])).toEqual([
       [
         "Layout",
@@ -24,6 +24,7 @@ describe("the sections", () => {
         ],
       ],
       ["Updates", [["updates.check", "Check for updates"]]],
+      ["Setup", [["setup.skipHooks", "Skip agent hooks"]]],
     ]);
   });
 
@@ -55,6 +56,10 @@ describe("one field for the settings now", () => {
 
   test("the update check: a checkbox, on", () => {
     expect(settingField(defaultSettings(), "updates.check")).toEqual({ control: "checkbox", value: true, reset: false });
+  });
+
+  test("skip hooks: a checkbox, off", () => {
+    expect(settingField(defaultSettings(), "setup.skipHooks")).toEqual({ control: "checkbox", value: false, reset: false });
   });
 
   test("the reset shows only when the value differs from its default", () => {

@@ -1,13 +1,14 @@
 // The setup screen (ticket 36): the packaged app setting up this machine with its own `shoji
-// install-local`. It opens by itself at start when ~/.local/bin/shoji is missing (first run) or an
-// older release (upgrade): a modal like the settings, listing each change install-local's dry run
+// install-local`. It opens by itself at start when ~/.local/bin/shoji is missing (first run), an
+// older release (upgrade), or the same build with install-local's dry run still having changes to
+// make (unfinished: a run that failed after copying the binary): a modal like the settings, listing each change install-local's dry run
 // would make (what is written where, and its notes), with Set up, Skip hooks and Not now. Set up
 // shows each step's outcome, errors too. Not now (or Escape) closes it, and a notice at the top of
 // the sidebar says the local box needs it, with a button that opens it again. A newer release
 // installed than the app's own shows no screen, only a hint there to update the app. Run from a
 // checkout, the app has no shoji of its own and none of this shows.
 import type { SetupApi, SetupNeed, SetupOutcome, SetupReport } from "../shared/api";
-import { STEP_NAMES, stepVerb } from "../setup/setup";
+import { needsScreen, STEP_NAMES, stepVerb } from "../setup/setup";
 import { onEscape } from "./overlay";
 import { popup } from "./popups";
 import { el } from "./sidebar";
@@ -110,13 +111,23 @@ export class SetupScreen {
   }
 
   private heading(): HTMLElement {
-    return el("h2", {}, this.need.kind === "upgrade" ? "Update Shoji on this machine" : "Set up Shoji on this machine");
+    const k = this.need.kind;
+    return el("h2", {}, k === "upgrade" ? "Update Shoji on this machine" : k === "unfinished" ? "Finish setting up Shoji on this machine" : "Set up Shoji on this machine");
   }
 
   private intro(): string {
     const n = this.need;
     if (n.kind === "upgrade") return `This app is Shoji ${n.bundled}; this machine has ${n.installed ? `shoji ${n.installed}` : "a shoji that gives no build id"}. Updating makes these changes:`;
+    if (n.kind === "unfinished") return `Setting up shoji ${n.bundled} on this machine didn't finish: the binary is in place, but not everything else. Finishing makes these changes:`;
     return "The local box runs shoji and hc on this machine, and neither is set up yet. Setting up makes these changes:";
+  }
+
+  /** What Not now leaves, for this kind. */
+  private notNow(): string {
+    const k = this.need.kind;
+    if (k === "upgrade") return "Not now keeps the local box on the shoji it has; the note in the sidebar opens this again. Esc: not now.";
+    if (k === "unfinished") return "Not now leaves this machine as it is; the note in the sidebar opens this again. Esc: not now.";
+    return "Not now leaves the local box unavailable until you set up: Set up… in the sidebar opens this again. Esc: not now.";
   }
 
   private drawPlan(plan: SetupOutcome): void {
@@ -131,7 +142,7 @@ export class SetupScreen {
       ...reportParts(plan, true),
       el("div", { class: "actions" }, run, skip, later),
       el("p", { class: "aside" }, SKIP_HOOKS_NOTE),
-      el("p", { class: "aside" }, "Not now leaves the local box unusable until you set up, from the note in the sidebar. Esc: not now."),
+      el("p", { class: "aside" }, this.notNow()),
     );
     run.focus();
   }
@@ -187,18 +198,19 @@ export class SetupScreen {
     }
     if (needsScreen(n) && !this.shown) {
       this.notice.dataset.kind = n.kind;
-      const text = n.kind === "upgrade" ? `Shoji ${n.bundled} is ready to update this machine${n.installed ? ` (it has ${n.installed})` : ""}.` : "Shoji isn't set up on this machine, so the local box can't start.";
-      this.notice.replaceChildren(el("span", {}, text), button(n.kind === "upgrade" ? "Update…" : "Set up…", "setup-reopen", () => this.show()));
+      const text =
+        n.kind === "upgrade"
+          ? `Shoji ${n.bundled} is ready to update this machine${n.installed ? ` (it has ${n.installed})` : ""}.`
+          : n.kind === "unfinished"
+            ? "Setting up Shoji on this machine didn't finish."
+            : "Shoji isn't set up on this machine, so the local box can't start.";
+      this.notice.replaceChildren(el("span", {}, text), button(n.kind === "upgrade" ? "Update…" : n.kind === "unfinished" ? "Finish…" : "Set up…", "setup-reopen", () => this.show()));
       this.notice.hidden = false;
       return;
     }
     this.notice.hidden = true;
     this.notice.replaceChildren();
   }
-}
-
-function needsScreen(n: SetupNeed): n is Extract<SetupNeed, { kind: "first-run" | "upgrade" }> {
-  return n.kind === "first-run" || n.kind === "upgrade";
 }
 
 function button(text: string, testid: string, onclick: () => void): HTMLButtonElement {
