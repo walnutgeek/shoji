@@ -24,6 +24,8 @@ export interface SidebarBox {
   state: BoxState | null;
   spaces: readonly SpaceView[];
   collapsed: boolean;
+  /** Not reached until this machine is set up (`BoxList.notSetUp`): shown so, with Set up…. */
+  notSetUp?: boolean;
 }
 
 export interface SidebarModel {
@@ -50,6 +52,8 @@ export interface SidebarHost {
   spaceStatus(box: string, s: SpaceView): { shown: Shown | null; badged: boolean };
   /** The footer's "+ tile" (disabled while no space is shown) and "?". */
   newTile(): void;
+  /** A box's Set up…: the setup screen. */
+  setUp(): void;
   help(): void;
   report(e: Error): void;
 }
@@ -70,6 +74,8 @@ interface BoxUi {
   conn: HTMLElement;
   agg: HTMLElement;
   note: HTMLElement;
+  unsetNote: HTMLElement;
+  unset: HTMLElement;
   newer: HTMLElement;
   agentsProblem: HTMLElement;
   /** Where other components put their notices about the box (box-cli-notice.ts). */
@@ -188,18 +194,22 @@ export class Sidebar {
   }
 
   private renderBox(b: SidebarBox, ui: BoxUi): void {
-    const down = b.link?.link === "reconnecting";
+    const unset = b.notSetUp === true;
+    const down = !unset && b.link?.link === "reconnecting";
     const spaces = b.spaces;
-    // Greyed while down, and while only known from an earlier run (not reached yet).
-    const offline = down || !b.state;
+    // Greyed while down, not set up, and while only known from an earlier run (not reached yet).
+    const offline = down || unset || !b.state;
+    const link = unset ? "not-set-up" : (b.link?.link ?? "");
     ui.section.dataset.collapsed = String(b.collapsed);
-    ui.section.dataset.link = b.link?.link ?? "";
+    ui.section.dataset.link = link;
     ui.chev.textContent = b.collapsed ? "▸" : "▾";
     ui.chev.setAttribute("aria-expanded", String(!b.collapsed));
     ui.chev.title = b.collapsed ? `Show ${b.box}'s spaces` : `Hide ${b.box}'s spaces`;
-    ui.conn.dataset.link = b.link?.link ?? "";
-    ui.conn.title = down ? `Reconnecting to ${b.box}${b.link?.problem ? ` (${b.link.problem})` : ""}` : b.link?.link === "connected" ? "Connected" : "";
+    ui.conn.dataset.link = link;
+    ui.conn.title = unset ? "Not set up on this machine" : down ? `Reconnecting to ${b.box}${b.link?.problem ? ` (${b.link.problem})` : ""}` : b.link?.link === "connected" ? "Connected" : "";
     ui.note.hidden = !down;
+    ui.unsetNote.hidden = !unset;
+    ui.unset.hidden = !unset;
     // While down, its statuses are stale: the note says what matters.
     ui.agg.hidden = down;
     ui.note.title = b.link?.problem ?? "";
@@ -214,11 +224,11 @@ export class Sidebar {
       const offered = offeredAgents(b);
       this.form.reoffer(offered, defaultAgent(this.model.lastAgent[b.box], offered));
     }
-    ui.plus.hidden = b.collapsed || down || newer;
+    ui.plus.hidden = b.collapsed || down || unset || newer;
     ui.count.hidden = !b.collapsed;
     ui.count.textContent = `${spaces.length} space${spaces.length === 1 ? "" : "s"}`;
     ui.list.hidden = b.collapsed;
-    if ((b.collapsed || down) && this.formBox === b.box) this.closeForm();
+    if ((b.collapsed || down || unset) && this.formBox === b.box) this.closeForm();
 
     spaces.forEach((s, i) => {
       const key = refKey(b.box, s.id);
@@ -238,7 +248,8 @@ export class Sidebar {
       if (ui.list.children[i] !== e.li) ui.list.insertBefore(e.li, ui.list.children[i] ?? null);
     });
     ui.list.querySelector(".empty")?.remove();
-    if (spaces.length === 0) ui.list.append(el("li", { class: "empty" }, b.state ? "No spaces yet." : down ? "Not reached yet." : "Connecting…"));
+    // Not set up: its notice says it all.
+    if (spaces.length === 0 && !unset) ui.list.append(el("li", { class: "empty" }, b.state ? "No spaces yet." : down ? "Not reached yet." : "Connecting…"));
     this.renderUnplaced(b, ui);
   }
 
@@ -247,7 +258,9 @@ export class Sidebar {
     const conn = el("span", { class: "conn", "data-testid": "box-link", "data-link": "" });
     const agg = el("span", { class: "dot agg", "data-testid": "box-status", "data-status": "" });
     const note = el("span", { class: "note", "data-testid": "box-reconnecting-note" }, "reconnecting…");
-    const name = el("span", { class: "bname" }, conn, el("span", { class: "label", "data-testid": "box-name" }, box), agg, note);
+    const unsetNote = el("span", { class: "note unset", "data-testid": "box-not-set-up-note" }, "not set up");
+    unsetNote.hidden = true;
+    const name = el("span", { class: "bname" }, conn, el("span", { class: "label", "data-testid": "box-name" }, box), agg, note, unsetNote);
     const plus = el("button", { type: "button", class: "plus", "data-testid": "new-space-open", title: `New space on ${box}`, "aria-expanded": "false" }, "+ new space") as HTMLButtonElement;
     const count = el("span", { class: "count", "data-testid": "box-count" });
     const forget = el("button", { type: "button", class: "forget", "data-testid": "box-forget", title: `Forget ${box} on this client (nothing on it is touched)` }, "×");
@@ -261,15 +274,20 @@ export class Sidebar {
     newer.hidden = true;
     const agentsProblem = el("div", { class: "box-notice", "data-testid": "box-agents-problem", role: "status" });
     agentsProblem.hidden = true;
+    // This machine isn't set up (a first run, after Not now): the box isn't reached, and says why.
+    const setUp = el("button", { type: "button", "data-testid": "box-setup", title: "Open the setup screen" }, "Set up…") as HTMLButtonElement;
+    setUp.onclick = () => this.host.setUp();
+    const unset = el("div", { class: "box-notice box-unset", "data-testid": "box-not-set-up", role: "status" }, el("span", {}, "Shoji isn't set up on this machine yet."), setUp);
+    unset.hidden = true;
     const extra = el("div", { class: "box-extra" });
-    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, newer, agentsProblem, extra, list, unplaced);
+    const section = el("section", { class: "box-section", "data-testid": "box", "data-box": box }, header, unset, newer, agentsProblem, extra, list, unplaced);
     chev.onclick = () => {
       const b = this.model.boxes.find((x) => x.box === box);
       if (b) this.host.boxes.setCollapsed(box, !b.collapsed);
     };
     plus.onclick = () => (this.formBox === box ? this.closeForm() : this.openForm(box));
     forget.onclick = () => void this.host.boxes.remove(box).catch((e: Error) => this.host.report(e));
-    const ui: BoxUi = { section, chev, conn, agg, note, newer, agentsProblem, extra, plus, count, list, unplaced, unplacedTitle, unplacedList };
+    const ui: BoxUi = { section, chev, conn, agg, note, unsetNote, unset, newer, agentsProblem, extra, plus, count, list, unplaced, unplacedTitle, unplacedList };
     this.boxUis.set(box, ui);
     return ui;
   }

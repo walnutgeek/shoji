@@ -77,4 +77,13 @@ describe("what is offered at start", () => {
     expect(await new LocalSetup(true, m.env).need()).toEqual({ kind: "none" });
     expect(m.calls()).toEqual([]);
   });
+
+  test("whether ~/.local/bin/shoji is missing, asked without running anything", () => {
+    const missing = machine(null);
+    expect(new LocalSetup(false, missing.env).localMissing()).toBe(true);
+    expect(missing.calls()).toEqual([]);
+    expect(new LocalSetup(false, machine(BUNDLED).env).localMissing()).toBe(false);
+    // No bundled binary: the local box is never held back.
+    expect(new LocalSetup(true, machine(null).env).localMissing()).toBe(false);
+  });
 });

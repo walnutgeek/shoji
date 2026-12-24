@@ -299,7 +299,8 @@ function boxOf(name: string): Box {
 function listOf(): BoxList {
   const names = [...boxes.keys()];
   const known = Object.fromEntries(names.flatMap((b) => (prefs.known[b] ? [[b, prefs.known[b]]] : [])));
-  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir, lastAgent: prefs.lastAgent, known };
+  const notSetUp = names.filter((b) => isLocal(b) && localSetup.localMissing());
+  return { boxes: names, collapsed: prefs.collapsed.filter((b) => boxes.has(b)), lastDir: prefs.lastDir, lastAgent: prefs.lastAgent, known, notSetUp };
 }
 
 function broadcast(channel: string, ...args: unknown[]): void {
@@ -491,6 +492,8 @@ ipcMain.handle("setup:run", async (_e, skipHooks: boolean) => {
     }
     openForm = next.openForm;
   }
+  // Whether the local box can be reached now (its shoji in place, even after a run that failed later).
+  broadcast("boxes:list", listOf());
   return { ...out, need, openForm };
 });
 

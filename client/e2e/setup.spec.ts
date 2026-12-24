@@ -5,7 +5,7 @@
 // Also: an ssh box without shoji (or of another release) shows the one-liner to run there.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -151,21 +151,34 @@ test("a fresh HOME and no boxes: the first-run screen lists each change; Skip ho
   await expect(page.getByTestId("setup-notice")).toBeHidden();
 });
 
-test("Not now (Escape) leaves a note in the sidebar that opens the screen again; Set up writes the hooks", async () => {
+test("Not now (Escape) on a first run: the local box says it isn't set up and isn't reached; its Set up… opens the screen again; Set up writes the hooks and reaches it", async () => {
   const { dir, home } = scratch();
   const page = await launch(dir, home);
   const screen = page.getByTestId("setup");
   await expect(screen.getByTestId("setup-run")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(screen).toBeHidden();
+  const local = page.locator('[data-testid=box][data-box="local"]');
+  await expect(local).toHaveAttribute("data-link", "not-set-up");
+  await expect(local.getByTestId("box-not-set-up-note")).toHaveText("not set up");
+  await expect(local.getByTestId("box-not-set-up")).toContainText("Shoji isn't set up on this machine yet.");
+  if (process.env.SHOJI_E2E_SHOT) await page.screenshot({ path: process.env.SHOJI_E2E_SHOT });
+  await expect(local.getByTestId("new-space-open")).toBeHidden();
+  await expect(page.getByTestId("no-space")).toHaveText("Shoji isn't set up on this machine yet: Set up… in the sidebar.");
+  await expect(local.getByTestId("box-reconnecting-note")).toBeHidden();
+  await expect(page.getByTestId("box-reconnecting")).toBeHidden();
+  // The box says it, so the sidebar's top doesn't as well.
   const notice = page.getByTestId("setup-notice");
-  await expect(notice).toContainText("Shoji isn't set up on this machine, so the local box can't start.");
-  await notice.getByTestId("setup-reopen").click();
-  await expect(screen.getByTestId("setup-run")).toBeVisible();
   await expect(notice).toBeHidden();
+  // Not even tried: no hc was started for it.
+  await page.waitForTimeout(500);
+  expect(readdirSync(join(dir, "hc"))).toEqual([]);
+
+  await local.getByTestId("box-setup").click();
+  await expect(screen.getByTestId("setup-run")).toBeVisible();
   await screen.getByTestId("setup-not-now").click();
   await expect(screen).toBeHidden();
-  await notice.getByTestId("setup-reopen").click();
+  await local.getByTestId("box-setup").click();
 
   await screen.getByTestId("setup-run").click();
   await expect(screen.getByTestId("setup-done")).toBeVisible({ timeout: 30_000 });
@@ -176,6 +189,11 @@ test("Not now (Escape) leaves a note in the sidebar that opens the screen again;
   await page.keyboard.press("Escape");
   await expect(screen).toBeHidden();
   await expect(notice).toBeHidden();
+  // Set up now: the local box is reached.
+  await expect(local).toHaveAttribute("data-link", "connected", { timeout: 30_000 });
+  await expect(local.getByTestId("box-not-set-up")).toBeHidden();
+  await expect(local.getByTestId("new-space-open")).toBeVisible();
+  await expect(page.getByTestId("no-space")).toHaveText("No space yet: make one in the sidebar.");
   // SHOJI_BOX gave the boxes: no form opens.
   await expect(page.getByTestId("new-space")).toBeHidden();
 });
@@ -224,6 +242,9 @@ test("an older release installed: the upgrade screen updates it, once; the next 
   await expect(screen.locator("[data-step=hc]")).toContainText("ok");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("setup-notice")).toContainText(`Shoji ${BUNDLED_BUILD} is ready to update this machine (it has v0.1.0-rc2).`);
+  // Not now on an upgrade: the local box keeps working with the shoji it has.
+  await expect(page.locator('[data-testid=box][data-box="local"]')).toHaveAttribute("data-link", "connected");
+  await expect(page.locator('[data-testid=box][data-box="local"]').getByTestId("box-not-set-up")).toBeHidden();
   await page.getByTestId("setup-reopen").click();
   await screen.getByTestId("setup-run").click();
   await expect(screen.getByTestId("setup-done")).toBeVisible({ timeout: 30_000 });

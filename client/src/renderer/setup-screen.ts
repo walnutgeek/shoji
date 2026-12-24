@@ -3,8 +3,10 @@
 // older release (upgrade), or the same build with install-local's dry run still having changes to
 // make (unfinished: a run that failed after copying the binary): a modal like the settings, listing each change install-local's dry run
 // would make (what is written where, and its notes), with Set up, Skip hooks and Not now. Set up
-// shows each step's outcome, errors too. Not now (or Escape) closes it, and a notice at the top of
-// the sidebar says the local box needs it, with a button that opens it again. A newer release
+// shows each step's outcome, errors too. Not now (or Escape) closes it. On a first run the local
+// box then shows it isn't set up, with Set up… (sidebar.ts), and isn't reached; on an upgrade it
+// keeps working with the shoji it has. A note at the top of the sidebar says what is left, with a
+// button that opens it again (on a first run, only when no box says it already). A newer release
 // installed than the app's own shows no screen, only a hint there to update the app. Run from a
 // checkout, the app has no shoji of its own and none of this shows.
 import type { SetupApi, SetupNeed, SetupOutcome, SetupReport } from "../shared/api";
@@ -20,6 +22,8 @@ export interface SetupScreenHooks {
   closed(): void;
   /** A first-run setup on a client with no boxes finished: open this box's new space form. */
   openForm(box: string): void;
+  /** Whether a box in the sidebar says it isn't set up (with its own Set up…): the first run's note at the top is left out then. */
+  boxSaysIt(): boolean;
   report(e: Error): void;
 }
 
@@ -68,6 +72,11 @@ export class SetupScreen {
     }
     this.take(need);
     if (needsScreen(need)) this.show();
+  }
+
+  /** The sidebar's boxes changed: the note at its top again. */
+  refresh(): void {
+    this.renderNotice();
   }
 
   private take(need: SetupNeed): void {
@@ -196,7 +205,7 @@ export class SetupScreen {
       this.notice.hidden = false;
       return;
     }
-    if (needsScreen(n) && !this.shown) {
+    if (needsScreen(n) && !this.shown && !(n.kind === "first-run" && this.hooks.boxSaysIt())) {
       this.notice.dataset.kind = n.kind;
       const text =
         n.kind === "upgrade"

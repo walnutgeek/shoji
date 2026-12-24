@@ -71,6 +71,12 @@ export interface BoxList {
    * lists them greyed until the box's state comes in, so a box down at startup still shows them.
    */
   known: Record<string, KnownSpace[]>;
+  /**
+   * Boxes this client doesn't reach until Shoji is set up on this machine: `local`, while the
+   * packaged app has its own shoji to set it up with and ~/.local/bin/shoji is missing (ticket
+   * 36's first run, also after Not now). The sidebar says so, with Set up….
+   */
+  notSetUp: string[];
 }
 
 export interface BoxApi {

@@ -204,7 +204,9 @@ tileApi.onLink((key, address, state) => {
 
 // --- Boxes: the list, each one's line and state ---------------------------------------------------
 
-let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {}, lastAgent: {}, known: {} };
+let boxList: BoxList = { boxes: [], collapsed: [], lastDir: {}, lastAgent: {}, known: {}, notSetUp: [] };
+/** A box this client doesn't reach until this machine is set up (`BoxList.notSetUp`). */
+const notSetUp = (box: string) => boxList.notSetUp.includes(box);
 /** Each box's state as last known (kept while it's down), and its line. */
 const states = new Map<string, BoxState>();
 const links = new Map<string, BoxLink>();
@@ -249,7 +251,7 @@ function renderBanner(): void {
   // own overlays: the main area shows one for it.
   const waiting = space && spaceBox && !states.has(spaceBox) ? spaceBox : null;
   spaceWait.classList.toggle("shown", waiting !== null);
-  if (waiting) spaceWait.firstElementChild!.textContent = `${down(waiting) ? "Reconnecting" : "Connecting"} to ${waiting}…`;
+  if (waiting) spaceWait.firstElementChild!.textContent = notSetUp(waiting) ? `Shoji isn't set up on this machine yet: Set up… under ${waiting} in the sidebar.` : `${down(waiting) ? "Reconnecting" : "Connecting"} to ${waiting}…`;
   agentMissing.render(waiting ? null : space, spaceBox, choicesOf(states, spaceBox));
 }
 
@@ -264,11 +266,14 @@ function takeList(list: BoxList): void {
     loaded.delete(b);
   }
   for (const b of list.boxes) {
+    // Not set up: not even tried, until a list says it is.
+    if (notSetUp(b)) continue;
     if (!links.has(b)) void boxApi.link(b).then(showLink, () => {});
     load(b);
   }
   render();
   markReady();
+  setupScreen.refresh();
 }
 boxApi.onList(takeList);
 void boxApi
@@ -310,7 +315,7 @@ function load(box: string): void {
 }
 /** Tests wait for this: every box's state is shown and every handler and test hook is in place. */
 function markReady(): void {
-  if (floors && boxList.boxes.every((b) => loaded.has(b))) document.documentElement.dataset.ready = "true";
+  if (floors && boxList.boxes.every((b) => loaded.has(b) || notSetUp(b))) document.documentElement.dataset.ready = "true";
 }
 // Coming back to the window is looking at its focused tile again.
 window.addEventListener("focus", () => apply());
@@ -322,7 +327,7 @@ function boxesNow() {
   return boxList.boxes.map((box) => {
     const state = states.get(box) ?? null;
     const spaces = state?.spaces ?? (boxList.known[box] ?? []).map((k): SpaceView => ({ ...k, tiles: [], columns: [], sharedColumns: false }));
-    return { box, collapsed: boxList.collapsed.includes(box), state, link: links.get(box) ?? null, spaces };
+    return { box, collapsed: boxList.collapsed.includes(box), state, link: links.get(box) ?? null, spaces, notSetUp: notSetUp(box) };
   });
 }
 
@@ -333,6 +338,7 @@ const sidebar = new Sidebar(document.getElementById("sidebar")!, {
   placeTerminal: (box, terminal) => placeTerminal(box, terminal),
   spaceStatus: (box, s) => ({ shown: mostUrgent(s.tiles.map((t) => attention.of(refKey(box, t.id)))), badged: spaceBadged(box, s) }),
   newTile: () => (tileDialog.open ? tileDialog.close() : openTileDialog()),
+  setUp: () => setupScreen.show(),
   help: () => toggleHelp(),
   report: (e) => report(e),
 });
@@ -350,6 +356,7 @@ function render(): void {
   attention.keep(boxes.flatMap((b) => b.spaces.flatMap((s) => s.tiles.map((t) => refKey(b.box, t.id)))));
   document.title = windowTitle(shown, shown ? box : (boxList.boxes[0] ?? null));
   noSpace.hidden = shown !== null;
+  noSpace.textContent = boxList.boxes.length > 0 && boxList.boxes.every(notSetUp) ? "Shoji isn't set up on this machine yet: Set up… in the sidebar." : "No space yet: make one in the sidebar.";
   if (key !== shownSpace) {
     // What the dialog offered, and what went wrong, was about the space shown before.
     tileDialog.close();
@@ -1529,6 +1536,8 @@ const setupScreen = new SetupScreen(window.shoji.setup, document.getElementById(
     formAfterSetup = box;
     render();
   },
+  // A box that isn't set up has its own Set up…, so the sidebar's top needn't say it too.
+  boxSaysIt: () => boxList.notSetUp.length > 0,
   report,
 });
 void setupScreen.start();

@@ -78,6 +78,15 @@ export class LocalSetup {
     return join(this.env.HOME || homedir(), ".local", "bin", "shoji");
   }
 
+  /**
+   * Whether this machine has no shoji yet while the app could set it up (it has one of its own):
+   * then the local box isn't reached until it is set up, as there is nothing there to reach.
+   * Asked without running anything.
+   */
+  localMissing(): boolean {
+    return this.bundled !== null && !existsSync(this.installedPath);
+  }
+
   /** The bundled binary's build id (the release tag), asked once; null without one. */
   bundledBuild(): Promise<string | null> {
     this.bundledBuildP ??= this.bundled ? buildIdOf(this.bundled, this.env) : Promise.resolve(null);
