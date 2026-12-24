@@ -5,7 +5,7 @@ import { settingField, SETTING_SECTIONS } from "../src/settings/form";
 import { defaultSettings, SETTINGS } from "../src/settings/settings";
 
 describe("the sections", () => {
-  test("Layout has the floors; Terminal has font, size, line height and copy on select", () => {
+  test("Layout has the floors; Terminal has font, size, line height and copy on select; Updates the check", () => {
     expect(SETTING_SECTIONS.map((s) => [s.title, s.fields.map((f) => [f.key, f.label])])).toEqual([
       [
         "Layout",
@@ -23,6 +23,7 @@ describe("the sections", () => {
           ["terminal.copyOnSelect", "Copy on select"],
         ],
       ],
+      ["Updates", [["updates.check", "Check for updates"]]],
     ]);
   });
 
@@ -50,6 +51,10 @@ describe("one field for the settings now", () => {
 
   test("copy on select: a checkbox", () => {
     expect(settingField(defaultSettings(), "terminal.copyOnSelect")).toEqual({ control: "checkbox", value: false, reset: false });
+  });
+
+  test("the update check: a checkbox, on", () => {
+    expect(settingField(defaultSettings(), "updates.check")).toEqual({ control: "checkbox", value: true, reset: false });
   });
 
   test("the reset shows only when the value differs from its default", () => {

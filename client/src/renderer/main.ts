@@ -54,6 +54,7 @@ import { SettingsDialog } from "./settings-dialog";
 import { Edges } from "./edges";
 import { Drags } from "./drag";
 import { FinishedStripUi } from "./finished-strip";
+import { UpdateNoticeUi } from "./update-notice";
 import { el, Sidebar, statusText } from "./sidebar";
 
 declare global {
@@ -1505,6 +1506,9 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
   closed: () => keyboardToFocusedTile(),
   report,
 });
+
+// The update notice (ticket 37), above the sidebar footer's line.
+new UpdateNoticeUi(document.getElementById("update")!, window.shoji.update, window.shoji.clipboard);
 
 /** Closes (by tile key) at once, or first asks in the tile while a program other than the shell runs in it. */
 async function closeTile(id: string): Promise<void> {

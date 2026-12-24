@@ -13,6 +13,7 @@ const DEFAULTS = {
   "terminal.fontSize": 14,
   "terminal.lineHeight": 1,
   "terminal.copyOnSelect": false,
+  "updates.check": true,
 };
 
 describe("the settings and their ranges", () => {
@@ -26,6 +27,10 @@ describe("the settings and their ranges", () => {
     expect(SETTINGS["terminal.fontSize"]).toMatchObject({ kind: "whole", default: 14, min: 8, max: 32, unit: "px" });
     expect(SETTINGS["terminal.lineHeight"]).toMatchObject({ kind: "stepped", default: 1, min: 1, max: 2, step: 0.1 });
     expect(SETTINGS["terminal.copyOnSelect"]).toMatchObject({ kind: "onOff", default: false });
+  });
+
+  test("the update check (ticket 37): on by default", () => {
+    expect(SETTINGS["updates.check"]).toMatchObject({ kind: "onOff", default: true });
   });
 
   test("the defaults; the floors are the engine's", () => {
@@ -105,7 +110,7 @@ describe("writing the file", () => {
   });
 
   test("what is written reads back the same", () => {
-    const s = { "floor.terminal": 100, "floor.viewer": 1200, "terminal.font": "Iosevka", "terminal.fontSize": 9, "terminal.lineHeight": 1.4, "terminal.copyOnSelect": true };
+    const s = { "floor.terminal": 100, "floor.viewer": 1200, "terminal.font": "Iosevka", "terminal.fontSize": 9, "terminal.lineHeight": 1.4, "terminal.copyOnSelect": true, "updates.check": false };
     expect(parseSettings(JSON.parse(JSON.stringify(serializeSettings(s))))).toEqual(s);
   });
 });

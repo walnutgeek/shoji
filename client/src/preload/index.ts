@@ -73,6 +73,12 @@ const api: ShojiApi = {
     reset: (key) => ipcRenderer.invoke("settings:reset", key),
     onChange: (cb) => void ipcRenderer.on("settings:changed", (_e, settings) => cb(settings)),
   },
+  update: {
+    get: () => ipcRenderer.invoke("update:get"),
+    onNotice: (cb) => void ipcRenderer.on("update:notice", (_e, notice) => cb(notice)),
+    dismiss: (version) => ipcRenderer.send("update:dismiss", version),
+    open: () => ipcRenderer.send("update:open"),
+  },
 };
 
 contextBridge.exposeInMainWorld("shoji", api);

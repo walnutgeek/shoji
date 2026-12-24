@@ -58,6 +58,16 @@
       #error[hidden] { display: none; }
       #error span { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
       #sidebar #error button { background: none; border: none; color: #aaa; cursor: pointer; padding: 0 2px; }
+      /* The update notice (ticket 37): one quiet line above the footer's; a click shows the upgrade step under it. */
+      #update { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+      #update[hidden], #update .step[hidden] { display: none; }
+      #update .line { display: flex; align-items: center; gap: 4px; }
+      #sidebar #update .link { flex: 1; text-align: left; color: #9a9a9a; }
+      #sidebar #update .link:hover { color: #9cc2ff; }
+      #sidebar #update .dismiss { background: none; border: none; color: #888; cursor: pointer; padding: 0 2px; }
+      #update .step { display: flex; align-items: center; gap: 4px; }
+      #update code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 11px; color: #ccc; background: #1e1e1e; padding: 2px 4px; border-radius: 3px; user-select: all; }
+      #sidebar #update .step .link { color: #9cc2ff; }
       #sidebar #add-box .icon { background: none; border: none; color: #999; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; border-radius: 3px; }
       #sidebar #add-box .icon:hover { background: #3a3a3a; color: #fff; }
       .space-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -275,6 +285,7 @@
       </form>
       <div id="add-box">
         <div id="error" data-testid="error" role="alert" hidden><span></span><button type="button" data-testid="error-dismiss" title="Dismiss" aria-label="Dismiss">×</button></div>
+        <div id="update" data-testid="update-notice" hidden></div>
         <div class="foot">
           <button type="button" class="link" data-testid="add-box">+ box</button>
           <button type="button" class="link" data-testid="add-tile" title="New tile, right of the focused column (Ctrl+B A)" disabled>+ tile</button>

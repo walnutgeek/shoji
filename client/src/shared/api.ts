@@ -15,8 +15,9 @@ import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
 import type { SettingKey, Settings } from "../settings/settings";
+import type { UpdateNotice } from "../update/update";
 
-export type { SettingKey, Settings };
+export type { SettingKey, Settings, UpdateNotice };
 export type { AgentChoice, AgentKind, Cell, Column, SavedLayout, TileDrop, CloseCheck, FeedShown, KnownSpace, Outcome, Rect, SpaceAgent, SpaceView, UnplacedView };
 export type { TileView, TileStatus } from "../space/spaces";
 
@@ -270,6 +271,21 @@ export interface SettingsApi {
   onChange(cb: (settings: Settings) => void): void;
 }
 
+/**
+ * The update notice (ticket 37): a packaged app's daily check for a newer release, by the main
+ * process (`main/update-check.ts`). Never in a checkout, nor with the `updates.check` setting off.
+ */
+export interface UpdateApi {
+  /** The notice to show now, or null for none. */
+  get(): Promise<UpdateNotice | null>;
+  /** Every change: a newer release found, dismissed, or the check turned off (null). */
+  onNotice(cb: (notice: UpdateNotice | null) => void): void;
+  /** Hides the notice for `version` until a newer one. */
+  dismiss(version: string): void;
+  /** Opens the notice's link step in the browser (the main process's own URL, never one from here). */
+  open(): void;
+}
+
 export interface ShojiApi {
   box: BoxApi;
   spaces: SpacesApi;
@@ -278,4 +294,5 @@ export interface ShojiApi {
   viewer: ViewerApi;
   clipboard: ClipboardApi;
   settings: SettingsApi;
+  update: UpdateApi;
 }
