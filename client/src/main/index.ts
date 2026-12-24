@@ -20,6 +20,8 @@
 //   SHOJI_GATEWAY_LOCAL_PORT  the local end of the first ssh box's forward (default: a free port;
 //                             every other ssh box gets a free port)
 //   SHOJI_SPACE_VIEWER  "off": a new space opens its agent tile only, no viewer tile (tests)
+//   SHOJI_RELEASES_URL, SHOJI_UPDATE_AS  the update check's releases page, and in a checkout a
+//                       packaged app to act as (tests; see update-check.ts)
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -47,6 +49,7 @@ import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
 import { SettingsStore } from "./settings";
 import { handleSettings } from "./settings-ipc";
+import { handleUpdates } from "./update-check";
 import { grantLocalFonts } from "./permissions";
 import { runSmokeTest, SMOKE_FLAG } from "./smoke";
 
@@ -604,11 +607,13 @@ ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(ke
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
-handleSettings(new SettingsStore(configBase));
+const settingsStore = new SettingsStore(configBase);
+handleSettings(settingsStore);
 
-// The packaged app's start check (smoke.ts) opens no client window.
+// The packaged app's start check (smoke.ts) opens no client window, and checks for no update.
 if (process.argv.includes(SMOKE_FLAG)) runSmokeTest();
 else void app.whenReady().then(() => {
+  handleUpdates(settingsStore, configBase);
   app.dock?.setIcon(nativeImage.createFromPath(ICON));
   grantLocalFonts((wc) => viewers.has(wc));
   createWindow();
