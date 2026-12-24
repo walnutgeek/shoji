@@ -1,8 +1,9 @@
 // The per-box gateway: stores artifacts, renders kit templates, queues reviews, serves the viewer shell.
-import { writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } from "./store";
 import { renderCard, validateCard } from "./templates/card";
 import { renderDiff, validateDiff } from "./templates/diff";
+import { isMarkdown, markdownTitle, renderMarkdown } from "./templates/markdown";
 import { shellHtml } from "./viewer/shell";
 import { BUILD_ID } from "./build";
 import { hcBin, hcRunner, herdrBin, herdrRunner, nudge, nudgeHc, validHcTarget, validTarget, type HcApi, type HerdrRun } from "./nudge";
@@ -117,9 +118,17 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
         render = (vdir, rid) => writeFileSync(`${vdir}/index.html`, renderDiff(diff, rid));
       } else {
         if (!b.source) throw new Error("page: source path is required");
-        title = b.title ?? b.source.split("/").filter(Boolean).pop()!;
         const src = b.source;
-        render = (vdir) => copyInto(src, vdir);
+        if (isMarkdown(src) && statSync(src).isFile()) {
+          // A markdown file is rendered, not copied: its relative links and images don't come along.
+          const text = readFileSync(src, "utf8");
+          title = b.title ?? markdownTitle(text) ?? src.split("/").pop()!;
+          const t = title;
+          render = (vdir) => writeFileSync(`${vdir}/index.html`, renderMarkdown(text, t));
+        } else {
+          title = b.title ?? src.split("/").filter(Boolean).pop()!;
+          render = (vdir) => copyInto(src, vdir);
+        }
       }
     } catch (e) {
       return json({ error: (e as Error).message }, 400);

@@ -7,7 +7,7 @@ The gateway starts on first use; artifacts are grouped by project (your git repo
 
     show card [--slug S] [--review] [--timeout SEC] [--json]   < card.json
     show diff [--slug S] [--review] [--timeout SEC] [--json]   < diff.json
-    show page <file.html|dir> [--slug S] [--title T]
+    show page <file.html|file.md|dir> [--slug S] [--title T]
     show --await <rid> [--timeout SEC] [--json]
     show list
 
@@ -67,3 +67,7 @@ the end under "also changed".
 
 Any self-contained HTML file, or a directory with index.html. It renders sandboxed: scripts run,
 but it has no access to the viewer and cannot answer reviews.
+
+A markdown file (`.md`, `.markdown`) is rendered as a page in the viewer's styles, titled by its
+first `# ` heading unless --title says otherwise. Only the file is taken: its relative links and
+images don't work in the page.

@@ -137,6 +137,21 @@ test("show page serves a freeform HTML file", async () => {
   expect(await (await fetch(url)).text()).toBe("<h1>Bench results</h1>");
 });
 
+test("show page renders a markdown file, titled by its first heading", async () => {
+  const f = join(work, "notes.md");
+  writeFileSync(f, "# Runner on cr02\n\nStatus: **ready**\n\n- [ ] step one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
+  const r = await show(["page", f]).done;
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("runner-on-cr02");
+  const url = /http:\/\/\S+/.exec(r.out)![0];
+  const html = await (await fetch(url)).text();
+  expect(html).toContain("<title>Runner on cr02</title>");
+  expect(html).toContain("<strong>ready</strong>");
+  expect(html).toContain("<table>");
+  expect(html).toContain('type="checkbox"');
+  expect(html).not.toContain("# Runner on cr02");
+});
+
 test("show help prints the manual with the input formats", async () => {
   const r = await show(["help"]).done;
   expect(r.code).toBe(0);
