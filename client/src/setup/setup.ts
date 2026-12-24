@@ -74,6 +74,20 @@ export interface SetupReport {
 
 const ACTIONS: readonly string[] = ["create", "update", "none", "skip"];
 
+/** One step of the report as install-local writes it: every field of its kind, `error` only if a string. */
+function validStep(s: unknown): s is SetupStep {
+  if (typeof s !== "object" || s === null) return false;
+  const v = s as Record<string, unknown>;
+  return (
+    typeof v.id === "string" &&
+    typeof v.action === "string" &&
+    ACTIONS.includes(v.action) &&
+    typeof v.path === "string" &&
+    typeof v.detail === "string" &&
+    (v.error === undefined || typeof v.error === "string")
+  );
+}
+
 /** install-local's `--json` output, checked; throws saying what is wrong with it. */
 export function parseReport(text: string): SetupReport {
   let v: Record<string, unknown>;
@@ -87,10 +101,9 @@ export function parseReport(text: string): SetupReport {
   for (const k of ["dryRun", "changed", "ok"] as const) if (typeof v[k] !== "boolean") throw new Error(`install-local's report has no ${k}`);
   for (const k of ["build", "hc"] as const) if (typeof v[k] !== "string") throw new Error(`install-local's report has no ${k}`);
   if (!Array.isArray(v.steps)) throw new Error("install-local's report has no steps");
-  const steps = v.steps.map((s: Record<string, unknown>, i): SetupStep => {
-    const ok = typeof s === "object" && s !== null && typeof s.id === "string" && typeof s.action === "string" && ACTIONS.includes(s.action) && typeof s.path === "string" && typeof s.detail === "string" && (s.error === undefined || typeof s.error === "string");
-    if (!ok) throw new Error(`install-local's report has a step it can't read (step ${i + 1})`);
-    return { id: s.id as string, action: s.action as StepAction, path: s.path as string, detail: s.detail as string, ...(s.error !== undefined ? { error: s.error as string } : {}) };
+  const steps = (v.steps as unknown[]).map((s, i): SetupStep => {
+    if (!validStep(s)) throw new Error(`install-local's report has a step it can't read (step ${i + 1})`);
+    return { id: s.id, action: s.action, path: s.path, detail: s.detail, ...(s.error !== undefined ? { error: s.error } : {}) };
   });
   if (!Array.isArray(v.notes) || !v.notes.every((n) => typeof n === "string")) throw new Error("install-local's report has notes it can't read");
   return { format: 1, dryRun: v.dryRun as boolean, build: v.build as string, hc: v.hc as string, changed: v.changed as boolean, ok: v.ok as boolean, steps, notes: v.notes as string[] };

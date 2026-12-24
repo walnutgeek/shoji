@@ -10,7 +10,7 @@
 //
 //   SHOJI_RELEASES_URL  the releases page (default github.com/walnutgeek/shoji/releases), as for
 //                       scripts/install.sh (tests)
-//   SHOJI_UPDATE_AS     JSON, read only in a checkout (e2e): run as a packaged app would, with
+//   SHOJI_UPDATE_AS     JSON, read only in a checkout (e2e; checkout-seam.ts): run as a packaged app would, with
 //                       {"version", "execPath", "platform"?, "arch"?, "home"?, "caskroom"?}
 //
 // Dismissing the notice keeps that version in `<config>/.update.json`, until a newer one.
@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
 import { RELEASES_URL } from "../shared/links";
 import { installMethod, noticeFor, tagFromUrl, upgradeStep, type UpdateNotice } from "../update/update";
+import { checkoutSeam } from "./checkout-seam";
 import type { SettingsStore } from "./settings";
 import { loadUpdateState, saveUpdateState, type UpdateState } from "./update-state";
 
@@ -42,9 +43,10 @@ function running(env: NodeJS.ProcessEnv): Running | null {
   if (app.isPackaged) {
     return { version: app.getVersion(), execPath: process.execPath, platform: process.platform, arch: process.arch, home, caskroom: process.platform === "darwin" && CASKROOMS.some((d) => existsSync(d)) };
   }
-  if (!env.SHOJI_UPDATE_AS) return null;
+  const seam = checkoutSeam("SHOJI_UPDATE_AS", app.isPackaged, env);
+  if (!seam) return null;
   try {
-    const as = JSON.parse(env.SHOJI_UPDATE_AS) as Partial<Running>;
+    const as = JSON.parse(seam) as Partial<Running>;
     if (typeof as.version !== "string" || typeof as.execPath !== "string") throw new Error("expected a version and an execPath");
     return { platform: process.platform, arch: process.arch, home, caskroom: false, ...as } as Running;
   } catch (e) {

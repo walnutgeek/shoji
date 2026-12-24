@@ -2,14 +2,15 @@
 // against the packaged app's own `shoji` (bundled.ts), and running that one's `install-local`
 // (`--dry-run --json` for the screen's list, `--json` to set up). Which screen shows is
 // `decideSetup` (setup/setup.ts). Without a bundled binary (a checkout, the Nix app) nothing shows.
-//   SHOJI_BUNDLED_SHOJI  read only in a checkout (tests): the binary to treat as the bundled one, since an app run
-//                        from a checkout has none
+//   SHOJI_BUNDLED_SHOJI  read only in a checkout (e2e; checkout-seam.ts): the binary to treat as the bundled
+//                        one, since an app run from a checkout has none
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { decideSetup, parseReport, type InstalledCli, type SetupNeed, type SetupReport } from "../setup/setup";
 import { bundledShoji } from "./bundled";
+import { checkoutSeam } from "./checkout-seam";
 
 /** What a run of install-local came to: its report, or why there is none. */
 export interface SetupOutcome {
@@ -60,9 +61,13 @@ export class LocalSetup {
    */
   private unfinished: SetupNeed | null = null;
 
-  /** `packaged`: app.isPackaged; the test seam is read only when false, as SHOJI_UPDATE_AS is. */
+  /**
+   * `packaged`: app.isPackaged. A packaged app's bundled binary is the one in its resources (none
+   * in the Nix app); from a checkout, SHOJI_BUNDLED_SHOJI's when set (checkout-seam.ts), else none,
+   * as Electron's own resources hold no shoji.
+   */
   constructor(packaged: boolean, private readonly env: NodeJS.ProcessEnv = process.env) {
-    this.bundled = (!packaged && env.SHOJI_BUNDLED_SHOJI) || bundledShoji();
+    this.bundled = checkoutSeam("SHOJI_BUNDLED_SHOJI", packaged, env) ?? bundledShoji();
   }
 
   /** ~/.local/bin/shoji, where install-local puts it. */
