@@ -63,15 +63,20 @@ note() { printf '  %s%s%s\n' "$DIM" "$1" "$RESET"; }
 warn() { printf '  %s⚠ %s%s\n' "$YELLOW" "$1" "$RESET"; }
 
 # open_url URL opens it in the human's browser, cross-platform incl. WSL.
+# The opener runs detached: xdg-open, for one, can block until the browser
+# exits, which would leave the wizard stuck.
 open_url() {
-  local url="$1"
+  local url="$1" opener="" c
   printf '  %s↗ opening%s %s\n' "$GREEN" "$RESET" "$url"
-  { if   command -v wslview     >/dev/null 2>&1; then wslview "$url"
-    elif command -v explorer.exe >/dev/null 2>&1; then explorer.exe "$url"
-    elif command -v xdg-open    >/dev/null 2>&1; then xdg-open "$url"
-    elif command -v open        >/dev/null 2>&1; then open "$url"
-    else warn "couldn't open a browser; visit it manually: $url"; fi
-  } >/dev/null 2>&1 || warn "couldn't open a browser, so visit it manually: $url"
+  for c in wslview explorer.exe xdg-open open; do
+    if command -v "$c" >/dev/null 2>&1; then opener="$c"; break; fi
+  done
+  if [[ -z "$opener" ]]; then
+    warn "couldn't open a browser; visit it manually: $url"
+    return
+  fi
+  ( "$opener" "$url" >/dev/null 2>&1 & )
+  note "(if no browser opens, visit it manually)"
 }
 
 # pause "msg" waits for the human to confirm they've done the manual part.
