@@ -251,7 +251,12 @@ test("a box that's down at startup lists its spaces greyed, by their last known 
   await expect(entry("local", "proj")).toHaveAttribute("data-offline", "false");
   // No stale status while it's down.
   await expect(boxEl("oma").getByTestId("box-status")).toBeHidden();
-  await page.screenshot({ path: test.info().outputPath("oma-down-at-startup.png") });
+  // Retried: soon after a relaunch that didn't wait (noWait), headless Chromium sometimes refuses to
+  // capture ("Unable to capture screenshot") until the resized window has drawn a frame. It failed
+  // this test in 5 CI runs (2026-12-17 to 12-25); the picture is for review, not an assertion.
+  await expect(async () => {
+    await page.screenshot({ path: test.info().outputPath("oma-down-at-startup.png") });
+  }).toPass({ timeout: 10_000 });
 
   await entry("oma", "Server").click();
   await expect(page).toHaveTitle(`Server · ${join(root, "oma", "proj")} · oma — Shoji`);
