@@ -66,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/insta
 
 `--cli-only` is `local --release`: it sets up the machine it runs on. The script is POSIX sh, so `| bash` works too, as does the older `| bash -s -- local --release`. With no box and no `--cli-only` it installs the app instead (see [Packages](#packages)).
 
-The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name one to install it. Assets are `shoji-<target>` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64`, plus `SHA256SUMS`, so you can also fetch one by hand and check it with `sha256sum -c --ignore-missing SHA256SUMS`. The darwin binaries are ad-hoc signed.
+The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name one to install it. Assets are `shoji-<target>` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64`, plus `SHA256SUMS`, so you can also fetch one by hand and check it with `sha256sum -c --ignore-missing SHA256SUMS`. The darwin binaries are signed with a Developer ID and notarized.
 
 **Upgrade:** run the same command again. Running it with the release already installed changes nothing. A newer release replaces the binary; a running gateway keeps the old one until the next `show` (or the client's supervisor) sees the new build id and replaces it. `shoji build-id` prints the installed release's tag.
 
@@ -84,7 +84,7 @@ Each [release](https://github.com/walnutgeek/shoji/releases) also has the client
 | Debian, Ubuntu | `shoji_<ver>_amd64.deb`, `shoji_<ver>_arm64.deb` |
 | Other Linux | `shoji-<ver>-linux-x64.tar.gz`, `shoji-<ver>-linux-arm64.tar.gz` |
 
-All are in the release's `SHA256SUMS`. The macOS app is signed only ad hoc for now, so macOS refuses the first open of a downloaded `.dmg` or `.zip` until you allow it in System Settings → Privacy & Security (Open Anyway); the install script's copy opens as is, because curl doesn't mark it as downloaded. Developer ID signing and notarization are coming ([#34](https://github.com/walnutgeek/shoji/issues/34)). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. The app runs `~/.local/bin/shoji` and hc as a checkout does, and its setup screen installs them from the `shoji` it carries, of the same release.
+All are in the release's `SHA256SUMS`. The macOS app is signed with a Developer ID and notarized, and the `.dmg` has its ticket stapled, so a downloaded copy opens with only macOS's usual "downloaded from the internet" prompt (from `v0.1.0-rc5`). The `.deb` installs to `/opt/Shoji` (`shoji-app` on the PATH, not `shoji`, which stays the CLI) and works with Electron's sandbox on Ubuntu 24.04+: its postinst loads an AppArmor profile for the app. The app runs `~/.local/bin/shoji` and hc as a checkout does, and its setup screen installs them from the `shoji` it carries, of the same release.
 
 The install script, with no box named, installs one of these for this machine ([Try it](#try-it)):
 
