@@ -6,9 +6,9 @@ A workspace client for a farm of coding agents: humans talk, agents show. See [D
 
 ## Try it
 
-Shoji runs on macOS and Linux, x64 and arm64. Install the app one of two ways:
+Shoji runs on macOS and Linux, x64 and arm64. Install the app one of three ways:
 
-- Download it from [Releases](https://github.com/walnutgeek/shoji/releases): the `.dmg` on macOS, the `.deb` on Debian and Ubuntu, the `.tar.gz` on other Linux ([Packages](#packages)). For now macOS asks you to allow a downloaded app once, in System Settings → Privacy & Security.
+- Download it from [Releases](https://github.com/walnutgeek/shoji/releases): the `.dmg` on macOS, the `.deb` on Debian and Ubuntu, the `.tar.gz` on other Linux ([Packages](#packages)). The macOS app is notarized, so it opens with only macOS's usual "downloaded from the internet" prompt.
 - Or run the install script. It picks the package for this OS and arch, checks it against the release's `SHA256SUMS`, and installs it: `Shoji.app` in `/Applications` on macOS; on Linux, `~/.local/share/shoji/app` with `shoji-app` in `~/.local/bin` and a launcher entry.
 
   ```sh
@@ -17,7 +17,13 @@ Shoji runs on macOS and Linux, x64 and arm64. Install the app one of two ways:
 
   `sh -s -- --version v0.1.0` picks a release. The latest skips prereleases. Running it again changes nothing.
 
-Homebrew is coming.
+- Or, on macOS with [Homebrew](https://brew.sh):
+
+  ```sh
+  brew install --cask walnutgeek/tap/shoji
+  ```
+
+  `brew upgrade --cask shoji` moves to a newer release, and the app's update notice says so. `brew uninstall --zap --cask shoji` also removes its settings, but leaves the CLI, `show` and hc in `~/.local/bin`.
 
 Then:
 

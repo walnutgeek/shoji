@@ -240,3 +240,36 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
             "${prerelease[@]}" dist/shoji-* dist/shoji_* dist/Shoji-* dist/SHA256SUMS
+
+  # Points walnutgeek/homebrew-tap's cask at this release (#38), for tags that aren't prereleases:
+  # releases/latest skips those, and so does brew. It pushes with TAP_DEPLOY_KEY, a deploy key of the
+  # tap only (scripts/homebrew-tap-wizard.sh), so it runs in the release Environment.
+  tap:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/bump-cask.sh
+          sparse-checkout-cone-mode: false
+          path: shoji
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download "$GITHUB_REF_NAME" -p SHA256SUMS
+      - env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap_key
+          chmod 600 ~/.ssh/tap_key
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:walnutgeek/homebrew-tap.git tap
+          shoji/scripts/bump-cask.sh tap/Casks/shoji.rb "$GITHUB_REF_NAME" SHA256SUMS
+          cd tap
+          if git diff --quiet; then echo "the cask is at $GITHUB_REF_NAME already"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "shoji ${GITHUB_REF_NAME#v}"
+          git push origin HEAD
