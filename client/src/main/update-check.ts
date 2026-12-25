@@ -15,7 +15,7 @@
 //
 // Dismissing the notice keeps that version in `<config>/.update.json`, until a newer one. How this
 // copy was installed is scripts/install.sh's marker, `<config>/.install.json`, when it names this
-// app; else the app's paths.
+// app at this version; else the app's paths.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
@@ -97,7 +97,7 @@ class UpdateChecker {
     if (!this.on()) return null;
     const version = noticeFor({ current: this.me.version, latest: this.latest, dismissed: this.state.dismissed });
     if (!version) return null;
-    const method = installMethod({ platform: this.me.platform, execPath: this.me.execPath, home: this.me.home, dataHome: process.env.XDG_DATA_HOME, caskroom: this.me.caskroom, marker: this.marker });
+    const method = installMethod({ platform: this.me.platform, execPath: this.me.execPath, home: this.me.home, dataHome: process.env.XDG_DATA_HOME, caskroom: this.me.caskroom, marker: this.marker, version: this.me.version });
     return { version, method, step: upgradeStep(method, version, this.me.arch, this.releases) };
   }
 

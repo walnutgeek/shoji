@@ -32,6 +32,8 @@ export type InstallMethod = "brew" | "deb" | "curl" | "dmg" | "unknown";
 export interface InstallMarker {
   method: "curl";
   path: string;
+  /** The release install.sh installed (`v0.1.0`), when the marker says. */
+  version?: string;
 }
 
 /** The marker's text read; null for anything that isn't one (no file, garbage, another schema). */
@@ -45,7 +47,7 @@ export function parseInstallMarker(text: string): InstallMarker | null {
   if (typeof v !== "object" || v === null) return null;
   const m = v as Record<string, unknown>;
   if (m.schema !== 1 || m.method !== "curl" || typeof m.path !== "string" || !/^\/.*[^/]/.test(m.path)) return null;
-  return { method: "curl", path: m.path };
+  return { method: "curl", path: m.path, ...(typeof m.version === "string" ? { version: m.version } : {}) };
 }
 
 export interface InstallPaths {
@@ -59,6 +61,8 @@ export interface InstallPaths {
   caskroom: boolean;
   /** install.sh's marker, if there is one. */
   marker?: InstallMarker | null;
+  /** The running app's version (`app.getVersion()`, `v` optional). */
+  version?: string;
 }
 
 /** `dir` is `parent` or below it (with `/` paths). */
@@ -70,6 +74,9 @@ const within = (path: string, dir: string) => {
   return path === d || under(path, d);
 };
 
+/** The marker is about this copy: it names no version, or the one running (brew, a .dmg or a .deb over a curl install leaves it behind). */
+const markerCurrent = (marker: InstallMarker, version: string | undefined) => !marker.version || !version || marker.version.replace(/^v/, "") === version.replace(/^v/, "");
+
 /** The running app's own install: the Shoji.app bundle its executable is in (macOS), else the executable. */
 function appOf(p: InstallPaths): string | null {
   if (p.platform !== "darwin") return p.execPath;
@@ -78,8 +85,10 @@ function appOf(p: InstallPaths): string | null {
 }
 
 /**
- * install.sh's marker first: when the path it installed to holds the running app, the curl
- * install (also into /Applications, where the path rules would say a .dmg). Otherwise the paths:
+ * install.sh's marker first: when the path it installed to holds the running app, and it names the
+ * running version (or none), the curl install (also into /Applications, where the path rules would
+ * say a .dmg). A marker for another version is stale: whatever replaced that install left it behind,
+ * so `brew install --cask --force` over a curl install is brew from its first upgrade on. Otherwise the paths:
  * Linux: under /opt or /usr is the .deb (/opt/Shoji); under ~/.local/share/shoji (or
  * $XDG_DATA_HOME/shoji) the curl tarball.
  * macOS: Shoji.app in /Applications or ~/Applications, brew's when a Caskroom/shoji exists; else in
@@ -87,7 +96,7 @@ function appOf(p: InstallPaths): string | null {
  */
 export function installMethod(p: InstallPaths): InstallMethod {
   const app = appOf(p);
-  if (p.marker && app && (p.platform === "darwin" || p.platform === "linux") && within(app, p.marker.path)) return "curl";
+  if (p.marker && app && (p.platform === "darwin" || p.platform === "linux") && within(app, p.marker.path) && markerCurrent(p.marker, p.version)) return "curl";
   if (p.platform === "linux") {
     if (under(p.execPath, "/opt") || under(p.execPath, "/usr")) return "deb";
     const data = [`${p.home}/.local/share`, ...(p.dataHome ? [p.dataHome] : [])];

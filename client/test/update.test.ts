@@ -80,6 +80,24 @@ describe("how this copy was installed", () => {
       expect(linuxWith("/home/u/Downloads/x/shoji-app", at("/srv/apps/shoji/app"))).toBe("unknown");
       expect(linuxWith("/opt/Shoji/shoji-app", at("/home/u/.local/share/shoji/app"))).toBe("deb");
     });
+
+    // A curl install that brew --force, a .dmg or a .deb later replaced leaves the marker behind: it
+    // names the version install.sh put there, so one that isn't the running version is stale.
+    test("a marker for another version than the running one is stale: the path rules decide", () => {
+      const app = "/Applications/Shoji.app/Contents/MacOS/Shoji";
+      const was = (version: string) => ({ method: "curl" as const, path: "/Applications/Shoji.app", version });
+      const run = (marker: ReturnType<typeof was>, version: string, caskroom: boolean) => installMethod({ platform: "darwin", execPath: app, home: mac, caskroom, marker, version });
+      expect(run(was("v0.1.0"), "0.1.1", true)).toBe("brew");
+      expect(run(was("v0.1.0"), "0.1.1", false)).toBe("dmg");
+      expect(run(was("v0.1.1"), "0.1.1", true)).toBe("curl");
+      expect(run(was("0.1.1"), "v0.1.1", true)).toBe("curl");
+      expect(installMethod({ platform: "linux", execPath: "/srv/apps/shoji/app/shoji-app", home, caskroom: false, marker: { method: "curl", path: "/srv/apps/shoji/app", version: "v0.1.0" }, version: "0.1.1" })).toBe("unknown");
+    });
+
+    test("a marker without a version, or no running version given, still counts", () => {
+      expect(darwinWith("/Applications/Shoji.app/Contents/MacOS/Shoji", at("/Applications/Shoji.app"), true)).toBe("curl");
+      expect(installMethod({ platform: "darwin", execPath: "/Applications/Shoji.app/Contents/MacOS/Shoji", home: mac, caskroom: true, marker: at("/Applications/Shoji.app"), version: "0.1.1" })).toBe("curl");
+    });
   });
 
   test("another platform is unknown", () => {
@@ -89,7 +107,8 @@ describe("how this copy was installed", () => {
 
 describe("install.sh's marker", () => {
   test("read: its method and the path it installed to", () => {
-    expect(parseInstallMarker('{"schema":1,"method":"curl","path":"/Applications/Shoji.app","version":"v0.1.0"}')).toEqual({ method: "curl", path: "/Applications/Shoji.app" });
+    expect(parseInstallMarker('{"schema":1,"method":"curl","path":"/Applications/Shoji.app","version":"v0.1.0"}')).toEqual({ method: "curl", path: "/Applications/Shoji.app", version: "v0.1.0" });
+    expect(parseInstallMarker('{"schema":1,"method":"curl","path":"/Applications/Shoji.app"}')).toEqual({ method: "curl", path: "/Applications/Shoji.app" });
   });
 
   test("garbage, another schema or method, or no absolute path: none", () => {
@@ -167,7 +186,7 @@ describe("the state file", () => {
     writeFileSync(installMarkerPath(base), "{not json");
     expect(loadInstallMarker(base)).toBeNull();
     writeFileSync(installMarkerPath(base), '{"schema":1,"method":"curl","path":"/Applications/Shoji.app","version":"v0.1.0"}\n');
-    expect(loadInstallMarker(base)).toEqual({ method: "curl", path: "/Applications/Shoji.app" });
+    expect(loadInstallMarker(base)).toEqual({ method: "curl", path: "/Applications/Shoji.app", version: "v0.1.0" });
   });
 
   test("keeps the dismissed version; missing or unreadable is nothing dismissed", () => {
