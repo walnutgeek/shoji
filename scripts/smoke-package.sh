@@ -73,10 +73,21 @@ case "$(uname -s)" in
       grep -q 'source=Notarized Developer ID' "$work/spctl" || { echo "Gatekeeper doesn't take $dmg as notarized"; exit 1; }
       xcrun stapler validate "$dmg"
     fi
+    # Right after the app quits, something (on a logged-in Mac, Spotlight or the Gatekeeper scanner)
+    # can keep the volume busy for a few seconds: retry, then force. The trap detaches it on a failure
+    # too, so a self-hosted runner isn't left with the image mounted.
+    detach() {
+      for _ in 1 2 3 4 5 6; do
+        hdiutil detach "$work/dmg" >/dev/null 2>&1 && return 0
+        sleep 5
+      done
+      hdiutil detach -force "$work/dmg" >/dev/null
+    }
     mkdir "$work/dmg"
+    trap 'hdiutil detach -force "$work/dmg" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
     hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$dmg" >/dev/null
     app_ok "$work/dmg/Shoji.app"
-    hdiutil detach "$work/dmg" >/dev/null
+    detach
     ditto -x -k "$dist/Shoji-$ver-$arch.zip" "$work/zip"
     app_ok "$work/zip/Shoji.app"
     ;;
