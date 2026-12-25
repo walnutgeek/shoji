@@ -8,6 +8,9 @@
 #          it; with user namespaces restricted, as Ubuntu 24.04+ does by default (forced here), that
 #          takes the AppArmor profile its postinst loads. The .tar.gz, unpacked, run with
 #          --no-sandbox (a tarball install gets no profile: that is the curl script's)
+#   With SHOJI_EXPECT_NOTARIZED=1 (the release), also on macOS: Gatekeeper accepts the app and the
+#          .dmg as notarized Developer ID, both have their ticket stapled, and the bundled shoji is
+#          signed by the Developer ID with the hardened runtime and allow-jit (scripts/mac-sign.sh)
 # Usage: scripts/smoke-package.sh <tag>      e.g. v0.1.0
 set -euo pipefail
 tag=$1
@@ -49,10 +52,29 @@ case "$(uname -s)" in
       # Both numeric, as Apple requires: 0.1.0 for v0.1.0-rc1 (package-client.ts's macBundleVersion).
       [[ "$(plist "$app" CFBundleShortVersionString)" == "$mac_ver" && "$(plist "$app" CFBundleVersion)" == "$mac_ver" ]] ||
         { echo "$app's Info.plist versions aren't $mac_ver"; exit 1; }
+      [[ ${SHOJI_EXPECT_NOTARIZED:-} == 1 ]] && notarized_ok "$app"
       check "$app/Contents/MacOS/$(plist "$app" CFBundleExecutable)" on
     }
+    notarized_ok() {
+      local app=$1 bin=$1/Contents/Resources/bin/shoji info
+      spctl -a -vv -t exec "$app" 2>&1 | tee "$work/spctl"
+      grep -q 'source=Notarized Developer ID' "$work/spctl" || { echo "Gatekeeper doesn't take $app as notarized"; exit 1; }
+      xcrun stapler validate "$app"
+      info=$(codesign -dvv "$bin" 2>&1)
+      if ! grep -q '^Authority=Developer ID Application: ' <<<"$info" || ! grep -q 'flags=.*runtime' <<<"$info"; then
+        echo "$bin isn't signed by the Developer ID with the hardened runtime"; exit 1
+      fi
+      codesign -d --entitlements - "$bin" 2>/dev/null | grep -q 'com.apple.security.cs.allow-jit' ||
+        { echo "$bin has no allow-jit: bun would run without its JIT"; exit 1; }
+    }
+    dmg=$dist/Shoji-$ver-$arch.dmg
+    if [[ ${SHOJI_EXPECT_NOTARIZED:-} == 1 ]]; then
+      spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | tee "$work/spctl"
+      grep -q 'source=Notarized Developer ID' "$work/spctl" || { echo "Gatekeeper doesn't take $dmg as notarized"; exit 1; }
+      xcrun stapler validate "$dmg"
+    fi
     mkdir "$work/dmg"
-    hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$dist/Shoji-$ver-$arch.dmg" >/dev/null
+    hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$dmg" >/dev/null
     app_ok "$work/dmg/Shoji.app"
     hdiutil detach "$work/dmg" >/dev/null
     ditto -x -k "$dist/Shoji-$ver-$arch.zip" "$work/zip"

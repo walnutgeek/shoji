@@ -1,7 +1,7 @@
 # The packaged client (electron-builder), one config for macOS and Linux. Build it with
 # scripts/package-client.ts, which sets the version from the tag and picks the bundled binary.
 # Output in client/dist/:
-#   macOS  Shoji-<ver>-{arm64,x64}.dmg and .zip, ad-hoc signed
+#   macOS  Shoji-<ver>-{arm64,x64}.dmg and .zip, ad hoc signed; the release's are notarized
 #   Linux  shoji_<ver>_{amd64,arm64}.deb and shoji-<ver>-linux-{x64,arm64}.tar.gz
 appId: com.walnutgeek.shoji
 productName: Shoji
@@ -26,13 +26,15 @@ mac:
   category: public.app-category.developer-tools
   target: [dmg, zip]
   artifactName: Shoji-${version}-${arch}.${ext}
-  # Ad hoc: no Apple identity yet, so Gatekeeper warns on first open.
-  # Developer ID signing and notarization (#34) replace these three: drop `identity` (electron-builder
-  # then takes the certificate from CSC_LINK / CSC_KEY_PASSWORD), turn hardenedRuntime back on (its
-  # default) and set `notarize: true` with the APPLE_* credentials in the environment.
+  # Ad hoc, so a build anywhere works and starts. In the release, with CSC_LINK set,
+  # scripts/package-client.ts (macArgs) overrides these three: the Developer ID, the hardened runtime
+  # and notarization (#34), and a signed .dmg.
   identity: "-"
   hardenedRuntime: false
   notarize: false
+  # The bundled shoji keeps its own signature: the release signs shoji-darwin-* with its entitlements
+  # (scripts/mac-sign.sh, allow-jit for bun) and the app ships those same bytes.
+  signIgnore: ["/Contents/Resources/bin/shoji$"]
 dmg:
   artifactName: Shoji-${version}-${arch}.${ext}
 

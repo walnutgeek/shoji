@@ -30,26 +30,42 @@ jobs:
           path: dist/shoji-*
           if-no-files-found: error
 
-  # Apple Silicon kills unsigned binaries; an ad-hoc signature is enough without an Apple identity.
-  # Signing happens before the checksums, which are of the bytes people download.
-  # The Mac arm64 jobs run on the maintainer's own Mac (a self-hosted runner labelled shoji-release),
-  # because hosted macOS arm64 runners went unassigned for hours. Only this workflow, started by a
-  # pushed tag, uses that label: ci.yml runs on pull requests and stays on hosted runners, so no PR
-  # runs on the Mac. Workflows from outside contributors' PRs also wait for approval.
+  # The two shoji-darwin-* binaries, signed with the Developer ID (hardened runtime, allow-jit for
+  # bun) and notarized (#34), before the checksums, which are of the bytes people download.
+  # Jobs with the signing secrets run on hosted Macs, never on the maintainer's own (the self-hosted
+  # runner labelled shoji-release), which keeps no long-lived secrets: it only runs the arm64 smoke
+  # tests. The secrets are in the release Environment, readable only from v* tags, which only admins
+  # can push (the "release tags" ruleset; scripts/mac-signing-wizard.sh set both up). Actions in
+  # those jobs are pinned to commits.
   sign:
     needs: build
-    runs-on: [self-hosted, macOS, ARM64, shoji-release]
+    runs-on: macos-15-intel
+    environment: release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: unsigned
           path: dist
-      - run: |
-          for f in dist/shoji-darwin-*; do
-            codesign --force --sign - "$f"
-            codesign --verify "$f"
-          done
-      - uses: actions/upload-artifact@v4
+      - run: chmod +x dist/shoji-*
+      - env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: scripts/mac-sign.sh dist/shoji-darwin-*
+      - name: runs under the hardened runtime
+        run: test "$(dist/shoji-darwin-x64 build-id)" = "$GITHUB_REF_NAME"
+      - name: notary key
+        env:
+          P8: ${{ secrets.APPLE_API_KEY }}
+        run: (umask 077 && printf '%s\n' "$P8" > "$RUNNER_TEMP/notary.p8")
+      - env:
+          APPLE_API_KEY: ${{ runner.temp }}/notary.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/mac-notarize.sh dist/shoji-darwin-*
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist
           path: dist/shoji-*
@@ -82,8 +98,9 @@ jobs:
         run: test "$(dist/shoji-${{ matrix.target }} build-id)" = "$GITHUB_REF_NAME"
       - run: scripts/smoke.sh dist/shoji-${{ matrix.target }}
 
-  # The client, packaged on each platform's own runner (scripts/package-client.ts), bundling that
-  # platform's signed binary from above; its version is the tag. Then each package's app is started.
+  # The client, packaged (scripts/package-client.ts) bundling the platform's binary from above; its
+  # version is the tag. Then each package's app is started (scripts/smoke-package.sh).
+  # Linux: on each arch's own runner.
   package:
     needs: sign
     strategy:
@@ -94,10 +111,6 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: [self-hosted, macOS, ARM64, shoji-release]
-            target: darwin-arm64
-          - os: macos-15-intel
-            target: darwin-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -126,14 +139,83 @@ jobs:
         with:
           name: packages-${{ matrix.target }}
           path: |
-            client/dist/*.dmg
-            client/dist/*.zip
             client/dist/*.deb
             client/dist/*.tar.gz
           if-no-files-found: error
 
+  # macOS: both arches on one hosted Intel Mac, signed with the Developer ID and notarized (the app by
+  # electron-builder, then the .dmg, stapled). The x64 packages are started here; the arm64 ones in
+  # package-smoke-arm64. GitHub retires its Intel images around Aug 2027: move this job then.
+  package-mac:
+    needs: sign
+    runs-on: macos-15-intel
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: bun
+        run: echo "version=$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+        working-directory: client
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+      - run: find dist -type f ! -name 'shoji-darwin-*' -delete && ls -l dist
+      - name: notary key
+        env:
+          P8: ${{ secrets.APPLE_API_KEY }}
+        run: (umask 077 && printf '%s\n' "$P8" > "$RUNNER_TEMP/notary.p8")
+      - env:
+          SHOJI_BUILD: ${{ github.ref_name }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ runner.temp }}/notary.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          bun run scripts/package-client.ts x64
+          bun run scripts/package-client.ts arm64
+      - env:
+          APPLE_API_KEY: ${{ runner.temp }}/notary.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/mac-notarize.sh client/dist/Shoji-*.dmg
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/notary.p8"
+      - run: scripts/smoke-package.sh "$GITHUB_REF_NAME"
+        env:
+          SHOJI_EXPECT_NOTARIZED: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages-darwin
+          path: |
+            client/dist/*.dmg
+            client/dist/*.zip
+          if-no-files-found: error
+
+  # The arm64 .dmg and .zip from package-mac, started on Apple Silicon (the self-hosted runner). No
+  # secrets here.
+  package-smoke-arm64:
+    needs: package-mac
+    runs-on: [self-hosted, macOS, ARM64, shoji-release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-darwin
+          path: client/dist
+      - run: scripts/smoke-package.sh "$GITHUB_REF_NAME"
+        env:
+          SHOJI_EXPECT_NOTARIZED: 1
+
   publish:
-    needs: [smoke, package]
+    needs: [smoke, package, package-mac, package-smoke-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
