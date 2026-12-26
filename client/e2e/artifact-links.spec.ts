@@ -60,7 +60,9 @@ test.beforeAll(async () => {
   await expect(page.locator(SHOWN_TILES)).toHaveCount(2);
   const m = await minimums(page);
   await setMainSize(app, page, Math.ceil(2 * m.agent + 2 * GAP_PX + VIEWER_MIN), Math.ceil(m.height * 2 + GAP_PX + 2));
-  [ids.agent, ids.viewer] = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")!));
+  const [agent, viewer] = await page.locator(SHOWN_TILES).evaluateAll((es) => es.map((e) => e.getAttribute("data-tile-id")!));
+  ids.agent = agent!;
+  ids.viewer = viewer!;
   await expect.poll(() => inViewer(ids.viewer, `document.getElementById("status")?.textContent`), { timeout: 30_000 }).toBe("live");
   await newShell(page);
   await expect(page.locator(SHOWN_TILES)).toHaveCount(3);
