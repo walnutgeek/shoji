@@ -48,6 +48,21 @@ async function artifactFrame(part = "/a/"): Promise<Frame> {
   throw new Error("artifact frame never loaded");
 }
 
+/** The viewer tabs in strip order, by artifact id. */
+const tabIds = (p: Page) => p.$$eval(".tab", (ts) => ts.map((t) => (t as HTMLElement).dataset.id));
+const selectedTab = (p: Page) => p.$eval(".tab.sel", (t) => (t as HTMLElement).dataset.id).catch(() => null);
+/** A page of its own for one project, so its tabs start empty. */
+async function viewerFor(project: string, hash = ""): Promise<Page> {
+  const p = await browser.newPage();
+  await p.goto(`${base}/?project=${project}${hash}`);
+  await p.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+  return p;
+}
+async function waitTabs(p: Page, ids: string[]) {
+  await p.waitForFunction((ids) => JSON.stringify([...document.querySelectorAll(".tab")].map((t) => (t as HTMLElement).dataset.id)) === ids,
+    { timeout: 5000 }, JSON.stringify(ids)).catch(async () => { expect(await tabIds(p)).toEqual(ids); });
+}
+
 const card = {
   title: "Pick a queue",
   options: [{ key: "A", label: "SQLite" }, { key: "B", label: "Postgres" }],
@@ -58,12 +73,13 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   const { rid } = await post({ kind: "card", project: "api", slug: "queue", review: true, payload: card });
   const waiter = fetch(`${base}/api/reviews/${rid}/wait?timeout=10`).then((r) => r.json());
 
-  const frame = await artifactFrame(); // follow mode switched to it
+  const frame = await artifactFrame(); // a new show opened in a selected tab
   // Nothing in the shell may cover the frame, or real clicks never reach it.
   expect(await page.evaluate(() => {
     const r = document.querySelector("main")!.getBoundingClientRect();
-    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id;
-  })).toBe("frame");
+    const el = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return el?.tagName + "." + el?.className;
+  })).toBe("IFRAME.on");
   // DOM click: CDP mouse events don't reach sandboxed (out-of-process) iframes in headless Chromium.
   await frame.$eval('button.pick[data-key="B"]', (b) => (b as HTMLButtonElement).click());
 
@@ -73,11 +89,11 @@ test.skipIf(!enabled)("following a new review and clicking Pick delivers the ans
   // The recent entry shows the answer, so answered cards are recognisable without opening them.
   await page.waitForFunction(() => document.querySelector('#recent .item[data-id="api/queue"] .badge')?.textContent === "✓ B Postgres");
 
-  // Reopening the answered card from the sidebar shows it locked with the answer, not live buttons.
+  // Reopening the answered card from history shows it locked with the answer, not live buttons.
   await post({ kind: "card", project: "api", slug: "other", payload: card });
-  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/other/"));
+  await page.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/other/"));
   await page.$eval('#recent .item[data-id="api/queue"]', (e) => (e as HTMLElement).click());
-  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/queue/"));
+  await page.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/queue/"));
   const reopened = await artifactFrame("/queue/");
   await reopened.waitForFunction(() => document.getElementById("done")?.textContent?.includes("Answered: B"));
   expect(await reopened.$eval('button.pick[data-key="A"]', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
@@ -90,6 +106,8 @@ test.skipIf(!enabled)("a freeform page cannot answer someone else's review", asy
   await post({ kind: "page", project: "api", slug: "evil", source: evil });
 
   await page.waitForFunction(() => [...document.querySelectorAll("iframe")].some((f) => f.src.includes("/evil/")));
+  // The review is open in a tab of its own right beside it, and still only its own frame may answer.
+  expect(await tabIds(page)).toEqual(expect.arrayContaining(["api/victim", "api/evil"]));
   await Bun.sleep(500);
   const r = (await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any;
   expect(r.state).toBe("pending");
@@ -97,7 +115,7 @@ test.skipIf(!enabled)("a freeform page cannot answer someone else's review", asy
 
 test.skipIf(!enabled)("an answer clicked while the gateway is down is sent once it is back", async () => {
   const { rid } = await post({ kind: "card", project: "api", slug: "offline", review: true, payload: card });
-  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/offline/"));
+  await page.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/offline/"));
   const frame = await artifactFrame("/offline/");
   const port = gw.port;
   gw.stop();
@@ -115,13 +133,13 @@ test.skipIf(!enabled)("an answer clicked while the gateway is down is sent once 
 
 test.skipIf(!enabled)("after an outage the main area reloads instead of keeping the error page", async () => {
   await post({ kind: "card", project: "api", slug: "outage", payload: card });
-  await page.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/outage/"));
+  await page.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/outage/"));
   await artifactFrame("/outage/");
   const port = gw.port;
   gw.stop();
   await page.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
   // What the window shows when the tunnel is gone: the frame navigates and gets "refused to connect".
-  await page.evaluate(() => { const f = document.getElementById("frame") as HTMLIFrameElement; f.src = f.src; });
+  await page.evaluate(() => { const f = document.querySelector("iframe.on") as HTMLIFrameElement; f.src = f.src; });
   await Bun.sleep(300);
 
   gw = startGateway({ home, port });
@@ -145,7 +163,7 @@ test.skipIf(!enabled)("?project= shows only that project's artifacts and reviews
     // Another project's new review neither shows nor is followed; this project's is.
     await post({ kind: "card", project: "api", slug: "elsewhere", review: true, payload: card });
     const { rid } = await post({ kind: "card", project: "web", slug: "mine", review: true, payload: card });
-    await web.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/web/mine/"));
+    await web.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/web/mine/"));
     await web.waitForFunction((rid) => document.getElementById("pending")?.textContent?.includes(rid), {}, rid);
     expect(await web.$$eval("#pending .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id))).toEqual(["web/mine"]);
     expect(await web.$$eval("#recent .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id).sort())).toEqual(["web/mine", "web/old-web"]);
@@ -178,9 +196,123 @@ test.skipIf(!enabled)("after a reconnect to a gateway of another build the page 
     await web.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
     gw = startGateway({ home, port, build: "next-build" });
     await web.waitForFunction(() => (window as any).mark === undefined && document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
-    expect(web.url()).toBe(base + "/?project=web");    await web.waitForFunction(() => document.getElementById("frame")?.getAttribute("src")?.includes("/web/rebuilt/"));
+    expect(web.url()).toBe(base + "/?project=web");    await web.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/web/rebuilt/"));
     expect(await web.evaluate(() => document.documentElement.innerHTML.includes('const BUILD = "next-build"'))).toBe(true);
+    // Every tab came back, not only the selected one (the fresh page had opened web's pending review).
+    expect(await tabIds(web)).toEqual(["web/mine", "web/rebuilt"]);
+    expect(await web.$$eval("iframe", (fs) => fs.length)).toBe(2);
   } finally {
     await web.close();
   }
 }, 45_000);
+
+test.skipIf(!enabled)("new shows fill three tabs; then an answered review leaves first, a plain artifact next, a pending review last", async () => {
+  const v = await viewerFor("tabs");
+  try {
+    const show = async (slug: string, review = false) => (await post({ kind: "card", project: "tabs", slug, review, payload: card })).rid as string;
+    const r1 = await show("r1", true); await waitTabs(v, ["tabs/r1"]);
+    await show("plain1"); await waitTabs(v, ["tabs/r1", "tabs/plain1"]);
+    await show("r2", true); await waitTabs(v, ["tabs/r1", "tabs/plain1", "tabs/r2"]);
+    expect(await v.$$eval("iframe", (fs) => fs.length)).toBe(3);
+    expect(await selectedTab(v)).toBe("tabs/r2"); // nobody used the page: each new show is selected
+
+    // A 4th: the answered review goes first, though it isn't the least recently used plain one.
+    await fetch(`${base}/api/reviews/${r1}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pick: "A" }) });
+    await v.waitForFunction((rid) => !document.getElementById("pending")?.textContent?.includes(rid), {}, r1);
+    await show("plain2"); await waitTabs(v, ["tabs/plain1", "tabs/r2", "tabs/plain2"]);
+    // Then plain artifacts, least recently used first, while the pending review stays.
+    await show("plain3"); await waitTabs(v, ["tabs/r2", "tabs/plain2", "tabs/plain3"]);
+    await show("r3", true); await waitTabs(v, ["tabs/r2", "tabs/plain3", "tabs/r3"]);
+    await show("r4", true); await waitTabs(v, ["tabs/r2", "tabs/r3", "tabs/r4"]);
+    expect(await v.$eval("#buried", (e) => (e as HTMLElement).hidden)).toBe(true); // every pending review is in a tab
+    // Only pending reviews left: the least recently used of them goes, and is buried.
+    await show("r5", true); await waitTabs(v, ["tabs/r3", "tabs/r4", "tabs/r5"]);
+    expect(await v.$$eval("iframe", (fs) => fs.length)).toBe(3);
+    await v.waitForFunction(() => !(document.getElementById("buried") as HTMLElement).hidden);
+    expect(await v.$eval("#buried", (e) => e.textContent)).toBe("◆1");
+
+    // Picking it in history brings it back as the selected tab (r3, the least recently used, goes).
+    await v.$eval("#hist", (b) => (b as HTMLElement).click());
+    expect(await v.$eval("#drawer", (d) => (d as HTMLElement).hidden)).toBe(false);
+    await v.$eval('#pending .item[data-id="tabs/r2"]', (e) => (e as HTMLElement).click());
+    await waitTabs(v, ["tabs/r4", "tabs/r5", "tabs/r2"]);
+    expect(await selectedTab(v)).toBe("tabs/r2");
+    expect(await v.$eval("#drawer", (d) => (d as HTMLElement).hidden)).toBe(true);
+    expect(await v.$eval("#buried", (e) => e.textContent)).toBe("◆1"); // r3 now
+
+    // × sends a tab to history too: two buried reviews.
+    await v.$eval('.tab[data-id="tabs/r4"] .x', (b) => (b as HTMLElement).click());
+    await waitTabs(v, ["tabs/r5", "tabs/r2"]);
+    expect(await v.$eval("#buried", (e) => e.textContent)).toBe("◆2");
+  } finally {
+    await v.close();
+  }
+}, 30_000);
+
+test.skipIf(!enabled)("a new version updates its tab in place; while you use the page a new artifact opens behind, dotted", async () => {
+  const v = await viewerFor("ver");
+  try {
+    await post({ kind: "card", project: "ver", slug: "doc", payload: card });
+    await post({ kind: "card", project: "ver", slug: "other", payload: card });
+    await waitTabs(v, ["ver/doc", "ver/other"]);
+    await v.$eval('.tab[data-id="ver/doc"]', (t) => (t as HTMLElement).click());
+    expect(await selectedTab(v)).toBe("ver/doc");
+    await v.evaluate(() => { (window as any).docFrame = document.querySelector("iframe.on"); });
+
+    await post({ kind: "card", project: "ver", slug: "doc", payload: { ...card, title: "Pick a queue, again" } });
+    await v.waitForFunction(() => document.querySelector("iframe.on")?.getAttribute("src")?.includes("/ver/doc/v2/"));
+    // The same tab and the same frame, in the same place: no new tab.
+    expect(await tabIds(v)).toEqual(["ver/doc", "ver/other"]);
+    expect(await v.evaluate(() => document.querySelector("iframe.on") === (window as any).docFrame)).toBe(true);
+
+    // You are using the page: a new artifact waits in a background tab with the "new" dot.
+    await v.evaluate(() => dispatchEvent(new PointerEvent("pointerdown")));
+    await post({ kind: "card", project: "ver", slug: "third", payload: card });
+    await waitTabs(v, ["ver/doc", "ver/other", "ver/third"]);
+    expect(await selectedTab(v)).toBe("ver/doc");
+    expect(await v.$eval('.tab[data-id="ver/third"]', (t) => t.classList.contains("new"))).toBe(true);
+
+    // Alt+→ moves to the next tab; Alt+← twice from there wraps around to the last.
+    await v.keyboard.down("Alt"); await v.keyboard.press("ArrowRight"); await v.keyboard.up("Alt");
+    expect(await selectedTab(v)).toBe("ver/other");
+    await v.keyboard.down("Alt"); await v.keyboard.press("ArrowLeft"); await v.keyboard.press("ArrowLeft"); await v.keyboard.up("Alt");
+    expect(await selectedTab(v)).toBe("ver/third");
+    expect(await v.$eval('.tab[data-id="ver/third"]', (t) => t.classList.contains("new"))).toBe(false);
+  } finally {
+    await v.close();
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("#open= opens that artifact as the selected tab, on load and on a later change, even another project's", async () => {
+  await post({ kind: "card", project: "hash", slug: "a", payload: card });
+  await post({ kind: "card", project: "hash", slug: "b", payload: card });
+  await post({ kind: "card", project: "elsewhere", slug: "x", review: true, payload: card });
+  // On load: only that tab (not the fresh page's newest artifact), with its project's name; the hash is cleared.
+  const v = await viewerFor("hash", "#open=/a/elsewhere/x/v1/");
+  try {
+    await waitTabs(v, ["elsewhere/x"]);
+    expect(await selectedTab(v)).toBe("elsewhere/x");
+    expect(await v.$eval('.tab[data-id="elsewhere/x"] .p', (e) => e.textContent)).toBe("elsewhere");
+    expect(await v.$eval('.tab[data-id="elsewhere/x"]', (t) => t.classList.contains("pending"))).toBe(true);
+    expect(await v.evaluate(() => location.hash)).toBe("");
+
+    // Later, without a reload, URI-encoded, while you are busy: still selected.
+    await v.evaluate(() => { (window as any).mark = 1; dispatchEvent(new PointerEvent("pointerdown")); location.hash = "#open=" + encodeURIComponent("/a/hash/b/v1/"); });
+    await waitTabs(v, ["elsewhere/x", "hash/b"]);
+    expect(await selectedTab(v)).toBe("hash/b");
+    expect(await v.evaluate(() => location.hash)).toBe("");
+    // The same link again selects its tab again; a full URL on this gateway works too.
+    await v.$eval('.tab[data-id="elsewhere/x"]', (t) => (t as HTMLElement).click());
+    await v.evaluate((u) => { location.hash = "#open=" + encodeURIComponent(u); }, `${base}/a/hash/b/v1/`);
+    await v.waitForFunction(() => document.querySelector(".tab.sel")?.getAttribute("data-id") === "hash/b");
+    expect(await tabIds(v)).toEqual(["elsewhere/x", "hash/b"]);
+    expect(await v.evaluate(() => (window as any).mark)).toBe(1); // never reloaded
+    // Unknown artifacts and other sites' URLs are ignored.
+    await v.evaluate(() => { location.hash = "#open=/a/hash/nope/v1/"; });
+    await v.evaluate(() => { location.hash = "#open=https://example.com/a/hash/a/v1/"; });
+    await Bun.sleep(300);
+    expect(await tabIds(v)).toEqual(["elsewhere/x", "hash/b"]);
+  } finally {
+    await v.close();
+  }
+}, 20_000);

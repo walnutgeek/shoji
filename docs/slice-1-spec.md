@@ -109,13 +109,13 @@ show list [--project P]                          # recent artifacts and pending 
 
 ## Viewer shell
 
-- **Sidebar**: pending reviews at the top, with age, then recent artifacts grouped by project (title, agent label, time). Clicking an entry opens it.
+- **Sidebar**: pending reviews at the top, with age, then recent artifacts grouped by project (title, agent label, time). Clicking an entry opens it. *Replaced by [ADR 0006](./adr/0006-viewer-tabs-in-gateway-page.md) (2026-12-26): a strip of up to three viewer tabs, and the same lists in a history drawer.*
 - **Main area**: the artifact inside `<iframe sandbox="allow-scripts">`, *without* `allow-same-origin`.
   - Template buttons send a `postMessage` to the shell, and **only the shell posts answers**.
   - Freeform pages render but cannot answer reviews.
-- **Follow toggle**, on by default: a new show takes over the main area unless you clicked, typed, or scrolled in the last 10 s. Otherwise the entry just highlights in the sidebar.
+- **Follow toggle**, on by default: a new show takes over the main area unless you clicked, typed, or scrolled in the last 10 s. Otherwise the entry just highlights in the sidebar. *Replaced by ADR 0006: there is no toggle; a new show opens in a new tab, selected unless you used the page in the last 10 s.*
 - A new version of the artifact on screen reloads in place, keeping the scroll position.
-- Back/forward history; keyboard navigation for the sidebar.
+- Back/forward history; keyboard navigation for the sidebar. *Replaced by ADR 0006: no back/forward; Alt+←/→ moves between tabs.*
 
 ## `shoji view <box>`
 
