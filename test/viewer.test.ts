@@ -376,3 +376,171 @@ test.skipIf(!enabled)("a click inside a freeform page closes the history drawer"
     await v.close();
   }
 }, 20_000);
+
+// Box servers (ADR 0007): what an agent started on the box, opened by `#server=` through the
+// gateway's proxy at p<port>.localhost (Chromium resolves every *.localhost to loopback itself).
+
+/** A box server on a free loopback port: each page says its path and query. */
+function boxServer(extra: (u: URL, req: Request) => Response | undefined = () => undefined) {
+  return Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+    const u = new URL(req.url);
+    return extra(u, req) ??new Response(`<!doctype html><title>box</title><body>at ${u.pathname}${u.search}</body>`, { headers: { "content-type": "text/html" } });
+  } });
+}
+const serverHash = (port: number, path: string, label: string, url = `http://localhost:${port}${path}`) =>
+  `#server=${port}&path=${encodeURIComponent(path)}&label=${encodeURIComponent(label)}&url=${encodeURIComponent(url)}`;
+async function boxFrame(p: Page, port: number, text: string): Promise<Frame> {
+  for (let i = 0; i < 100; i++) {
+    const f = p.frames().find((f) => f.url().startsWith(`http://p${port}.localhost:`));
+    if (f && (await f.evaluate(() => document.body?.textContent ?? "").catch(() => "")) === text) return f;
+    await Bun.sleep(50);
+  }
+  const f = p.frames().find((f) => f.url().startsWith(`http://p${port}.localhost:`));
+  throw new Error(`box server ${port} never showed "${text}" (it shows ${JSON.stringify(await f?.evaluate(() => document.body?.textContent).catch(() => null))})`);
+}
+const tabOf = (p: Page, id: string) => p.$eval(`.tab[data-id="${id}"]`, (t) => ({
+  label: t.querySelector(".t")!.textContent, title: t.getAttribute("title"), server: t.classList.contains("server"),
+  mark: getComputedStyle(t.querySelector(".t")!, "::before").content,
+}));
+
+test.skipIf(!enabled)("#server= opens a box server as the selected tab, without a reload; the same port again reuses its tab", async () => {
+  const box = boxServer();
+  await post({ kind: "card", project: "srv", slug: "a", payload: card });
+  const v = await viewerFor("srv");
+  try {
+    await waitTabs(v, ["srv/a"]);
+    // Set later without a reload, while you are busy: still selected.
+    await v.evaluate((h) => { (window as any).mark = 1; dispatchEvent(new PointerEvent("pointerdown")); location.hash = h; },
+      serverHash(box.port!, "/app?x=1", "devbox", `http://localhost:${box.port}/app?x=1`));
+    await waitTabs(v, ["srv/a", `server:${box.port}`]);
+    expect(await selectedTab(v)).toBe(`server:${box.port}`);
+    expect(await tabOf(v, `server:${box.port}`)).toEqual({ label: `devbox:${box.port}`, title: `http://localhost:${box.port}/app?x=1`, server: true, mark: '"⚙ "' });
+    expect(await v.evaluate(() => location.hash)).toBe("");
+    const frame = await boxFrame(v, box.port!, "at /app?x=1");
+    expect(frame.url()).toBe(`http://p${box.port}.localhost:${gw.port}/app?x=1`);
+    // The artifact sandbox, plus its own origin; artifact frames keep theirs.
+    expect(await v.$eval("iframe.on", (f) => f.getAttribute("sandbox"))).toBe("allow-scripts allow-popups allow-forms allow-modals allow-same-origin");
+    expect(await v.$eval("iframe:not(.on)", (f) => f.getAttribute("sandbox"))).toBe("allow-scripts allow-popups allow-forms allow-modals");
+
+    // The same port with another path: the same tab, navigated and selected.
+    await v.$eval('.tab[data-id="srv/a"]', (t) => (t as HTMLElement).click());
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/other", "devbox"));
+    await v.waitForFunction((id) => document.querySelector(".tab.sel")?.getAttribute("data-id") === id, {}, `server:${box.port}`);
+    await boxFrame(v, box.port!, "at /other");
+    expect(await tabIds(v)).toEqual(["srv/a", `server:${box.port}`]);
+    expect(await v.$$eval("iframe", (fs) => fs.length)).toBe(2);
+    expect(await v.$eval(`.tab[data-id="server:${box.port}"]`, (t) => t.getAttribute("title"))).toBe(`http://localhost:${box.port}/other`);
+    expect(await v.evaluate(() => (window as any).mark)).toBe(1); // never reloaded
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("a box server keeps its cookies and localStorage, and a shoji-answer it posts is ignored", async () => {
+  const { rid } = await post({ kind: "card", project: "srvans", slug: "q", review: true, payload: card });
+  const box = boxServer((u, req) => {
+    const html = (body: string, headers: Record<string, string> = {}) => new Response(body, { headers: { "content-type": "text/html", ...headers } });
+    // The frame is another site than the shell's (p<port>.localhost vs 127.0.0.1), so Chromium only
+    // keeps a cookie marked SameSite=None (and Secure, which *.localhost may set over http). One
+    // with no SameSite counts as Lax and is dropped.
+    if (u.pathname === "/set") return html(`<!doctype html><script>localStorage.setItem("k", "kept")</script><body>set</body>`, { "set-cookie": "sid=abc; Path=/; SameSite=None; Secure" });
+    if (u.pathname === "/read") return html(`<!doctype html><body>cookie ${req.headers.get("cookie")}</body>`);
+    if (u.pathname === "/answer") return html(`<!doctype html><script>
+      parent.postMessage({ type: "shoji-answer", rid: new URLSearchParams(location.search).get("rid"), answer: { pick: "A" } }, "*");</script><body>asked</body>`);
+    return undefined;
+  });
+  const v = await viewerFor("srvans");
+  try {
+    await waitTabs(v, ["srvans/q"]);
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/set", "b"));
+    await boxFrame(v, box.port!, "set");
+    // Another page of the same server: the cookie came back to it, and the storage is still there.
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/read", "b"));
+    const frame = await boxFrame(v, box.port!, "cookie sid=abc");
+    expect(await frame.evaluate(() => [document.cookie, localStorage.getItem("k")])).toEqual(["sid=abc", "kept"]);
+
+    // It posts an answer to the review open right beside it: the review stays pending.
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/answer?rid=" + rid, "b"));
+    await boxFrame(v, box.port!, "asked");
+    await Bun.sleep(500);
+    expect(((await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any).state).toBe("pending");
+    expect(await v.$eval("#status", (e) => (e as HTMLElement).hidden)).toBe(true); // no answer waiting to be sent either
+    // The shell would have taken it from the review's own frame (so the message itself was well formed).
+    await v.frames().find((f) => f.url().includes("/srvans/q/"))!.evaluate((rid) => parent.postMessage({ type: "shoji-answer", rid, answer: { pick: "A" } }, "*"), rid);
+    await v.waitForFunction((rid) => !document.getElementById("pending")?.textContent?.includes(rid), { timeout: 5000 }, rid);
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 20_000);
+
+/** What the history drawer lists, pending reviews and recent artifacts, by id. */
+const historyIds = (p: Page) => p.$$eval("#drawer .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id));
+
+test.skipIf(!enabled)("a box server tab leaves to make room as a plain artifact would, and is never in history", async () => {
+  const box = boxServer();
+  const v = await viewerFor("srvleave");
+  const srv = `server:${box.port}`;
+  try {
+    const show = async (slug: string, review = false) => post({ kind: "card", project: "srvleave", slug, review, payload: card });
+    await show("r1", true); await waitTabs(v, ["srvleave/r1"]);
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/", "b"));
+    await waitTabs(v, ["srvleave/r1", srv]);
+    await show("plain1"); await waitTabs(v, ["srvleave/r1", srv, "srvleave/plain1"]);
+    // Used after plain1: plain1 is the least recently used plain tab, so it goes, not the pending review.
+    await v.$eval(`.tab[data-id="${srv}"]`, (t) => (t as HTMLElement).click());
+    await show("plain2"); await waitTabs(v, ["srvleave/r1", srv, "srvleave/plain2"]);
+    // Now the box server is: it goes, and its frame with it.
+    await show("plain3"); await waitTabs(v, ["srvleave/r1", "srvleave/plain2", "srvleave/plain3"]);
+    expect(await v.$$eval("iframe", (fs) => fs.map((f) => f.getAttribute("src")).filter((s) => s!.includes(".localhost")))).toEqual([]);
+    // History has the artifacts that left, but never the box server.
+    await v.$eval("#hist", (b) => (b as HTMLElement).click());
+    expect([...new Set(await historyIds(v))].sort()).toEqual(["srvleave/plain1", "srvleave/plain2", "srvleave/plain3", "srvleave/r1"]);
+    expect(((await (await fetch(`${base}/api/artifacts?project=srvleave`)).json()) as any[]).map((a) => a.id).sort())
+      .toEqual(["srvleave/plain1", "srvleave/plain2", "srvleave/plain3", "srvleave/r1"]);
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("a box server tab comes back after the rebuild reload; closed, it is forgotten", async () => {
+  const box = boxServer();
+  const srv = `server:${box.port}`;
+  await post({ kind: "card", project: "srvbuild", slug: "a", payload: card });
+  // On load, from the link the client opens the viewer with.
+  const v = await viewerFor("srvbuild", serverHash(box.port!, "/deep?q=1", "devbox", `http://127.0.0.1:${box.port}/deep?q=1`));
+  try {
+    await waitTabs(v, [srv]); // only it: not the fresh page's newest artifact
+    await boxFrame(v, box.port!, "at /deep?q=1");
+    await v.$eval("#hist", (b) => (b as HTMLElement).click());
+    await v.$eval('#recent .item[data-id="srvbuild/a"]', (e) => (e as HTMLElement).click());
+    await waitTabs(v, [srv, "srvbuild/a"]);
+    await v.$eval(`.tab[data-id="${srv}"]`, (t) => (t as HTMLElement).click());
+    await v.evaluate(() => { (window as any).mark = 1; });
+
+    // Another build back (a reinstall): the page reloads, and the box server's tab is back, selected.
+    const port = gw.port;
+    gw.stop();
+    await v.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+    gw = startGateway({ home, port, build: "srv-build" });
+    await v.waitForFunction(() => (window as any).mark === undefined && document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+    await waitTabs(v, [srv, "srvbuild/a"]);
+    expect(await selectedTab(v)).toBe(srv);
+    expect(await tabOf(v, srv)).toEqual({ label: `devbox:${box.port}`, title: `http://127.0.0.1:${box.port}/deep?q=1`, server: true, mark: '"⚙ "' });
+    await boxFrame(v, box.port!, "at /deep?q=1");
+
+    // × closes it for good: not in history, and not back after a reload.
+    await v.$eval(`.tab[data-id="${srv}"] .x`, (b) => (b as HTMLElement).click());
+    await waitTabs(v, ["srvbuild/a"]);
+    await v.$eval("#hist", (b) => (b as HTMLElement).click());
+    expect(await historyIds(v)).toEqual(["srvbuild/a"]);
+    await v.reload();
+    await v.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+    await waitTabs(v, ["srvbuild/a"]);
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 45_000);

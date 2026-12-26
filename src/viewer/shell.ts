@@ -6,7 +6,16 @@
 // Shoji space's viewer tile opens it so for the space's project.
 // `#open=<gateway path>` (on load, or set later without a reload) opens that artifact as the
 // selected tab, any project's; the client uses it for links clicked in a terminal.
-import { artifactUrl, mostRecentlyUsed, openTarget, tabToClose } from "./tabs";
+// `#server=<port>&path=…&label=…&url=…` (see serverTarget; read like `#open=`) opens a box server
+// tab (ADR 0007): a frame on `http://p<port>.localhost:<gateway port><path>`, which the gateway
+// proxies to the box's own loopback port. Its label is `<label>:<port>` with a ⚙ mark, and its
+// tooltip the link clicked. The same port again navigates its tab. It is sandboxed like an artifact
+// plus `allow-same-origin`, so a dev server's storage works, and its cookies if marked
+// `SameSite=None; Secure` (it is another site than the shell, so a Lax one is dropped). Its origin
+// still isn't the shell's, and the shell takes no messages from it, an answer least of all. It leaves to make room
+// as a plain artifact would, but it is no artifact: never in history, so a closed one is forgotten.
+// It is kept across a reload like the other tabs.
+import { artifactUrl, mostRecentlyUsed, openTarget, serverTarget, tabToClose } from "./tabs";
 
 // `build` is the gateway build serving the page (null: don't check), written into the page's
 // script here, so the page and the gateway can't disagree on how it gets there.
@@ -14,7 +23,7 @@ export function shellHtml(build: string | null): string {
   // As a JS literal inside <script>: no "<" in it, so it can't end the script.
   const buildLiteral = JSON.stringify(build).replace(/</g, "\\u003c");
   // The tab rules, each under its own name (the release build renames the functions themselves).
-  const embedded = Object.entries({ tabToClose, mostRecentlyUsed, artifactUrl, openTarget })
+  const embedded = Object.entries({ tabToClose, mostRecentlyUsed, artifactUrl, openTarget, serverTarget })
     .map(([name, fn]) => "const " + name + " = " + fn.toString() + ";").join("\n");
   return /* html */ `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -34,6 +43,7 @@ header { display: flex; align-items: stretch; gap: 4px; padding: 0 4px; height: 
 .tab.sel { background: var(--bg); border-color: var(--line); color: var(--fg); }
 .tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tab.pending .t::before { content: "◆ "; color: var(--accent); }
+.tab.server .t::before { content: "⚙ "; }
 .tab .p { font-size: 11px; color: var(--muted); max-width: 80px; overflow: hidden; text-overflow: ellipsis; }
 .tab.new .t::after { content: " •"; color: var(--accent); }
 .tab .x { font: inherit; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 5px; border-radius: 4px; }
@@ -92,7 +102,8 @@ if (project !== null) document.title = "Shoji · " + project;
 let artifacts = [], pending = []; // this page's project's (all of them without ?project=)
 const reviews = {};            // rid -> review (state, answer), of any project a tab shows
 // The open tabs in strip order: { artifact, frame, used: last selected or used, unseen,
-// loadedAt: when its frame last finished loading anything, an error page included }.
+// loadedAt: when its frame last finished loading anything, an error page included }. A box
+// server's tab has a stand-in for its artifact (see serverTab), with \`server\` set.
 let tabs = [], selected = null;
 let lastActivity = 0;
 const scrolls = {};            // artifact id -> y
@@ -102,7 +113,8 @@ const KEY = "shoji-tabs" + (project === null ? "" : ":" + project);
 let saved = null;
 try { saved = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch {}
 function save() {
-  try { sessionStorage.setItem(KEY, JSON.stringify({ tabs: tabs.map((tab) => ({ id: tab.artifact.id, project: tab.artifact.project })),
+  try { sessionStorage.setItem(KEY, JSON.stringify({ tabs: tabs.map((tab) => tab.artifact.server ? { server: tab.artifact.server }
+    : { id: tab.artifact.id, project: tab.artifact.project }),
     sel: selected ? selected.artifact.id : null })); } catch {}
 }
 
@@ -122,6 +134,7 @@ const tellAnswered = (tab) => { const r = reviews[tab.artifact.rid];
 // Loads the tab's artifact in its frame: at the top, or where you had scrolled to. \`bust\` makes
 // the URL one the frame hasn't loaded before, so it navigates even off an error page.
 function navigate(tab, { keepScroll = false, bust = false } = {}) {
+  if (tab.artifact.server) { tab.frame.src = tab.artifact.url; return; } // the box server's own URL, as is
   const y = keepScroll ? scrolls[tab.artifact.id] : 0;
   tab.frame.src = tab.artifact.url + (bust ? "?r=" + Date.now() : "") + (y ? "#scroll=" + y : "");
 }
@@ -129,7 +142,8 @@ function navigate(tab, { keepScroll = false, bust = false } = {}) {
 function addTab(a, keep) {
   if (tabs.length >= MAX_TABS) closeTab(tabToClose(tabs, keep, kindOf));
   const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts allow-popups allow-forms allow-modals");
+  // A box server gets an origin of its own (p<port>.localhost), never the shell's.
+  frame.setAttribute("sandbox", "allow-scripts allow-popups allow-forms allow-modals" + (a.server ? " allow-same-origin" : ""));
   const tab = { artifact: a, frame, used: Date.now(), unseen: false, loadedAt: 0 };
   frame.addEventListener("load", () => {
     tab.loadedAt = Date.now();
@@ -168,6 +182,16 @@ function showInTab(a, { focus, fresh = true }) {
   if (focus || selected === null) select(tab);
   else { if (fresh && selected !== tab) tab.unseen = true; save(); render(); }
 }
+// A box server's tab (\`s\` as serverTarget gives it), one per port: its own if open, navigated to
+// the new path, else a new one. It only opens on your click, so it is always selected.
+const serverTab = (s) => ({ id: "server:" + s.port, server: s, title: s.label + ":" + s.port,
+  url: "http://p" + s.port + ".localhost" + (location.port ? ":" + location.port : "") + s.path });
+function showServer(s) {
+  const a = serverTab(s);
+  let tab = tabOf(a.id);
+  if (tab) { tab.artifact = a; navigate(tab); } else tab = addTab(a, null);
+  select(tab);
+}
 
 function badge(rid) {
   const r = rid && reviews[rid]; if (!r) return "";
@@ -182,10 +206,10 @@ const copyBtn = '<button class="copy" title="Copy the link to this artifact">cop
 function render() {
   const selId = selected ? selected.artifact.id : null;
   $("tabs").innerHTML = tabs.map((tab) => { const a = tab.artifact;
-    return '<div class="tab' + (tab === selected ? " sel" : "") + (isPending(a.rid) ? " pending" : "") +
-    (tab.unseen ? " new" : "") + '" data-id="' + esc(a.id) + '" title="' + esc(location.origin + a.url) + '"><span class="t">' + esc(a.title) +
-    "</span>" + (project !== null && a.project !== project ? '<span class="p">' + esc(a.project) + "</span>" : "") +
-    '<button class="x" title="Close (it stays in history)">×</button></div>'; }).join("");
+    return '<div class="tab' + (tab === selected ? " sel" : "") + (isPending(a.rid) ? " pending" : "") + (a.server ? " server" : "") +
+    (tab.unseen ? " new" : "") + '" data-id="' + esc(a.id) + '" title="' + esc(a.server ? a.server.url : location.origin + a.url) + '"><span class="t">' + esc(a.title) +
+    "</span>" + (!a.server && project !== null && a.project !== project ? '<span class="p">' + esc(a.project) + "</span>" : "") +
+    '<button class="x" title="' + (a.server ? "Close" : "Close (it stays in history)") + '">×</button></div>'; }).join("");
   for (const tab of tabs) tab.frame.classList.toggle("on", tab === selected);
   $("hint").hidden = tabs.length > 0;
   const buried = pending.filter((r) => !tabOf(r.artifact)).length;
@@ -257,7 +281,8 @@ addEventListener("blur", () => {
 
 addEventListener("message", async (e) => {
   const tab = tabs.find((t) => t.frame.contentWindow === e.source);
-  if (!tab || !e.data) return;
+  // A box server isn't a Shoji page: nothing it posts is taken, an answer least of all.
+  if (!tab || !e.data || tab.artifact.server) return;
   const d = e.data;
   if (d.type === "shoji-scroll") { scrolls[tab.artifact.id] = d.y; lastActivity = Date.now(); }
   if (d.type === "shoji-activity") {
@@ -324,11 +349,14 @@ const listOf = async (p) => (await (await fetch("/api/artifacts?project=" + enco
 async function findArtifact(id, p) {
   return (mine({ project: p }) && byId(id)) || (await listOf(p).catch(() => [])).find((x) => x.id === id);
 }
-// \`#open=<path>\` (see openTarget) opens the artifact's latest version.
+// \`#open=<path>\` (see openTarget) opens the artifact's latest version; \`#server=\` (see
+// serverTarget) a box server.
 async function openFromHash() {
-  if (!location.hash.startsWith("#open=")) return;
-  const value = location.hash.slice("#open=".length);
+  const open = location.hash.startsWith("#open="), server = location.hash.startsWith("#server=");
+  if (!open && !server) return;
+  const value = location.hash.slice(location.hash.indexOf("=") + 1);
   history.replaceState(null, "", location.pathname + location.search); // so the same link can be opened again
+  if (server) { const s = serverTarget(value); if (s) showServer(s); return; }
   const target = openTarget(value, location.href);
   if (!target) return;
   const a = await findArtifact(target.id, target.project);
@@ -343,7 +371,10 @@ async function load() {
   pending = all.filter((r) => r.state === "pending");
   if (!started) {
     started = true;
-    for (const s of (saved && saved.tabs) || []) { const a = await findArtifact(s.id, s.project); if (a && !tabOf(a.id)) addTab(a, null); }
+    for (const s of (saved && saved.tabs) || []) {
+      const a = s.server ? serverTab(s.server) : await findArtifact(s.id, s.project);
+      if (a && !tabOf(a.id)) addTab(a, null);
+    }
     const restored = tabOf(saved && saved.sel) || mostRecentlyUsed(tabs);
     if (restored) select(restored);
     await openFromHash();
