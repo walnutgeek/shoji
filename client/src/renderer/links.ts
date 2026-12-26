@@ -58,9 +58,10 @@ function track(e: Modifiers): void {
   for (const term of hovering) decorate(term);
 }
 
-// Capture on the window, added before the key map's own listener (main.ts imports this first): a
-// key the key map takes never reaches later listeners, and the modifier's own press or release
-// must always be seen.
+// Capture on the window, added when this module is first imported. main.ts imports it, and every
+// import runs before main.ts's own body, which is where the key map adds its listener; so these
+// come first. They have to: a key the key map takes never reaches later listeners, and the
+// modifier's own press or release must always be seen.
 window.addEventListener("keydown", track, true);
 window.addEventListener("keyup", track, true);
 window.addEventListener("mousemove", track, { capture: true, passive: true });
