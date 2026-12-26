@@ -49,7 +49,8 @@ import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type
 import { parseSaved, type SavedLayout } from "../layout/follow";
 import type { Cell, Column, TileDrop } from "../layout/columns";
 import { viewerUrl, type Rect } from "../viewer/view";
-import { isArtifactPath } from "../links/artifact";
+import { isArtifactPath, openFragment } from "../links/artifact";
+import { isServerTarget, serverFragment } from "../links/box-server";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
@@ -538,7 +539,11 @@ ipcMain.handle("viewer:snapshot", (e, key: string) => viewers.get(e.sender)?.sna
 ipcMain.on("viewer:focus", (e, key: string | null) => viewers.get(e.sender)?.focus(key));
 ipcMain.on("viewer:open", (e, key: unknown, path: unknown) => {
   // Only a gateway artifact path ever goes into a viewer's URL: the renderer took it from a link a program on a box printed.
-  if (typeof key === "string" && isArtifactPath(path)) viewers.get(e.sender)?.open(key, path);
+  if (typeof key === "string" && isArtifactPath(path)) viewers.get(e.sender)?.open(key, openFragment(path));
+});
+ipcMain.on("viewer:server", (e, key: unknown, target: unknown) => {
+  // Likewise only a checked box server target (ticket 49): a port, a path and two short strings.
+  if (typeof key === "string" && isServerTarget(target)) viewers.get(e.sender)?.open(key, serverFragment(target));
 });
 ipcMain.on("viewer:drop", (e, key: string) => {
   placing.delete(key);

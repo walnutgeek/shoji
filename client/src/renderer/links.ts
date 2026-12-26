@@ -1,7 +1,8 @@
 // Links in terminal tiles (ticket 44): OSC 8 hyperlinks (xterm's `linkHandler`) and bare
 // http(s):// text (`@xterm/addon-web-links`). Either opens with Ctrl+click, Cmd+click on macOS
-// (`opensLink`), and goes to `open`: the renderer sends an artifact link to a viewer tab (ticket
-// 45) and anything else to the main process, for the everyday browser. A plain click opens nothing,
+// (`opensLink`), and goes to `open`: the renderer sends an artifact link (ticket 45) or a box
+// server link (ticket 49; see `classifyLink`) to a viewer tab, and anything else to the main
+// process, for the everyday browser. A plain click opens nothing,
 // so it still selects, and copy on select still copies. Setting a handler of our own also drops
 // xterm's "Do you want to navigate…" confirm and its window.open.
 //

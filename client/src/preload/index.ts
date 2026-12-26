@@ -62,6 +62,7 @@ const api: ShojiApi = {
     snapshot: (key) => ipcRenderer.invoke("viewer:snapshot", key),
     drop: (key) => ipcRenderer.send("viewer:drop", key),
     open: (key, path) => ipcRenderer.send("viewer:open", key, path),
+    server: (key, target) => ipcRenderer.send("viewer:server", key, target),
     onKey: (cb) => void ipcRenderer.on("viewer:key", (_e, key: string, outcome) => cb(key, outcome)),
     onFocused: (cb) => void ipcRenderer.on("viewer:focused", (_e, key: string) => cb(key)),
     onUsed: (cb) => void ipcRenderer.on("viewer:used", (_e, key: string) => cb(key)),

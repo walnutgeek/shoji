@@ -40,9 +40,14 @@ export function isArtifactPath(path: unknown): path is string {
   return !!parts[2] && !!parts[3];
 }
 
+/** The viewer fragment (without its `#`) that opens the artifact at `path`. */
+export function openFragment(path: string): string {
+  return `open=${encodeURIComponent(path)}`;
+}
+
 /** A viewer's page URL with its fragment set to open the artifact at `path`. */
 export function withOpen(url: string, path: string): string {
-  return `${withoutFragment(url)}#open=${encodeURIComponent(path)}`;
+  return `${withoutFragment(url)}#${openFragment(path)}`;
 }
 
 /** `url` without its fragment: a viewer's page is the same page whatever its fragment says. */

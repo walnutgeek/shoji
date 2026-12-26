@@ -7,13 +7,14 @@
 // here first (`before-input-event`): the Ctrl+B prefix and the key after it never reach the
 // page, and their outcome is sent to the renderer, which runs the command as for any tile.
 //
-// A terminal's artifact link opens in a viewer (ticket 45) through its page's fragment,
-// `#open=<path>`, which the page reads on load and on every change: setting only the fragment
-// doesn't reload it. The page's URL as `place` compares it never has one.
+// A terminal's artifact link (ticket 45) or box server link (ticket 49) opens in a viewer through
+// its page's fragment, `#open=<path>` or `#server=<port>&…`, which the page reads on load and on
+// every change: setting only the fragment doesn't reload it. The page's URL as `place` compares it
+// never has one.
 import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
 import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
-import { withOpen } from "../links/artifact";
+import { withoutFragment } from "../links/artifact";
 import { denyWindows, openLink } from "./links";
 
 /** What the renderer is told about its viewer tiles. */
@@ -32,7 +33,7 @@ interface Viewer {
   url: string;
   port: number;
   retry: ReturnType<typeof setTimeout> | null;
-  /** An artifact path to open, until the page has taken it: a load tried again still carries it. */
+  /** A fragment to open (`open=…`, `server=…`), until the page has taken it: a load tried again still carries it. */
   open: string | null;
 }
 
@@ -48,7 +49,7 @@ const SNAPSHOT_WAIT_MS = 3000;
 
 export class Viewers {
   private views = new Map<string, Viewer>();
-  /** Artifact paths to open in views not made yet (a viewer tile just added for a link): their first load carries the fragment. */
+  /** Fragments to open in views not made yet (a viewer tile just added for a link): their first load carries the fragment. */
   private early = new Map<string, string>();
   /** One keyboard: the prefix armed in one view carries to the next key in any. */
   private keys: KeyState = idle();
@@ -98,12 +99,16 @@ export class Viewers {
     v.view.setVisible(true);
   }
 
-  /** Opens the artifact at gateway path `path` in the tile's view, as a selected tab; a view not made yet opens it on its first load. */
-  open(tileId: string, path: string): void {
+  /**
+   * Sets the tile's page's fragment to `fragment` (without its `#`: `open=<path>`, `server=…`),
+   * which opens that as a selected tab; a view not made yet opens it on its first load. The caller
+   * has checked what goes in it.
+   */
+  open(tileId: string, fragment: string): void {
     if (this.closed) return;
     const v = this.views.get(tileId);
-    if (!v) return void this.early.set(tileId, path);
-    v.open = path;
+    if (!v) return void this.early.set(tileId, fragment);
+    v.open = fragment;
     // The same page with only a new fragment: Chromium navigates within the page, no reload.
     this.load(v);
   }
@@ -258,6 +263,6 @@ export class Viewers {
   }
 
   private load(v: Viewer): void {
-    v.view.webContents.loadURL(v.open ? withOpen(v.url, v.open) : v.url).catch(() => {}); // a failure comes through did-fail-load
+    v.view.webContents.loadURL(v.open ? `${withoutFragment(v.url)}#${v.open}` : v.url).catch(() => {}); // a failure comes through did-fail-load
   }
 }

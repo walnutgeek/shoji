@@ -13,6 +13,7 @@ import type { KnownSpace } from "../space/box-set";
 import type { AgentTileOpts, CloseCheck, SpaceView, TileOpts, UnplacedView } from "../space/spaces";
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
+import type { ServerTarget } from "../links/box-server";
 import type { FeedShown } from "../space/feed";
 import type { Builds } from "../settings/builds";
 import type { SettingKey, Settings } from "../settings/settings";
@@ -245,6 +246,11 @@ export interface ViewerApi {
    * with that fragment the first time. The main process takes only an artifact path.
    */
   open(key: string, path: string): void;
+  /**
+   * Opens a box server (ticket 49) as a selected tab in the tile's view, the same way, through
+   * `#server=`. The main process takes only a checked target (`isServerTarget`).
+   */
+  server(key: string, target: ServerTarget): void;
   /** A key press in a view that the key map took: show it and run its command, as for a key typed here. */
   onKey(cb: (key: string, outcome: Outcome) => void): void;
   /** A view took the keyboard (you clicked in it). */
@@ -347,7 +353,8 @@ export interface UpdateApi {
 export interface LinkApi {
   /**
    * Opens a Ctrl/Cmd+clicked link in the everyday browser. The main process takes only http(s).
-   * An artifact link of the terminal's box is opened in a viewer instead (`ViewerApi.open`).
+   * An artifact link of the terminal's box, or a link to a box server on it, is opened in a
+   * viewer instead (`ViewerApi.open`, `ViewerApi.server`).
    */
   open(url: string): void;
 }
