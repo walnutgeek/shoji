@@ -52,6 +52,7 @@ import { viewerUrl, type Rect } from "../viewer/view";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
+import { denyWindows, handleLinks } from "./links";
 import { SettingsStore } from "./settings";
 import { devToolsKey, menuTemplate } from "./menu";
 import { handleSettings } from "./settings-ipc";
@@ -418,6 +419,8 @@ function createWindow(): BrowserWindow {
   });
   windowKeeper.track(win);
   const renderer = win.webContents;
+  // A window.open here (xterm's own way to open a link) would be a bare Electron window: denied.
+  denyWindows(renderer);
   renderer.on("before-input-event", (e, input) => {
     if (!devToolsKey(process.platform, app.isPackaged, input)) return;
     e.preventDefault();
@@ -696,6 +699,7 @@ ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(ke
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
+handleLinks();
 /** This app's build (settings/builds.ts): a packaged app's release tag, a checkout's from git. Asked once. */
 let appBuildP: Promise<string> | null = null;
 function appBuild(): Promise<string> {

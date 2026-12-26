@@ -331,6 +331,12 @@ export interface UpdateApi {
   open(): void;
 }
 
+/** Links clicked in terminal tiles (ticket 44), opened by the main process. */
+export interface LinkApi {
+  /** Opens a Ctrl/Cmd+clicked link: for now in the everyday browser. The main process takes only http(s). */
+  open(url: string): void;
+}
+
 export interface ShojiApi {
   box: BoxApi;
   spaces: SpacesApi;
@@ -338,6 +344,7 @@ export interface ShojiApi {
   layout: LayoutApi;
   viewer: ViewerApi;
   clipboard: ClipboardApi;
+  link: LinkApi;
   settings: SettingsApi;
   setup: SetupApi;
   update: UpdateApi;

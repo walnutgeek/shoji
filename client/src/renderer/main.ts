@@ -46,6 +46,7 @@ import { covered, type Rect } from "../viewer/view";
 import type { BoxLink, BoxList, BoxState, FeedShown, ShojiApi, SpaceView, TileView } from "../shared/api";
 import { setCopyOnSelect, takeCopies, takeSelections } from "./clipboard";
 import { takeAttachments } from "./attach";
+import { takeLinks } from "./links";
 import { coverViewer, onPopups, popup, popupRects, rectOf, uncoverViewer, type Coverable } from "./popups";
 import { AgentMissing, choicesOf, renderUsage } from "./agent-ui";
 import { Inspector } from "./inspector";
@@ -1113,6 +1114,8 @@ function mount(box: string, tile: TileView): TermUi {
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
   takeSelections(term, () => label.textContent || tile.type, window.shoji.clipboard);
+  // Ctrl/Cmd+click on a link: the main process opens it (for now, in the everyday browser).
+  takeLinks(term, (url) => window.shoji.link.open(url));
   new ResizeObserver(() => fit.fit()).observe(termEl);
   // Your own input is use; terminal output never reaches these handlers.
   const mine = (f: () => void) => () => {

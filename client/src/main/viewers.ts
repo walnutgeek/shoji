@@ -6,9 +6,10 @@
 // Key presses in a view go to its page, not to the renderer, so each goes through Shoji's key map
 // here first (`before-input-event`): the Ctrl+B prefix and the key after it never reach the
 // page, and their outcome is sent to the renderer, which runs the command as for any tile.
-import { BrowserWindow, shell, WebContentsView, type WebContents } from "electron";
+import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
 import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
+import { denyWindows, openLink } from "./links";
 
 /** What the renderer is told about its viewer tiles. */
 export interface ViewerEvents {
@@ -166,12 +167,9 @@ export class Viewers {
     wc.on("will-navigate", (e, url) => {
       if (onGateway(url, v.port)) return;
       e.preventDefault();
-      openOutside(url);
+      openLink(url);
     });
-    wc.setWindowOpenHandler(({ url }) => {
-      openOutside(url);
-      return { action: "deny" };
-    });
+    denyWindows(wc);
     wc.on("did-fail-load", (_e, code, _desc, _url, isMainFrame) => {
       // -3: aborted (a newer navigation took over), not a failure.
       if (!isMainFrame || code === -3 || this.closed) return;
@@ -235,8 +233,4 @@ export class Viewers {
   private load(v: Viewer): void {
     v.view.webContents.loadURL(v.url).catch(() => {}); // a failure comes through did-fail-load
   }
-}
-
-function openOutside(url: string): void {
-  if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
 }

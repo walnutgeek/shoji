@@ -70,6 +70,9 @@ const api: ShojiApi = {
     writePrimary: (text) => ipcRenderer.send("clipboard:writePrimary", text),
     pasted: (text) => ipcRenderer.invoke("clipboard:pasted", text),
   },
+  link: {
+    open: (url) => ipcRenderer.send("link:open", url),
+  },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
     set: (key, value) => ipcRenderer.invoke("settings:set", key, value),
