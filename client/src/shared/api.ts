@@ -14,6 +14,7 @@ import type { AgentTileOpts, CloseCheck, SpaceView, TileOpts, UnplacedView } fro
 import type { Outcome } from "../keys/keymap";
 import type { Rect } from "../viewer/view";
 import type { FeedShown } from "../space/feed";
+import type { Builds } from "../settings/builds";
 import type { SettingKey, Settings } from "../settings/settings";
 import type { BoxCli, SetupNeed, SetupReport, SetupStep } from "../setup/setup";
 
@@ -287,6 +288,8 @@ export interface SettingsApi {
   reset(key: SettingKey): Promise<Settings>;
   /** Every change, from any window, with every setting after it. */
   onChange(cb: (settings: Settings) => void): void;
+  /** This app's build and the installed `shoji` CLI's, for the bottom of the dialog (`settings/builds.ts`). */
+  builds(): Promise<Builds>;
 }
 
 /** What a run of the bundled `shoji install-local` came to: its report, or why there is none. */

@@ -93,7 +93,8 @@ export class LocalSetup {
     return this.bundledBuildP;
   }
 
-  private async installed(): Promise<InstalledCli> {
+  /** ~/.local/bin/shoji as it is now: missing, or its build id. */
+  async installed(): Promise<InstalledCli> {
     if (!existsSync(this.installedPath)) return { state: "missing" };
     return { state: "present", build: await buildIdOf(this.installedPath, this.env) };
   }

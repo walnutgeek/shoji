@@ -69,6 +69,15 @@ test("Ctrl+, opens the settings and closes them; so does Escape", async () => {
   await expect(dialog()).toBeHidden();
 });
 
+test("at the bottom: this app's build and the installed CLI's", async () => {
+  await page.keyboard.press("ControlOrMeta+Comma");
+  // A checkout: the tag it is after +commits-sha (or just checkout, in a clone without tags). The
+  // CLI's is whatever ~/.local/bin/shoji this machine has (settings/builds.ts covers each wording).
+  await expect(dialog().getByTestId("settings-builds")).toHaveText(/^Shoji (v\d+\.\d+\.\d+\S*\+\d+-[0-9a-f]+(-dirty)?|checkout) · shoji CLI \S.*$/);
+  await page.keyboard.press("Escape");
+  await expect(dialog()).toBeHidden();
+});
+
 test("the gear opens them; the terminal floor changes how many columns fit, at once; ↺ brings back 60", async () => {
   const est = await minimums(page);
   await zoomToFit(app, page, Math.ceil(row(est, 2) * 1.3), Math.ceil(est.height * 2.5));

@@ -8,6 +8,7 @@
 // where, in what words, is `settings/form.ts`. It opens and closes through `popup` (popups.ts), so
 // a viewer tile under it shows its snapshot.
 import type { SettingsApi } from "../shared/api";
+import { buildsLine } from "../settings/builds";
 import { SETTING_SECTIONS, settingField } from "../settings/form";
 import { checkSetting, settingProblem, type SettingKey, type Settings } from "../settings/settings";
 import { CheckboxField } from "./checkbox-field";
@@ -44,7 +45,7 @@ export class SettingsDialog {
 
   /** `gear`: the sidebar footer's button, which opens it (or closes it, when open). */
   constructor(
-    private readonly api: Pick<SettingsApi, "get" | "set" | "reset" | "onChange">,
+    private readonly api: Pick<SettingsApi, "get" | "set" | "reset" | "onChange" | "builds">,
     gear: HTMLElement,
     private readonly hooks: SettingsDialogHooks,
   ) {
@@ -129,7 +130,13 @@ export class SettingsDialog {
         }),
       ),
     );
-    this.el.replaceChildren(el("h2", {}, "Settings"), ...sections, el("p", {}, "For this client only. Changes apply as you type; Esc closes."));
+    // At the bottom, which build this is: filled in when the main process has asked the CLI.
+    const builds = el("p", { class: "builds", "data-testid": "settings-builds" });
+    this.el.replaceChildren(el("h2", {}, "Settings"), ...sections, el("p", {}, "For this client only. Changes apply as you type; Esc closes."), builds);
+    void this.api.builds().then(
+      (b) => void (builds.textContent = buildsLine(b)),
+      (e: Error) => console.warn(`settings: builds: ${e.message}`),
+    );
   }
 
   /** The field for one setting, by the control its kind wants (`settingField`). */

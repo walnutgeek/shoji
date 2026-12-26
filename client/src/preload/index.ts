@@ -75,6 +75,7 @@ const api: ShojiApi = {
     set: (key, value) => ipcRenderer.invoke("settings:set", key, value),
     reset: (key) => ipcRenderer.invoke("settings:reset", key),
     onChange: (cb) => void ipcRenderer.on("settings:changed", (_e, settings) => cb(settings)),
+    builds: () => ipcRenderer.invoke("settings:builds"),
   },
   setup: {
     need: () => ipcRenderer.invoke("setup:need"),

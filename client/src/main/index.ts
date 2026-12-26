@@ -24,7 +24,7 @@
 //                        screen (ticket 36, setup.ts) can be tried from a checkout
 //   SHOJI_RELEASES_URL, SHOJI_UPDATE_AS  the update check's releases page, and in a checkout a
 //                       packaged app to act as (tests; see update-check.ts)
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -54,6 +54,7 @@ import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
 import { SettingsStore } from "./settings";
 import { handleSettings } from "./settings-ipc";
+import { checkoutBuild } from "../settings/builds";
 import { handleUpdates } from "./update-check";
 import { grantLocalFonts } from "./permissions";
 import { runSmokeTest, SMOKE_FLAG } from "./smoke";
@@ -689,7 +690,22 @@ ipcMain.on("tile:input", (_e, key: string, data: string) => terminalLinks.get(ke
 ipcMain.on("tile:resize", (_e, key: string, size: Size) => terminalLinks.get(key)?.resize(size));
 ipcMain.on("tile:consumed", (_e, key: string, bytes: number) => terminalLinks.get(key)?.consumed(bytes));
 handleClipboard();
-handleSettings(settingsStore);
+/** This app's build (settings/builds.ts): a packaged app's release tag, a checkout's from git. Asked once. */
+let appBuildP: Promise<string> | null = null;
+function appBuild(): Promise<string> {
+  appBuildP ??= app.isPackaged
+    ? Promise.resolve(`v${app.getVersion()}`)
+    : new Promise((resolve) => {
+        // out/main is two levels below client/, three below the repo.
+        execFile("git", ["describe", "--tags", "--long", "--match", "v*", "--dirty"], { cwd: join(import.meta.dirname, "../../.."), encoding: "utf8" },
+          (_err, stdout) => resolve(checkoutBuild(stdout ?? "")));
+      });
+  return appBuildP;
+}
+handleSettings(settingsStore, async () => {
+  const [build, cli] = await Promise.all([appBuild(), localSetup.installed()]);
+  return { app: build, cli: cli.state === "missing" ? { installed: false } : { installed: true, build: cli.build } };
+});
 
 // The packaged app's start check (smoke.ts) opens no client window, and checks for no update.
 if (process.argv.includes(SMOKE_FLAG)) runSmokeTest();
