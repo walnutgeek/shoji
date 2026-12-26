@@ -53,7 +53,10 @@ resolve_version() {
   [ -z "$version" ] || return 0
   latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest") || fail "cannot reach $releases/latest"
   version=${latest##*/}
-  case "$version" in v*) ;; *) fail "no release found at $releases/latest" ;; esac
+  case "$version" in
+    v*) ;;
+    *) fail "no release at $releases/latest: only prereleases so far, which latest skips. Name one from $releases with --version vX.Y.Z (curl … | sh -s -- --version vX.Y.Z)" ;;
+  esac
 }
 
 # Downloads one asset of $version into $tmp and checks it against SHA256SUMS. Sets $want to its sum.
