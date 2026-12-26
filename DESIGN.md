@@ -60,8 +60,9 @@ The rules must be predictable: you should be able to say what will happen before
 ## Viewer behaviour
 
 - **A new version of the same artifact** reloads in place and keeps the scroll position.
-- **A different artifact** gets a history entry (back/forward). The viewer switches to it only if the viewer is visible and you are not focused on it; otherwise it badges.
-- **Pending reviews** are listed in the viewer's chrome until answered.
+- **A different artifact** opens in a new **viewer tab** (at most three, in a one-line strip). The tab is selected unless you used the viewer in the last 10 s; otherwise it opens behind, with a dot. When a fourth is needed, one tab goes to **history**: an answered review first, then a plain artifact, then a pending review, the least recently used first within each ([ADR 0006](./docs/adr/0006-viewer-tabs-in-gateway-page.md)).
+- **Pending reviews** are listed in the viewer's history drawer until answered. A **buried review** (pending, but not in a tab) is counted on the history button, so it stays in sight.
+- **Links into a viewer**: the viewer page opens `#open=<gateway path>` as a selected tab, without a reload. Only gateway (artifact) URLs open in a tab; any other link goes to the everyday browser.
 - **A new review brings the viewer back** when it is folded or closed, as a column the agent asked for (layout rule 8): a viewer you folded unfolds in its place if the row fits with it shown, and a closed one opens again as a new column right of the agent's. With no room it stays folded, or opens auto-folded, with a badge. It never takes focus (rule 9) and never folds another column. A new artifact without a review only badges a folded viewer's name on its spine and the space's sidebar row. Only a client showing the space acts. Another space gets a sidebar badge, and its viewer comes back when you show it.
 - **One viewer per space** by default. An agent may ask for more, under the same layout rules.
 - What an agent can do with a viewer: **navigate** it (show, scroll to an anchor, highlight) and **receive feedback** from it. It cannot observe your viewer. To check that its own artifact renders, it runs headless Playwright on its own box.
@@ -179,7 +180,7 @@ Rejected:
 
 1. **Prove the thesis** ([spec](./docs/slice-1-spec.md)). Build the gateway, the `show` CLI, and the decision-card and diff templates. View them in an isolated Chromium app window (`--app`, own `--user-data-dir`) next to today's herdr/terminal setup. Question: does visual push plus click-back beat reading?
 2. **Client shell** ([spec](./docs/slice-2-spec.md)). Electron with spaces, the fold rules, xterm.js tiles, and viewer tiles, on top of the hc adapter, plus the claude and pi status emitters and the nudge over hc. Question: can it replace herdr for a full workday?
-3. Badges, multi-viewer, moving the viewer's chrome out of its page, the predictable layout (columns, spines, dragging; [spec](./.scratch/predictable-layout/spec.md)), multiple boxes per window, and the code-at-location artifact, plus whatever made you reopen herdr during the step 2 trial.
+3. Badges, multi-viewer, viewer tabs and history in the viewer's page (ADR 0006, which keeps the chrome in the page rather than moving it out), the predictable layout (columns, spines, dragging; [spec](./.scratch/predictable-layout/spec.md)), multiple boxes per window, and the code-at-location artifact, plus whatever made you reopen herdr during the step 2 trial.
 
 ## Sources
 

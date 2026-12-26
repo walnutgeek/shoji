@@ -165,14 +165,14 @@ test("smoke: a card shown from a shell tile is answered by a click in the space'
   await page.keyboard.type("echo typed-$((6*7)); show card --review < card.json\n");
   await expect.poll(() => screen(page, shell)).toContain("typed-42");
 
-  // The viewer follows to the new review; a real click on its pick answers it.
-  await expect.poll(() => inViewer(ids.viewer, `document.getElementById("frame").getAttribute("src") || ""`), { timeout: 15_000 }).toContain("/a/viewer-demo/");
+  // The viewer opens the new review in a selected tab; a real click on its pick answers it.
+  await expect.poll(() => inViewer(ids.viewer, `document.querySelector("iframe.on")?.getAttribute("src") || ""`), { timeout: 15_000 }).toContain("/a/viewer-demo/");
   await expect.poll(() => inViewer(ids.viewer, `document.getElementById("pending").textContent`)).toContain("Pick a queue");
   // Its page as Playwright sees it: the view's own page (the window's is the renderer). The card
   // runs in the viewer's sandboxed frame, a process of its own: the click goes to that frame.
   const viewerPage = app.windows().find((w) => w.url() === `http://127.0.0.1:${port}/?project=viewer-demo`)!;
   expect(viewerPage).toBeTruthy();
-  await viewerPage.frameLocator("#frame").locator('button.pick[data-key="B"]').click();
+  await viewerPage.frameLocator("iframe.on").locator('button.pick[data-key="B"]').click();
 
   // The command prints the answer in the shell tile.
   await expect.poll(() => screen(page, shell), { timeout: 15_000 }).toMatch(/r\d+ answered: B \(Postgres\)/);
