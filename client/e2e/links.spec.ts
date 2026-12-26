@@ -1,8 +1,9 @@
 // Links in a shell tile (ticket 44): Ctrl+click (Cmd+click on macOS) on an OSC 8 hyperlink or on a
 // bare https:// URL opens it through the main process, and no new window ever appears. A plain
-// click opens nothing, and dragging across a link still selects it. A window.open from the page
-// is denied too, its http(s) URL opened the same way. The main process's `shell.openExternal` is
-// stubbed for the spec: it records each URL instead of starting the machine's browser.
+// click opens nothing, and dragging across a link still selects it (and, with copy on select on,
+// copies it). A window.open from the page is denied too, its http(s) URL opened the same way. The
+// main process's `shell.openExternal` and clipboard are stubbed for the spec: they record each URL
+// and each copy instead of starting the machine's browser or touching its clipboard.
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -29,10 +30,14 @@ test.beforeAll(async () => {
   const size = { width: Math.ceil(row(est, 1) * 1.1), height: Math.ceil(est.height * 1.4) };
   await zoomToFit(app, page, size.width, size.height);
   await setMainSize(app, page, size.width, size.height);
-  await app.evaluate(({ shell }) => {
+  await app.evaluate(({ shell, clipboard }) => {
     const opened: string[] = [];
     (globalThis as { shojiOpened?: string[] }).shojiOpened = opened;
     shell.openExternal = async (url: string) => void opened.push(url);
+    const copied: string[] = [];
+    (globalThis as { shojiCopied?: string[] }).shojiCopied = copied;
+    clipboard.writeText = async (t: string) => void copied.push(t);
+    if (clipboard.selection) clipboard.selection.writeText = async () => {};
   });
   await createSpace(page, projectDir, { agent: "claude" });
   await newShell(page);
@@ -55,6 +60,7 @@ test.afterAll(async () => {
 const shell = () => page.locator(`${SHOWN_TILES}[data-type=shell]`);
 const shellId = async () => (await shell().getAttribute("data-tile-id"))!;
 const opened = () => app.evaluate(() => (globalThis as { shojiOpened?: string[] }).shojiOpened!);
+const copied = () => app.evaluate(() => (globalThis as { shojiCopied?: string[] }).shojiCopied!);
 const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
 const selection = async () => page.evaluate((id) => window.shojiTerms[id]!.getSelection(), await shellId());
 const pointer = () => shell().locator(".xterm-screen").evaluate((e) => e.classList.contains("xterm-cursor-pointer"));
@@ -134,8 +140,10 @@ test("Ctrl+click (Cmd+click on macOS) on a bare URL opens it outside, with no ne
   expect(await windows()).toBe(1);
 });
 
-test("dragging across a link selects it as before, and opens nothing", async () => {
+test("dragging across a link selects it as before, copies it with copy on select on, and opens nothing", async () => {
+  await page.evaluate(() => window.shoji.settings.set("terminal.copyOnSelect", true));
   const before = await opened();
+  const copiedBefore = await copied();
   const url = "https://example.com/bare";
   // From just inside its first cell to just inside its last: xterm rounds to the nearer cell edge.
   const from = await pointIn(url, 0.2);
@@ -145,6 +153,7 @@ test("dragging across a link selects it as before, and opens nothing", async () 
   await page.mouse.move(to.x, to.y, { steps: 5 });
   await page.mouse.up();
   await expect.poll(selection).toBe("https://example.com/bare");
+  await expect.poll(copied).toEqual([...copiedBefore, "https://example.com/bare"]);
   await page.waitForTimeout(300);
   expect(await opened()).toEqual(before);
 });

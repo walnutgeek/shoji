@@ -316,3 +316,63 @@ test.skipIf(!enabled)("#open= opens that artifact as the selected tab, on load a
     await v.close();
   }
 }, 20_000);
+
+test.skipIf(!enabled)("after an outage a hidden tab left on an error page reloads; one that kept its page keeps it as it was", async () => {
+  const v = await viewerFor("hidden");
+  const frameIn = async (part: string) => {
+    for (let i = 0; i < 100; i++) {
+      const f = v.frames().find((f) => f.url().includes(part));
+      if (f) return f;
+      await Bun.sleep(50);
+    }
+    throw new Error(part + " never loaded");
+  };
+  try {
+    for (const slug of ["broken", "kept", "front"]) await post({ kind: "card", project: "hidden", slug, payload: card });
+    await waitTabs(v, ["hidden/broken", "hidden/kept", "hidden/front"]);
+    expect(await selectedTab(v)).toBe("hidden/front");
+    // Something typed in the healthy hidden tab: a reload would lose it.
+    const kept = await frameIn("/hidden/kept/");
+    await kept.waitForSelector("body");
+    await kept.evaluate(() => { (window as any).mark = 1; });
+    await (await frameIn("/hidden/broken/")).waitForSelector("body");
+
+    // Back as the same build, so the page doesn't reload itself (an earlier test left another one).
+    const port = gw.port, { build } = (await (await fetch(`${base}/api/health`)).json()) as any;
+    gw.stop();
+    await v.waitForFunction(() => document.getElementById("status")?.textContent?.startsWith("offline"));
+    // The hidden tab navigates while the gateway is gone, and gets "refused to connect".
+    await v.evaluate(() => { const f = document.querySelectorAll("iframe")[0] as HTMLIFrameElement; f.src = f.src; });
+    await Bun.sleep(500);
+
+    gw = startGateway({ home, port, build });
+    await v.waitForFunction(() => document.getElementById("status")?.textContent === "live", { timeout: 15_000 });
+    await v.waitForFunction(() => document.querySelectorAll("iframe")[0]!.getAttribute("src")!.includes("?r="), { timeout: 5000 });
+    const broken = await frameIn("/hidden/broken/v1/?r=");
+    await broken.waitForFunction(() => document.body?.textContent?.includes("Pick a queue"), { timeout: 10_000 });
+    expect(await v.$eval("iframe:nth-of-type(2)", (f) => f.getAttribute("src"))).toBe("/a/hidden/kept/v1/");
+    expect(await kept.evaluate(() => (window as any).mark)).toBe(1);
+  } finally {
+    await v.close();
+  }
+}, 30_000);
+
+test.skipIf(!enabled)("a click inside a freeform page closes the history drawer", async () => {
+  const v = await viewerFor("free");
+  try {
+    const src = join(home, "free.html");
+    writeFileSync(src, `<!doctype html><body style="margin:0"><div style="height:100vh">plain page</div></body>`);
+    await post({ kind: "page", project: "free", slug: "plain", source: src });
+    await waitTabs(v, ["free/plain"]);
+    await v.waitForFunction(() => !!document.querySelector("iframe.on"));
+    await Bun.sleep(300);
+    await v.$eval("#hist", (b) => (b as HTMLElement).click());
+    expect(await v.$eval("#drawer", (d) => (d as HTMLElement).hidden)).toBe(false);
+    // To the right of the drawer, in the page.
+    const r = await v.$eval("main", (m) => { const b = m.getBoundingClientRect(); return { x: b.right - 40, y: b.top + 60 }; });
+    await v.mouse.click(r.x, r.y);
+    await v.waitForFunction(() => (document.getElementById("drawer") as HTMLElement).hidden, { timeout: 3000 });
+  } finally {
+    await v.close();
+  }
+}, 20_000);
