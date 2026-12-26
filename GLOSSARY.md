@@ -82,6 +82,18 @@ _Avoid_: Exit banner, restart prompt, overlay
 A tile showing a browser that an agent pushes artifacts into.
 _Avoid_: Browser pane, preview, web view
 
+**Viewer tab**:
+One artifact open in a viewer, which holds at most three. A new version of an artifact replaces it in its tab; a new artifact opens a new tab, and the least recently used one goes to history.
+_Avoid_: Page, slot (and don't call a tile or a spine a tab)
+
+**History**:
+The pull-out over a viewer listing its project's pending reviews and recent artifacts; picking one opens it in a viewer tab.
+_Avoid_: Sidebar, recent list, back stack
+
+**Buried review**:
+A pending review that is not in any of its viewer's tabs, only in history; the viewer keeps a count of them in sight.
+_Avoid_: Hidden review, lost review
+
 **Artifact**:
 One thing an agent shows a human in a viewer, either a static page or a live server.
 _Avoid_: Output, report, page
