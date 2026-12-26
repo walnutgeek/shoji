@@ -28,7 +28,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain, nativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, type WebContents } from "electron";
 import { HcError } from "../runtime/hc/connection";
 import { connectBox, freeLocalPort, isolatedEnv, scratchHcEnv, type Transport } from "../runtime/connect";
 import type { AttachOptions, BoxRuntime, Size, TerminalLink } from "../runtime/runtime";
@@ -53,6 +53,7 @@ import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
 import { SettingsStore } from "./settings";
+import { devToolsKey, menuTemplate } from "./menu";
 import { handleSettings } from "./settings-ipc";
 import { checkoutBuild } from "../settings/builds";
 import { handleUpdates } from "./update-check";
@@ -417,6 +418,11 @@ function createWindow(): BrowserWindow {
   });
   windowKeeper.track(win);
   const renderer = win.webContents;
+  renderer.on("before-input-event", (e, input) => {
+    if (!devToolsKey(process.platform, app.isPackaged, input)) return;
+    e.preventDefault();
+    renderer.toggleDevTools();
+  });
   const send = (channel: string, ...args: unknown[]) => {
     if (!renderer.isDestroyed()) renderer.send(channel, ...args);
   };
@@ -715,6 +721,8 @@ else void app.whenReady().then(() => {
   // beside the window's start rather than after it; the renderer asks for the same promise.
   void localSetup.need();
   app.dock?.setIcon(nativeImage.createFromPath(ICON));
+  const menu = menuTemplate(process.platform, app.isPackaged);
+  Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu));
   grantLocalFonts((wc) => viewers.has(wc));
   createWindow();
   app.on("activate", () => {
