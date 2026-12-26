@@ -35,9 +35,26 @@ describe("whether the setup screen shows", () => {
     expect(decideSetup({ state: "present", build: "v0.2.0-rc1" }, "v0.1.5")).toEqual({ kind: "app-older", installed: "v0.2.0-rc1", bundled: "v0.1.5" });
   });
 
-  test("a dev build installed (from a checkout): no screen, it is yours", () => {
-    expect(decideSetup({ state: "present", build: "1f3916f-20261224T193522Z" }, BUNDLED)).toEqual({ kind: "none" });
+  test("a checkout build after an older release (its tag before the +): the upgrade screen", () => {
+    const b = "v0.1.0-rc2+3-8ea5bcd-dirty-20261226T101500Z";
+    expect(decideSetup({ state: "present", build: b }, BUNDLED)).toEqual({ kind: "upgrade", installed: b, bundled: BUNDLED });
+  });
+
+  test("a checkout build at or after this app's release: no screen, it is yours", () => {
+    expect(decideSetup({ state: "present", build: "v0.1.0-rc3+0-8ea5bcd-20261226T101500Z" }, BUNDLED)).toEqual({ kind: "none" });
+    expect(decideSetup({ state: "present", build: "v0.1.0-rc3+12-8ea5bcd-20261226T101500Z" }, BUNDLED)).toEqual({ kind: "none" });
+    expect(decideSetup({ state: "present", build: "v0.2.0+1-8ea5bcd-20261226T101500Z" }, BUNDLED)).toEqual({ kind: "none" });
+  });
+
+  test("a checkout build from before build ids had a tag (commit-time): older than any release, the upgrade screen", () => {
+    for (const b of ["1f3916f-20261224T193522Z", "1f3916f-dirty-20261224T193522Z", "nogit-20261224T193522Z"]) {
+      expect(decideSetup({ state: "present", build: b }, BUNDLED)).toEqual({ kind: "upgrade", installed: b, bundled: BUNDLED });
+    }
+  });
+
+  test("dev (run from source), or a build id of no known shape: no screen", () => {
     expect(decideSetup({ state: "present", build: "dev" }, BUNDLED)).toEqual({ kind: "none" });
+    expect(decideSetup({ state: "present", build: "my-own-build" }, BUNDLED)).toEqual({ kind: "none" });
   });
 
   test("a bundled binary that isn't a release (a test build): only a missing shoji shows the screen", () => {
@@ -148,12 +165,19 @@ describe("an ssh box's shoji", () => {
     expect(linkSaysMissing(null)).toBe(false);
   });
 
-  test("missing: always said; a release of another build than this app's: said; a dev build there, or no build here: fine", () => {
+  test("a checkout build there: said when it is after an older release or has no tag; at or after this app's, or dev: fine", () => {
+    expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0-rc5+3-8ea5bcd-20261226T101500Z" }, "v0.1.0")?.state).toBe("mismatch");
+    expect(judgeBoxCli("oma", { state: "found", build: "1f3916f-20261224T193522Z" }, "v0.1.0")?.state).toBe("mismatch");
+    expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0+3-8ea5bcd-20261226T101500Z" }, "v0.1.0")?.state).toBe("ok");
+    expect(judgeBoxCli("oma", { state: "found", build: "dev" }, "v0.1.0")?.state).toBe("ok");
+    expect(judgeBoxCli("oma", { state: "found", build: "1f3916f-20261224T193522Z" }, null)?.state).toBe("ok");
+  });
+
+  test("missing: always said; a release of another build than this app's: said; no build here: fine", () => {
     expect(judgeBoxCli("oma", { state: "missing" }, null)).toEqual({ box: "oma", state: "missing", found: null, expected: null });
     expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0-rc2" }, "v0.1.0")).toEqual({ box: "oma", state: "mismatch", found: "v0.1.0-rc2", expected: "v0.1.0" });
     expect(judgeBoxCli("oma", { state: "found", build: "v0.2.0" }, "v0.1.0")?.state).toBe("mismatch");
     expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0" }, "v0.1.0")?.state).toBe("ok");
-    expect(judgeBoxCli("oma", { state: "found", build: "1f3916f-20261224T193522Z" }, "v0.1.0")?.state).toBe("ok");
     expect(judgeBoxCli("oma", { state: "found", build: "v0.1.0" }, null)?.state).toBe("ok");
     expect(judgeBoxCli("oma", { state: "unknown" }, "v0.1.0")).toBeNull();
   });

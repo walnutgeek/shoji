@@ -260,7 +260,7 @@ test("an older release installed: the upgrade screen updates it, once; the next 
   await expect(page.getByTestId("setup-notice")).toBeHidden();
 });
 
-test("a newer release installed: no screen, a hint that the app is older; a dev build installed: nothing", async () => {
+test("a newer release installed: no screen, a hint that the app is older; a checkout build after this release: nothing", async () => {
   const newer = scratch({ ".local/bin/shoji": fakeShoji("v0.2.0") });
   let page = await launch(newer.dir, newer.home);
   const notice = page.getByTestId("setup-notice");
@@ -270,7 +270,7 @@ test("a newer release installed: no screen, a hint that the app is older; a dev 
   await expect(notice).toBeHidden();
   await app!.close();
 
-  const dev = scratch({ ".local/bin/shoji": fakeShoji("1f3916f-20261224T193522Z") });
+  const dev = scratch({ ".local/bin/shoji": fakeShoji("v9.0.0+1-1f3916f-20261226T101500Z") });
   page = await launch(dev.dir, dev.home);
   expect(await need(page)).toEqual({ kind: "none" });
   await expect(page.getByTestId("setup")).toBeHidden();
@@ -278,8 +278,8 @@ test("a newer release installed: no screen, a hint that the app is older; a dev 
 });
 
 test("+ box with an ssh box without shoji: the one-liner to run there, with a copy button; another release there is said too", async () => {
-  // A dev build here, so no screen is in the way (and no dry run).
-  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji("1f3916f-20261224T193522Z") });
+  // A checkout build after this release here, so no screen is in the way (and no dry run).
+  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji("v9.0.0+1-1f3916f-20261226T101500Z") });
   const omaHome = join(dir, "oma-hc");
   const omaEnv = scratchHcEnv(process.env, omaHome);
   const ssh = fakeSsh(hcPath(), omaEnv, dir);
@@ -319,4 +319,40 @@ test("+ box with an ssh box without shoji: the one-liner to run there, with a co
     ssh.cleanup();
     stopHc(hcPath(), omaEnv);
   }
+});
+
+test("a checkout build from before build ids had a tag: older than this release, the update screen opens and replaces it", async () => {
+  const old = "1f3916f-20261224T193522Z";
+  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji(old) });
+  const page = await launch(dir, home);
+  const screen = page.getByTestId("setup");
+  await expect(screen).toBeVisible();
+  await expect(screen.locator("h2")).toHaveText("Update Shoji on this machine");
+  await expect(screen).toContainText(`this machine has shoji ${old}`);
+  await screen.getByTestId("setup-run").click();
+  await expect(screen.getByTestId("setup-done")).toBeVisible({ timeout: 30_000 });
+  expect(buildOf(home)).toBe(BUNDLED_BUILD);
+});
+
+test("a checkout build after this release is left alone; Set up again in the settings replaces it anyway", async () => {
+  const mine = "v9.0.0+1-1f3916f-20261226T101500Z";
+  const { dir, home } = scratch({ ".local/bin/shoji": fakeShoji(mine) });
+  const page = await launch(dir, home);
+  expect(await need(page)).toEqual({ kind: "none" });
+  const screen = page.getByTestId("setup");
+  await expect(screen).toBeHidden();
+
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByTestId("settings");
+  await expect(settings.getByTestId("settings-builds")).toHaveText(new RegExp(`· shoji CLI ${mine.replace(/[+.]/g, "\\$&")}$`));
+  await settings.getByTestId("settings-setup-again").click();
+  await expect(settings).toBeHidden();
+  await expect(screen).toBeVisible();
+  await expect(screen.locator("h2")).toHaveText("Set up Shoji on this machine again");
+  await expect(screen.locator("[data-step=binary] .verb")).toHaveText("will update");
+  await screen.getByTestId("setup-run").click();
+  await expect(screen.getByTestId("setup-done")).toBeVisible({ timeout: 30_000 });
+  expect(buildOf(home)).toBe(BUNDLED_BUILD);
+  await screen.getByTestId("setup-done").click();
+  await expect(screen).toBeHidden();
 });

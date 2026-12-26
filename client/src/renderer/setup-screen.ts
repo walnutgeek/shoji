@@ -33,6 +33,8 @@ export class SetupScreen {
   readonly el: HTMLElement;
   readonly notice: HTMLElement;
   private need: SetupNeed = { kind: "none" };
+  /** Shown by Set up again while this machine needed nothing: its own heading and words. */
+  private again = false;
   private shown = false;
   private running = false;
   /** The hint that the app is older, dismissed for this run. */
@@ -84,9 +86,13 @@ export class SetupScreen {
     this.renderNotice();
   }
 
-  /** Opens it on install-local's dry run, read anew. */
-  show(): void {
-    if (this.shown || !needsScreen(this.need)) return;
+  /**
+   * Opens it on install-local's dry run, read anew. `again` (Set up again, in the settings): even
+   * when this machine needs nothing, as this app's install-local over what is there.
+   */
+  show(again = false): void {
+    if (this.shown || (!again && !needsScreen(this.need))) return;
+    this.again = !needsScreen(this.need);
     this.shown = true;
     this.formAfter = null;
     const n = ++this.showing;
@@ -108,6 +114,7 @@ export class SetupScreen {
   close(): void {
     if (!this.shown || this.running) return;
     this.shown = false;
+    this.again = false;
     this.showing++;
     this.el.hidden = true;
     this.el.replaceChildren();
@@ -121,11 +128,13 @@ export class SetupScreen {
 
   private heading(): HTMLElement {
     const k = this.need.kind;
+    if (this.again) return el("h2", {}, "Set up Shoji on this machine again");
     return el("h2", {}, k === "upgrade" ? "Update Shoji on this machine" : k === "unfinished" ? "Finish setting up Shoji on this machine" : "Set up Shoji on this machine");
   }
 
   private intro(): string {
     const n = this.need;
+    if (this.again) return "Setting up again runs this app's own shoji install-local over what is on this machine, replacing ~/.local/bin/shoji if it is another build. It makes these changes:";
     if (n.kind === "upgrade") return `This app is Shoji ${n.bundled}; this machine has ${n.installed ? `shoji ${n.installed}` : "a shoji that gives no build id"}. Updating makes these changes:`;
     if (n.kind === "unfinished") return `Setting up shoji ${n.bundled} on this machine didn't finish: the binary is in place, but not everything else. Finishing makes these changes:`;
     return "The local box runs shoji and hc on this machine, and neither is set up yet. Setting up makes these changes:";
@@ -134,6 +143,7 @@ export class SetupScreen {
   /** What Not now leaves, for this kind. */
   private notNow(): string {
     const k = this.need.kind;
+    if (this.again) return "Not now leaves this machine as it is. Esc: not now.";
     if (k === "upgrade") return "Not now keeps the local box on the shoji it has; the note in the sidebar opens this again. Esc: not now.";
     if (k === "unfinished") return "Not now leaves this machine as it is; the note in the sidebar opens this again. Esc: not now.";
     return "Not now leaves the local box unavailable until you set up: Set up… in the sidebar opens this again. Esc: not now.";
@@ -182,8 +192,9 @@ export class SetupScreen {
       done.focus();
     } else {
       const again = button("Try again", "setup-retry", () => {
+        const wasAgain = this.again;
         this.close();
-        this.show();
+        this.show(wasAgain);
       });
       parts.push(el("div", { class: "actions" }, again, button("Close", "setup-close", () => this.close())));
       this.el.replaceChildren(...parts);

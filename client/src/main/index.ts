@@ -710,7 +710,7 @@ function appBuild(): Promise<string> {
 }
 handleSettings(settingsStore, async () => {
   const [build, cli] = await Promise.all([appBuild(), localSetup.installed()]);
-  return { app: build, cli: cli.state === "missing" ? { installed: false } : { installed: true, build: cli.build } };
+  return { app: build, cli: cli.state === "missing" ? { installed: false } : { installed: true, build: cli.build }, setUp: localSetup.bundled !== null };
 });
 
 // The packaged app's start check (smoke.ts) opens no client window, and checks for no update.

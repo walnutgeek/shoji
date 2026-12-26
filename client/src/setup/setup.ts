@@ -4,13 +4,40 @@
 // repo root), listing what it would change from its `--dry-run --json` report. An ssh box gets no
 // screen: when its shoji is missing or of another release, the sidebar shows what to run there.
 //
-// "Older" compares release tags (`v` + semver) as shared/version.ts does. A build id that isn't a
-// release tag (a checkout's `1f3916f-20261224T193522Z`, `dev`) is someone's own build: it is never
-// called older or newer.
+// "Older" compares release tags (`v` + semver) as shared/version.ts does (`judgeBuild`). A
+// checkout's build id starts with the tag it is after (`v0.1.0-rc5+3-8ea5bcd-<time>`, src/build.ts):
+// after an older release than this app's, it is older; at or after this app's release, it is its
+// owner's newer work, left alone. One from before build ids had a tag (`1f3916f-20261224T193522Z`)
+// is older than any release. `dev`, or an id of no known shape, is someone's own: never judged.
 import { compareVersions, parseVersion } from "../shared/version";
 
 /** A release tag (`v0.1.0`, `v0.1.0-rc2`); null for any other build id. */
 const parseTag = (id: string) => parseVersion(id, { requireV: true });
+
+/** A checkout build id with a tag: the tag, before the `+`. */
+const CHECKOUT_TAGGED = /^(v[^+\s]+)\+\d+-[0-9a-f]+(?:-dirty)?-\d{8}T\d{6}Z$/;
+/** A checkout build id from before ids had a tag: commit (or `nogit`), `-dirty`, the build time. */
+const CHECKOUT_UNTAGGED = /^(?:[0-9a-f]{4,40}|nogit)(?:-dirty)?-\d{8}T\d{6}Z$/;
+
+/**
+ * An installed build against this app's bundled one: the same, older, newer, or its owner's (a
+ * checkout build at or after this release, `dev`, an id of no known shape, or a bundled build that
+ * isn't a release).
+ */
+export function judgeBuild(installed: string, bundled: string): "same" | "older" | "newer" | "own" {
+  if (installed === bundled) return "same";
+  const ours = parseTag(bundled);
+  if (!ours) return "own";
+  const have = parseTag(installed);
+  if (have) {
+    const c = compareVersions(have, ours);
+    return c < 0 ? "older" : c > 0 ? "newer" : "same";
+  }
+  const after = CHECKOUT_TAGGED.exec(installed);
+  const base = after ? parseTag(after[1]!) : null;
+  if (base) return compareVersions(base, ours) < 0 ? "older" : "own";
+  return CHECKOUT_UNTAGGED.test(installed) ? "older" : "own";
+}
 
 /** The same from a machine with a checkout of the repo: the release's binary, pushed over ssh. */
 export function checkoutInstall(box: string): string {
@@ -23,11 +50,13 @@ export type InstalledCli = { state: "missing" } | { state: "present"; build: str
 /**
  * What the app should offer, given what is installed and its own bundled build (null: it has
  * none, run from a checkout or the Nix app):
- * - `first-run`: nothing installed; `upgrade`: an older release, or one that gives no build id;
+ * - `first-run`: nothing installed; `upgrade`: an older release (or a checkout build after one, or
+ *   from before ids had a tag), or one that gives no build id;
  * - `unfinished`: the same build installed, but install-local's dry run still has changes to make
  *   (a run that failed after copying the binary: hc's download, say);
  * - `app-older`: a newer release installed; no screen, a hint to update the app;
- * - `none`: the same build and nothing left to do, a dev build installed, or no bundled binary.
+ * - `none`: the same build and nothing left to do, its owner's build installed (`judgeBuild`), or no
+ *   bundled binary.
  */
 export type SetupNeed =
   | { kind: "first-run"; bundled: string }
@@ -47,13 +76,9 @@ export function decideSetup(installed: InstalledCli, bundled: string | null): Se
   if (bundled === null) return { kind: "none" };
   if (installed.state === "missing") return { kind: "first-run", bundled };
   if (installed.build === null) return { kind: "upgrade", installed: null, bundled };
-  if (installed.build === bundled) return { kind: "none" };
-  const have = parseTag(installed.build);
-  const ours = parseTag(bundled);
-  if (!have || !ours) return { kind: "none" };
-  const c = compareVersions(have, ours);
-  if (c < 0) return { kind: "upgrade", installed: installed.build, bundled };
-  if (c > 0) return { kind: "app-older", installed: installed.build, bundled };
+  const j = judgeBuild(installed.build, bundled);
+  if (j === "older") return { kind: "upgrade", installed: installed.build, bundled };
+  if (j === "newer") return { kind: "app-older", installed: installed.build, bundled };
   return { kind: "none" };
 }
 
@@ -188,10 +213,14 @@ export interface BoxCli {
   expected: string | null;
 }
 
-/** What to say about the box's shoji; null when it couldn't be asked. A dev build there is its owner's. */
+/**
+ * What to say about the box's shoji; null when it couldn't be asked. Another release, older or
+ * newer, or an older checkout build (`judgeBuild`) is a mismatch; its owner's build there is fine.
+ */
 export function judgeBoxCli(box: string, probe: CliProbe, expected: string | null): BoxCli | null {
   if (probe.state === "unknown") return null;
   if (probe.state === "missing") return { box, state: "missing", found: null, expected };
-  const mismatch = expected !== null && probe.build !== expected && parseTag(probe.build) !== null;
+  const j = expected === null ? "own" : judgeBuild(probe.build, expected);
+  const mismatch = j === "older" || j === "newer";
   return { box, state: mismatch ? "mismatch" : "ok", found: probe.build, expected };
 }

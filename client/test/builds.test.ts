@@ -13,9 +13,9 @@ describe("the builds line at the bottom of the settings", () => {
   });
 
   test("the app's build and the CLI's, whatever state the CLI is in", () => {
-    expect(buildsLine({ app: "v0.1.0", cli: { installed: true, build: "v0.1.0" } })).toBe("Shoji v0.1.0 · shoji CLI v0.1.0");
-    expect(buildsLine({ app: "v0.1.0", cli: { installed: true, build: "v0.1.0-rc5" } })).toBe("Shoji v0.1.0 · shoji CLI v0.1.0-rc5");
-    expect(buildsLine({ app: "v0.1.0", cli: { installed: false } })).toBe("Shoji v0.1.0 · shoji CLI not installed");
-    expect(buildsLine({ app: "checkout", cli: { installed: true, build: null } })).toBe("Shoji checkout · shoji CLI (no build id)");
+    expect(buildsLine({ app: "v0.1.0", cli: { installed: true, build: "v0.1.0" }, setUp: false })).toBe("Shoji v0.1.0 · shoji CLI v0.1.0");
+    expect(buildsLine({ app: "v0.1.0", cli: { installed: true, build: "v0.1.0-rc5" }, setUp: false })).toBe("Shoji v0.1.0 · shoji CLI v0.1.0-rc5");
+    expect(buildsLine({ app: "v0.1.0", cli: { installed: false }, setUp: false })).toBe("Shoji v0.1.0 · shoji CLI not installed");
+    expect(buildsLine({ app: "checkout", cli: { installed: true, build: null }, setUp: false })).toBe("Shoji checkout · shoji CLI (no build id)");
   });
 });

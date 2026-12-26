@@ -1519,6 +1519,7 @@ const settingsDialog = new SettingsDialog(settingsApi, document.querySelector<HT
   },
   closed: () => keyboardToFocusedTile(),
   report,
+  setUpAgain: () => setupScreen.show(true),
 });
 
 // --- Setting up this machine (ticket 36) and ssh boxes without shoji -----------------------------

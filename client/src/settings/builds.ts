@@ -7,6 +7,8 @@
 export interface Builds {
   app: string;
   cli: { installed: false } | { installed: true; build: string | null };
+  /** Whether this app has a shoji of its own to set this machine up with (a packaged app): Set up again shows. */
+  setUp: boolean;
 }
 
 /**

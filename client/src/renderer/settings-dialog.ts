@@ -27,6 +27,8 @@ export interface SettingsDialogHooks {
   closed(): void;
   /** The settings couldn't be read, so it didn't open. */
   report(e: Error): void;
+  /** Set up again: the setup screen, whatever this machine needs (this dialog has closed). */
+  setUpAgain(): void;
 }
 
 /** One drawn field, whatever its control: it shows the settings now and can take the keyboard. */
@@ -130,11 +132,22 @@ export class SettingsDialog {
         }),
       ),
     );
-    // At the bottom, which build this is: filled in when the main process has asked the CLI.
-    const builds = el("p", { class: "builds", "data-testid": "settings-builds" });
+    // At the bottom, which build this is, filled in when the main process has asked the CLI; and
+    // in a packaged app, Set up again: this app's install-local over whatever is installed.
+    const line = el("span", { "data-testid": "settings-builds" });
+    const builds = el("p", { class: "builds" }, line);
     this.el.replaceChildren(el("h2", {}, "Settings"), ...sections, el("p", {}, "For this client only. Changes apply as you type; Esc closes."), builds);
     void this.api.builds().then(
-      (b) => void (builds.textContent = buildsLine(b)),
+      (b) => {
+        line.textContent = buildsLine(b);
+        if (!b.setUp) return;
+        const again = el("button", { type: "button", "data-testid": "settings-setup-again", title: "Run this app's shoji install-local on this machine, whatever is installed" }, "Set up again") as HTMLButtonElement;
+        again.onclick = () => {
+          this.close();
+          this.hooks.setUpAgain();
+        };
+        builds.append(" ", again);
+      },
       (e: Error) => console.warn(`settings: builds: ${e.message}`),
     );
   }

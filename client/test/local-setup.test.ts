@@ -59,12 +59,14 @@ describe("what is offered at start", () => {
     expect(m.calls()).toEqual(["build-id", "install-local --json --dry-run --skip-hooks"]);
   });
 
-  test("first run, upgrade, a newer or a dev build installed: decided by the binary, no dry run", async () => {
+  test("first run, upgrade, a newer or a checkout build installed: decided by the binary, no dry run", async () => {
     for (const [installed, kind] of [
       [null, "first-run"],
       ["v0.0.9", "upgrade"],
       ["v0.2.0", "app-older"],
-      ["1f3916f-20261224T193522Z", "none"],
+      // A checkout build from before ids had a tag: older; one after this app's release: its owner's.
+      ["1f3916f-20261224T193522Z", "upgrade"],
+      ["v9.0.0+1-1f3916f-20261224T193522Z", "none"],
     ] as const) {
       const m = machine(installed, NO_HC);
       expect((await new LocalSetup(false, m.env).need()).kind).toBe(kind);
