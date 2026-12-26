@@ -29,7 +29,8 @@ const USAGE = `usage:
   shoji install-local [--dry-run] [--skip-hooks] [--json]
                                                     (set up this machine from this binary: ~/.local/bin/shoji and show,
                                                      the kit skill, the hooks above, the pinned hc; see src/install-local.ts)
-  shoji build-id                                    (this binary's build, see src/build.ts)`;
+  shoji build-id | version | --version              (this binary's build: a release's tag, else
+                                                     the tag it is after +commits-sha; see src/build.ts)`;
 
 class Exit extends Error {
   constructor(readonly code: number, msg = "") { super(msg); }
@@ -513,7 +514,7 @@ async function main() {
   if (cmd === "show") return showCmd(pos, flags);
   if (cmd === "gateway") return gatewayCmd(flags);
   if (cmd === "view") return viewCmd(pos);
-  if (cmd === "build-id") { console.log(BUILD_ID); return; }
+  if (cmd === "build-id" || cmd === "version" || (cmd === undefined && flags.version === true)) { console.log(BUILD_ID); return; }
   if (cmd === "install-claude-hooks") {
     // Into ~/.claude (or $CLAUDE_CONFIG_DIR), and each CLAUDE_CONFIG_DIR of a claude entry in ~/.config/shoji/box.json.
     const r = installAllClaudeHooks({ shojiHome: HOME });

@@ -74,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/insta
 
 The latest release skips prereleases (tags with a `-`, like `v0.1.0-rc1`); name one to install it. Assets are `shoji-<target>` for `linux-x64`, `linux-arm64`, `darwin-arm64` and `darwin-x64`, plus `SHA256SUMS`, so you can also fetch one by hand and check it with `sha256sum -c --ignore-missing SHA256SUMS`. The darwin binaries are signed with a Developer ID and notarized.
 
-**Upgrade:** run the same command again. Running it with the release already installed changes nothing. A newer release replaces the binary; a running gateway keeps the old one until the next `show` (or the client's supervisor) sees the new build id and replaces it. `shoji build-id` prints the installed release's tag.
+**Upgrade:** run the same command again. Running it with the release already installed changes nothing. A newer release replaces the binary; a running gateway keeps the old one until the next `show` (or the client's supervisor) sees the new build id and replaces it. `shoji --version` (or `shoji build-id`) prints the installed release's tag; a build from a checkout prints the tag it is after, then `+` the commits since and the commit, e.g. `v0.1.0-rc5+3-8ea5bcd-…`.
 
 Releases are made by pushing a `v*` tag (`.github/workflows/release.yml`).
 
