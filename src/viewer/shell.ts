@@ -40,7 +40,10 @@ header { display: flex; align-items: stretch; gap: 4px; padding: 0 4px; height: 
 .tab .x:hover { background: var(--line); color: var(--fg); }
 header > button { font: inherit; font-size: 12px; margin: 5px 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; flex: none; }
 header > button.on { border-color: var(--accent); }
-#buried { color: var(--accent); font-weight: 600; margin-left: 5px; }
+#hist { display: flex; align-items: center; padding: 0 6px; color: var(--muted); }
+#hist:hover, #hist.on { color: var(--fg); }
+#hist svg { display: block; }
+#buried { color: var(--accent); font-weight: 600; margin-left: 4px; }
 #status { align-self: center; font-size: 11px; padding: 2px 8px; border-radius: 4px; color: #fff; background: #b3261e; font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 main { position: relative; min-height: 0; }
 /* Every tab's frame stays laid out (only the selected one visible), so a hidden tab keeps its
@@ -68,8 +71,8 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 </style></head>
 <body>
 <header>
+  <button id="hist" title="History: pending reviews and recent artifacts" aria-label="History"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg><span id="buried" hidden></span></button>
   <div id="tabs"></div>
-  <button id="hist" title="History: pending reviews and recent artifacts">history<span id="buried" hidden></span></button>
   <span id="status" hidden>connecting…</span>
 </header>
 <main><div id="hint"><div>Nothing shown yet. Agents push here with <code>show</code>.</div></div>
