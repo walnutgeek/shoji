@@ -31,6 +31,8 @@ import { BINDINGS, cancel, idle, isSettingsKey, press, spaceTarget, type Command
 import { arrange, columnOf, emptyState, fold, focus, lastUsedIn, moveFocus, unfoldLast, type Arrangement, type Cell, type ClientState, type Column, type Floors, type Row, type Screen, type TileDrop } from "../layout/columns";
 import { follow, isLegacy, legacyColumns, migrate, shown as showArrived, tileView, touch, type LegacyLayout, type SavedLayout, type ShowKind, type TileView as LayoutView } from "../layout/follow";
 import { inspect, tileFacts } from "../layout/inspect";
+import { viewerForLink } from "../layout/link-viewer";
+import { artifactPath } from "../links/artifact";
 import { newColumnLine } from "../layout/new-column";
 import { limitProblem } from "../layout/width-limits";
 import { defaultSettings, floorsOf, type Settings } from "../settings/settings";
@@ -994,6 +996,36 @@ function newTile(type: "agent" | "shell" | "viewer", agent?: string): void {
   });
 }
 
+/**
+ * A Ctrl/Cmd+clicked link in a terminal tile (ticket 45). An artifact of the terminal's box opens
+ * as a selected tab in a viewer of its space (`viewerForLink`), unfolded and focused, or in a new
+ * viewer tile next to the terminal when the space has none. Any other link goes to the everyday
+ * browser, through the main process.
+ */
+function openTerminalLink(box: string, tileId: string, url: string): void {
+  const l = links.get(box);
+  const path = l ? artifactPath(url, [l.gatewayPort, l.boxGatewayPort]) : null;
+  const s = screen();
+  if (!path || box !== spaceBox || !space || !layout || !s || !space.tiles.some((t) => t.id === tileId)) return window.shoji.link.open(url);
+  const choice = viewerForLink(rowOf(space), layout, s, tileId, Date.now());
+  if (choice.kind === "use") {
+    appliedFocus = null; // the click left the keyboard in the terminal: give it to the viewer
+    commit(choice.state);
+    viewerApi.open(keyOf(choice.viewer), path);
+    return;
+  }
+  // As + tile → viewer adds one (`newTile`), focused when it comes, but right of the terminal.
+  const id = crypto.randomUUID().slice(0, 8);
+  mine.add(id);
+  const key = refKey(box, id);
+  viewerApi.open(key, path); // ahead of the tile: its view's first load carries the fragment
+  void api.addViewer(box, space.id, choice.afterColumn ? { id, afterColumn: choice.afterColumn } : { id }).catch((e: Error) => {
+    mine.delete(id);
+    viewerApi.drop(key);
+    report(e);
+  });
+}
+
 // --- Sidebar (`sidebar.ts`): what it asks of the window --------------------------------------------
 
 /** You add one of a box's unplaced terminals to the shown space (on that box): like a tile you made, a new column right of the focused one, focused. */
@@ -1114,8 +1146,8 @@ function mount(box: string, tile: TileView): TermUi {
   term.onResize(({ cols, rows }) => tileApi.resize(key, { cols, rows }));
   takeCopies(term, () => label.textContent || tile.type, window.shoji.clipboard);
   takeSelections(term, () => label.textContent || tile.type, window.shoji.clipboard);
-  // Ctrl/Cmd+click on a link: the main process opens it (for now, in the everyday browser).
-  takeLinks(term, (url) => window.shoji.link.open(url));
+  // Ctrl/Cmd+click on a link: an artifact opens in a viewer, anything else in the everyday browser.
+  takeLinks(term, (url) => openTerminalLink(box, tile.id, url));
   new ResizeObserver(() => fit.fit()).observe(termEl);
   // Your own input is use; terminal output never reaches these handlers.
   const mine = (f: () => void) => () => {

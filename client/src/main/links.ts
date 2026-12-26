@@ -1,7 +1,9 @@
 // Where a link clicked in Shoji goes (ticket 44): every link, from a terminal tile, a page's
-// window.open or a viewer's page, comes through `openLink`, so one place decides. For now that is
-// always the everyday browser. Only http(s) ever leaves (`outsideUrl`): the URL came from a
-// renderer, and in a terminal a program on a box chose it.
+// window.open or a viewer's page, comes through `openLink`, so one place decides: the everyday
+// browser. Only http(s) ever leaves (`outsideUrl`): the URL came from a renderer, and in a terminal
+// a program on a box chose it. The one exception is a terminal's link to an artifact of its box
+// (ticket 45), which the renderer sends to a viewer (`viewer:open`) before it ever gets here: only
+// the renderer knows the terminal's space and its viewers.
 import { ipcMain, shell, type WebContents } from "electron";
 import { outsideUrl } from "../links/links";
 

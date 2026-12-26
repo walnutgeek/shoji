@@ -49,6 +49,7 @@ import { configDir, loadClientState, loadPrefs, saveClientState, savePrefs, type
 import { parseSaved, type SavedLayout } from "../layout/follow";
 import type { Cell, Column, TileDrop } from "../layout/columns";
 import { viewerUrl, type Rect } from "../viewer/view";
+import { isArtifactPath } from "../links/artifact";
 import { Viewers } from "./viewers";
 import { WindowKeeper } from "./window-keeper";
 import { handleClipboard } from "./clipboard";
@@ -376,7 +377,8 @@ function parseGateway(v: string | undefined): string[] | null {
 }
 
 function linkOf(box: string, rt: BoxRuntime): BoxLink {
-  return { box, link: rt.link, problem: rt.linkProblem, gatewayPort: rt.gatewayPort };
+  // The box's gateway listens on the configured port there; only this machine's end is forwarded.
+  return { box, link: rt.link, problem: rt.linkProblem, gatewayPort: rt.gatewayPort, boxGatewayPort: rt.gatewayPort === null ? null : gatewayPort };
 }
 
 /** A tile key's box and the tile's terminal view there (a viewer tile has no terminal to attach or read). */
@@ -534,6 +536,10 @@ ipcMain.on("viewer:place", (e, key: string, rect: Rect | null) => {
 });
 ipcMain.handle("viewer:snapshot", (e, key: string) => viewers.get(e.sender)?.snapshot(key) ?? null);
 ipcMain.on("viewer:focus", (e, key: string | null) => viewers.get(e.sender)?.focus(key));
+ipcMain.on("viewer:open", (e, key: unknown, path: unknown) => {
+  // Only a gateway artifact path ever goes into a viewer's URL: the renderer took it from a link a program on a box printed.
+  if (typeof key === "string" && isArtifactPath(path)) viewers.get(e.sender)?.open(key, path);
+});
 ipcMain.on("viewer:drop", (e, key: string) => {
   placing.delete(key);
   viewers.get(e.sender)?.drop(key);

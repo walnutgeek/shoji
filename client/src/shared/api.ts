@@ -56,6 +56,12 @@ export interface BoxLink {
    * no gateway was asked for.
    */
   gatewayPort: number | null;
+  /**
+   * The port the box's gateway listens on there, which `show` on the box prints in its links
+   * (`gatewayPort` itself on the local box), so a terminal's artifact link is known for one. Null
+   * when no gateway was asked for.
+   */
+  boxGatewayPort: number | null;
 }
 
 /** The boxes this window reaches, in the order added, and what this client remembers about them. */
@@ -233,6 +239,12 @@ export interface ViewerApi {
   snapshot(key: string): Promise<string | null>;
   /** Ends the tile's view. */
   drop(key: string): void;
+  /**
+   * Opens the artifact at gateway path `path` as a selected tab in the tile's view (ticket 45):
+   * only its page's fragment changes (`#open=`), so it doesn't reload. A view not made yet loads
+   * with that fragment the first time. The main process takes only an artifact path.
+   */
+  open(key: string, path: string): void;
   /** A key press in a view that the key map took: show it and run its command, as for a key typed here. */
   onKey(cb: (key: string, outcome: Outcome) => void): void;
   /** A view took the keyboard (you clicked in it). */
@@ -333,7 +345,10 @@ export interface UpdateApi {
 
 /** Links clicked in terminal tiles (ticket 44), opened by the main process. */
 export interface LinkApi {
-  /** Opens a Ctrl/Cmd+clicked link: for now in the everyday browser. The main process takes only http(s). */
+  /**
+   * Opens a Ctrl/Cmd+clicked link in the everyday browser. The main process takes only http(s).
+   * An artifact link of the terminal's box is opened in a viewer instead (`ViewerApi.open`).
+   */
   open(url: string): void;
 }
 
