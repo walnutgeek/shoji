@@ -1,0 +1,22 @@
+# The gateway proxies any box loopback port, routed by `p<port>.localhost`
+
+Agents start dev servers on a box and print `http://localhost:3000`. From a remote box, your everyday browser can't reach that. Clicking such a link now opens it as a **box server** tab in a viewer. The page is reached through the box's gateway, over the ssh forward that already carries it. A request to `http://p<port>.localhost:<gateway port>/…` is proxied, websockets included, to the box's own loopback `<port>`. Chromium resolves every `*.localhost` to loopback, so this needs no DNS and no new ssh. Each server also gets an origin of its own, with the app at its root. That is what makes real dev servers work: root-relative assets, hot reload over websockets, cookies.
+
+Any port except the gateway's own is proxied. No list is kept. The forward listens only on your machine's loopback, so whoever can reach the proxy can already reach the gateway's API. The trust boundary stays "processes on your machine", and the proxy doesn't widen it.
+
+Decided in the grill of 2026-12-26 on #46.
+
+## Considered Options
+
+- **Path-prefixed proxy (`/port/3000/…`).** Rejected: most dev servers emit root-relative URLs (`/static/app.js`, `/@vite/client`), and those break under a prefix.
+- **A new `ssh -L` for each port.** Rejected: it needs a second ssh or a ControlMaster, plus teardown, and it does nothing for the local box.
+- **Proxy only ports that were clicked this session.** Rejected: any local process could add to the list through the same API. It also breaks reloads after a restart and gives no real protection.
+- **Ports listed in `box.json`.** Rejected: every new dev server would need an edit first.
+- **Make clicked servers live artifacts.** Rejected: the gateway didn't start them, so it shouldn't stop or snapshot them, and they would crowd history with things nobody showed. Live artifacts stay their own, later feature.
+- **Rewrite absolute `localhost` URLs in response bodies.** Rejected as fragile. Only a redirect's `Location` header that points at the box's own `localhost:<port>` is adjusted.
+
+## Consequences
+
+- A box server tab is sandboxed with `allow-same-origin`, which artifact frames never get. Its origin differs from the shell page's, so it still can't reach the answer API, and the shell only accepts an answer from a frame showing that review.
+- A local box goes through the same proxy, so a link behaves the same wherever the space's agent runs.
+- A gateway older than this change doesn't know the host names. A box server tab against it shows the gateway's ordinary 404.
