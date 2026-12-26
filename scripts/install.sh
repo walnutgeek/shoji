@@ -5,8 +5,9 @@
 # - No box named: laptop mode. Installs the app for this OS and arch from the latest release (or
 #   --version): on macOS the .zip's Shoji.app into /Applications (~/Applications when that isn't
 #   writable); on Linux the .tar.gz into ~/.local/share/shoji/app, with ~/.local/bin/shoji-app, a
-#   shoji.desktop entry and the icon. It doesn't set up the CLI: the app's setup screen runs its
-#   bundled `shoji install-local`.
+#   shoji.desktop entry and the icon, except where user namespaces are restricted and apt is there
+#   (Ubuntu 24.04+): there the .deb, with sudo (app_deb). It doesn't set up the CLI: the app's setup
+#   screen runs its bundled `shoji install-local`.
 # - --cli-only: this machine as a box. Downloads the release's `shoji-<target>` and runs its
 #   `shoji install-local` (src/install-local.ts): the binary to ~/.local/bin (plus `show`), the kit
 #   skill, claude's status hooks, pi's status extension and the pinned hc.
@@ -134,6 +135,21 @@ app_linux() {
   launcher=$HOME/.local/bin/shoji-app
   changed=''
 
+  # Ubuntu 24.04+ denies user namespaces to programs without an AppArmor profile, and Electron's
+  # sandbox then aborts. The .deb loads a profile for /opt/Shoji/shoji-app; a tarball gets none.
+  # So where apt is, the .deb (with sudo), unless a profile already lets this tarball start.
+  # Elsewhere the tarball, with what to do printed. The overrides are for the tests.
+  userns=${SHOJI_USERNS_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}
+  profile=${SHOJI_APPARMOR_DIR:-/etc/apparmor.d}/shoji-tarball
+  apt=${SHOJI_APT_GET:-apt-get}
+  if [ -d "$dest" ]; then exe=$(cd "$dest" && pwd -P)/shoji-app; else exe=$dest/shoji-app; fi
+  restricted=''
+  if [ "$(cat "$userns" 2>/dev/null || true)" = 1 ] && ! grep -qF "\"$exe\"" "$profile" 2>/dev/null; then restricted=1; fi
+  if [ -n "$restricted" ] && command -v "$apt" >/dev/null; then
+    app_deb
+    return
+  fi
+
   if [ "$(build_of "$dest/resources/bin/shoji")" = "$version" ]; then
     echo "Shoji $version is installed already in $dest"
   else
@@ -189,13 +205,9 @@ EOF
     echo "nothing changed"
   fi
 
-  # Ubuntu 24.04+ denies user namespaces to programs without an AppArmor profile, and Electron's
-  # sandbox then aborts. The .deb loads a profile for /opt/Shoji/shoji-app; a tarball gets none.
-  # Both ways need root, so this only prints them. The overrides are for the tests.
-  userns=${SHOJI_USERNS_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}
-  profile=${SHOJI_APPARMOR_DIR:-/etc/apparmor.d}/shoji-tarball
+  # Restricted with no apt: both ways need root, so this only prints them.
   exe=$(cd "$dest" && pwd -P)/shoji-app
-  if [ "$(cat "$userns" 2>/dev/null || true)" = 1 ] && ! grep -qF "\"$exe\"" "$profile" 2>/dev/null; then
+  if [ -n "$restricted" ]; then
     cat <<EOF
 
 This system restricts user namespaces (kernel.apparmor_restrict_unprivileged_userns = 1), so the
@@ -221,6 +233,58 @@ EOF
   fi
   echo
   echo "Open Shoji to finish setting up: from your app launcher, or run $launcher"
+}
+
+# The .deb, for a system that restricts user namespaces (app_linux): downloaded and checked, then
+# `sudo apt-get install`. sudo asks on the terminal; stdin stays out of it, since piped into sh it
+# is the rest of this script. If sudo or apt-get fails, nothing is installed and the two commands
+# are printed to run by hand. Then a tarball install, which can't start here, is removed: its
+# launcher entry would hide the .deb's. SHOJI_DEB_DIR and SHOJI_SUDO are for the tests.
+app_deb() {
+  opt=${SHOJI_DEB_DIR:-/opt/Shoji}
+  asset=shoji_${ver}_$deb.deb
+  changed=''
+  if [ "$(build_of "$opt/resources/bin/shoji")" = "$version" ]; then
+    echo "Shoji $version is installed already in $opt"
+  else
+    echo "This system restricts user namespaces (kernel.apparmor_restrict_unprivileged_userns = 1),"
+    echo "so a tarball's sandbox can't start: installing the .deb, which sets that up, with sudo."
+    fetch "$asset"
+    # apt-get reads the file as its _apt user.
+    chmod 755 "$tmp" && chmod 644 "$tmp/$asset"
+    if [ "$(id -u)" = 0 ]; then root=''; else root=${SHOJI_SUDO:-sudo}; fi
+    if [ -n "$root" ] && ! command -v "$root" >/dev/null; then root_failed "there is no sudo"; fi
+    $root "$apt" install -y "$tmp/$asset" </dev/null || root_failed "sudo apt-get install failed"
+    [ "$(build_of "$opt/resources/bin/shoji")" = "$version" ] || root_failed "apt-get didn't put Shoji $version in $opt"
+    changed=1
+    echo "installed Shoji $version from the .deb in $opt"
+  fi
+
+  if [ -d "$dest" ]; then rm -rf "$dest" && echo "removed $dest"; fi
+  if [ "$(readlink "$launcher" 2>/dev/null || true)" = "$dest/shoji-app" ]; then rm -f "$launcher" && echo "removed $launcher"; fi
+  if [ -f "$entry" ] && grep -qxF "Exec=\"$dest/shoji-app\"" "$entry"; then rm -f "$entry" && changed=1 && echo "removed $entry"; fi
+  icon=$data/icons/hicolor/scalable/apps/shoji.svg
+  icon_svg >"$tmp/shoji.svg"
+  if cmp -s "$icon" "$tmp/shoji.svg"; then rm -f "$icon" && changed=1 && echo "removed $icon"; fi
+  if [ -n "$changed" ] && command -v update-desktop-database >/dev/null && [ -d "$apps" ]; then update-desktop-database -q "$apps" || true; fi
+
+  marker "$opt"
+  [ -n "$changed" ] || echo "nothing changed"
+  echo
+  echo "Open Shoji to finish setting up: from your app launcher, or run shoji-app"
+}
+
+# The .deb couldn't be installed ($1 says why): nothing was, so the commands to run by hand.
+root_failed() {
+  cat >&2 <<EOF
+
+To install it by hand:
+
+curl -fLO $releases/download/$version/$asset
+sudo apt install ./$asset
+
+EOF
+  fail "the .deb isn't installed: $1"
 }
 
 app_mac() {

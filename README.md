@@ -9,7 +9,7 @@ A workspace client for a farm of coding agents: humans talk, agents show. See [D
 Shoji runs on macOS and Linux, x64 and arm64. Install the app one of three ways:
 
 - Download it from [Releases](https://github.com/walnutgeek/shoji/releases): the `.dmg` on macOS, the `.deb` on Debian and Ubuntu, the `.tar.gz` on other Linux ([Packages](#packages)). The macOS app is notarized, so it opens with only macOS's usual "downloaded from the internet" prompt.
-- Or run the install script. It picks the package for this OS and arch, checks it against the release's `SHA256SUMS`, and installs it: `Shoji.app` in `/Applications` on macOS; on Linux, `~/.local/share/shoji/app` with `shoji-app` in `~/.local/bin` and a launcher entry.
+- Or run the install script. It picks the package for this OS and arch, checks it against the release's `SHA256SUMS`, and installs it: `Shoji.app` in `/Applications` on macOS; on Linux, `~/.local/share/shoji/app` with `shoji-app` in `~/.local/bin` and a launcher entry. On Ubuntu 24.04 and later it installs the `.deb` instead and asks for your password for `sudo`: a tarball can't start there (see [Packages](#packages)).
 
   ```sh
   curl -fsSL https://raw.githubusercontent.com/walnutgeek/shoji/main/scripts/install.sh | sh
@@ -95,7 +95,7 @@ All are in the release's `SHA256SUMS`. The macOS app is signed with a Developer 
 The install script, with no box named, installs one of these for this machine ([Try it](#try-it)):
 
 - **macOS:** the `.zip`'s `Shoji.app` into `/Applications`, or `~/Applications` when `/Applications` isn't writable (or `Shoji.app` is there already). A newer release is unpacked beside the old app, then renamed over it.
-- **Linux:** the `.tar.gz` into `~/.local/share/shoji/app` (only `app/`: the rest of `~/.local/share/shoji` is the gateway's), a link `~/.local/bin/shoji-app` to it, `~/.local/share/applications/shoji.desktop` (`StartupWMClass=shoji`) and the icon. A tarball gets no AppArmor profile, so where user namespaces are restricted (Ubuntu 24.04+) it prints the `.deb`'s download link for this arch, or the one-time `sudo` commands for a profile that lets `~/.local/share/shoji/app/shoji-app` sandbox. With the `.deb` installed too, its entry is hidden by this one.
+- **Linux:** the `.tar.gz` into `~/.local/share/shoji/app` (only `app/`: the rest of `~/.local/share/shoji` is the gateway's), a link `~/.local/bin/shoji-app` to it, `~/.local/share/applications/shoji.desktop` (`StartupWMClass=shoji`) and the icon. A tarball gets no AppArmor profile, so where user namespaces are restricted (Ubuntu 24.04+) it can't start. There, when apt is available, the script installs the `.deb` instead, with `sudo apt-get install` (it asks for your password), and removes a tarball install it finds: its launcher entry would hide the `.deb`'s. If `sudo` can't run, it installs nothing and prints the two commands to run by hand. A tarball install that an AppArmor profile already lets start stays a tarball install. Without apt, it installs the tarball and prints the one-time `sudo` commands for a profile that lets `~/.local/share/shoji/app/shoji-app` sandbox. With the `.deb` installed too, its entry is hidden by this one.
 
 It checks the package against `SHA256SUMS` first: a mismatch installs nothing. It doesn't set up the CLI; the app does. A rerun with the installed release changes nothing and says so; a newer release replaces the app (quit it first). It needs curl, `sha256sum` or `shasum`, and tar or ditto.
 

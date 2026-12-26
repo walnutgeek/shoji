@@ -68,6 +68,11 @@ function release(version: string, opts: { badSum?: boolean; fail?: boolean } = {
       [`${top}/shoji-app`]: fakeApp(version, `linux-${a}`),
       [`${top}/resources/bin/shoji`]: fakeShoji(version),
     });
+    // A stand-in .deb: a tarball of Shoji/, which the fake apt-get unpacks where /opt/Shoji would be.
+    assets[`shoji_${ver}_${a === "x64" ? "amd64" : "arm64"}.deb`] = archive("tar", {
+      "Shoji/shoji-app": fakeApp(version, `deb-${a}`),
+      "Shoji/resources/bin/shoji": fakeShoji(version),
+    });
     assets[`Shoji-${ver}-${a}.zip`] = archive("zip", {
       "Shoji.app/Contents/MacOS/Shoji": fakeApp(version, `darwin-${a}`),
       "Shoji.app/Contents/Resources/bin/shoji": fakeShoji(version),
@@ -287,18 +292,35 @@ test("--cli-only takes no box: it sets up this machine", async () => {
 
 // Laptop mode on Linux: the .tar.gz into ~/.local/share/shoji/app.
 
-/** A Linux laptop: stand-ins for the sysctl, /etc/apparmor.d and the .deb's launcher entry. */
-function linuxHome(restrict = "0") {
+/**
+ * A Linux laptop: stand-ins for the sysctl, /etc/apparmor.d, the .deb's launcher entry and
+ * /opt/Shoji. With `apt`, a fake apt-get (it unpacks the stand-in .deb into /opt/Shoji's stand-in)
+ * and a fake sudo, which fails with `sudo: "fail"`; both log their calls, and whether stdin had
+ * anything (it mustn't: piped into sh, stdin is the rest of the script). Without, no apt-get.
+ */
+function linuxHome(restrict = "0", o: { apt?: boolean; sudo?: "ok" | "fail" } = {}) {
   const home = mkdtempSync(join(work, "home-"));
   const sys = mkdtempSync(join(work, "sys-"));
   writeFileSync(join(sys, "userns"), `${restrict}\n`);
   mkdirSync(join(sys, "apparmor.d"));
-  const env = {
+  const opt = join(sys, "opt", "Shoji");
+  const log = join(sys, "root.log");
+  const stub = (name: string, body: string) => {
+    writeFileSync(join(sys, name), `#!/bin/sh\nif IFS= read -r line; then echo "stdin: $line" >> "${log}"; fi\necho "${name} $*" >> "${log}"\n${body}`);
+    chmodSync(join(sys, name), 0o755);
+    return join(sys, name);
+  };
+  const env: Record<string, string> = {
     SHOJI_USERNS_SYSCTL: join(sys, "userns"),
     SHOJI_APPARMOR_DIR: join(sys, "apparmor.d"),
     SHOJI_PACKAGED_DESKTOP: join(sys, "usr-share-applications", "shoji.desktop"),
+    SHOJI_DEB_DIR: opt,
+    SHOJI_APT_GET: o.apt
+      ? stub("apt-get", `[ "$1 $2" = "install -y" ] || exit 3\nmkdir -p "${join(sys, "opt")}" && tar -xzf "$3" -C "${join(sys, "opt")}"\n`)
+      : join(sys, "no-apt-get"),
+    SHOJI_SUDO: stub("sudo", o.sudo === "fail" ? 'echo "sudo: a terminal is required to read the password" >&2\nexit 1\n' : 'exec "$@"\n'),
   };
-  return { home, sys, env };
+  return { home, sys, opt, env, rootLog: () => read(log) };
 }
 const markerOf = (home: string) => join(home, ".config", "shoji", ".install.json");
 const appDir = (home: string) => join(home, ".local", "share", "shoji", "app");
@@ -417,7 +439,7 @@ test("laptop mode on Linux: with the .deb installed too, says this entry hides i
   expect(r.out).toContain(`Shoji's .deb is installed too: this entry hides its ${m.env.SHOJI_PACKAGED_DESKTOP}`);
 });
 
-test("laptop mode on Linux, user namespaces restricted: recommends the .deb or prints the AppArmor profile; never --no-sandbox", async () => {
+test("laptop mode on Linux, user namespaces restricted, no apt: the tarball, with the .deb or the AppArmor profile to set up by hand; never --no-sandbox", async () => {
   const m = linuxHome("1");
   const r = await linux(m, [], "aarch64");
   expect(r.code).toBe(0);
@@ -436,6 +458,75 @@ test("laptop mode on Linux, user namespaces restricted: recommends the .deb or p
   const again = await linux(m, [], "aarch64");
   expect(again.out).not.toContain("apparmor");
   expect(again.out).toContain("nothing changed");
+});
+
+test("laptop mode on Linux, user namespaces restricted, with apt: the .deb, checked, then apt-get install with sudo; no tarball", async () => {
+  const m = linuxHome("1", { apt: true });
+  const r = await linux(m, [], "x86_64", true);
+  expect(r.err).toBe("");
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("so a tarball's sandbox can't start: installing the .deb, which sets that up, with sudo");
+  // sudo, then apt-get with the downloaded .deb, and neither read the rest of the piped script.
+  const calls = m.rootLog().trim().split("\n");
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toMatch(/^sudo \S+apt-get install -y \/\S+\/shoji_0\.0\.2_amd64\.deb$/);
+  expect(calls[1]).toMatch(/^apt-get install -y \/\S+\/shoji_0\.0\.2_amd64\.deb$/);
+  expect(read(join(m.opt, "shoji-app"))).toContain(`app ${LATEST} deb-x64`);
+  expect(r.out).toContain(`installed Shoji ${LATEST} from the .deb in ${m.opt}`);
+  expect(JSON.parse(read(markerOf(m.home)))).toEqual({ schema: 1, method: "curl", path: m.opt, version: LATEST });
+  expect(existsSync(appDir(m.home))).toBe(false);
+  expect(existsSync(bin(m.home, "shoji-app"))).toBe(false);
+  expect(existsSync(entryOf(m.home))).toBe(false);
+  expect(r.out).not.toContain("apparmor_parser");
+  expect(r.out.trimEnd().split("\n").at(-1)).toBe("Open Shoji to finish setting up: from your app launcher, or run shoji-app");
+
+  // A rerun of the same release asks for nothing.
+  const again = await linux(m, [], "x86_64", true);
+  expect(again.code).toBe(0);
+  expect(again.out).toContain(`Shoji ${LATEST} is installed already in ${m.opt}`);
+  expect(m.rootLog().trim().split("\n")).toHaveLength(2);
+});
+
+test("laptop mode on Linux: the .deb replaces a tarball install that can't start; shoji's state stays", async () => {
+  const m = linuxHome("0", { apt: true });
+  expect((await linux(m, ["--version", "v0.0.1"])).code).toBe(0);
+  writeFileSync(join(m.home, ".local", "share", "shoji", "gateway.port"), "4000\n");
+  const icon = join(m.home, ".local", "share", "icons", "hicolor", "scalable", "apps", "shoji.svg");
+  expect(existsSync(icon)).toBe(true);
+  writeFileSync(m.env.SHOJI_USERNS_SYSCTL!, "1\n");
+  const r = await linux(m);
+  expect(r.code).toBe(0);
+  expect(read(join(m.opt, "shoji-app"))).toContain(`app ${LATEST} deb-x64`);
+  for (const gone of [appDir(m.home), bin(m.home, "shoji-app"), entryOf(m.home), icon]) {
+    expect(existsSync(gone)).toBe(false);
+    expect(r.out).toContain(`removed ${gone}`);
+  }
+  expect(readdirSync(join(m.home, ".local", "share", "shoji"))).toEqual(["gateway.port"]);
+  expect(JSON.parse(read(markerOf(m.home)))).toMatchObject({ path: m.opt, version: LATEST });
+});
+
+test("laptop mode on Linux: a tarball install its AppArmor profile lets start stays a tarball install", async () => {
+  const m = linuxHome("0", { apt: true });
+  expect((await linux(m, ["--version", "v0.0.1"])).code).toBe(0);
+  const exe = join(realpathSync(appDir(m.home)), "shoji-app");
+  writeFileSync(join(m.env.SHOJI_APPARMOR_DIR!, "shoji-tarball"), `profile shoji-tarball "${exe}" flags=(unconfined) {\n  userns,\n}\n`);
+  writeFileSync(m.env.SHOJI_USERNS_SYSCTL!, "1\n");
+  const r = await linux(m);
+  expect(r.code).toBe(0);
+  expect(read(join(appDir(m.home), "shoji-app"))).toContain(`app ${LATEST} linux-x64`);
+  expect(m.rootLog()).toBe("");
+  expect(existsSync(m.opt)).toBe(false);
+});
+
+test("laptop mode on Linux: when sudo can't run, nothing is installed and the commands are printed", async () => {
+  const m = linuxHome("1", { apt: true, sudo: "fail" });
+  const r = await linux(m, [], "aarch64", true);
+  expect(r.code).not.toBe(0);
+  expect(r.err).toContain(`curl -fLO ${base()}/releases/download/${LATEST}/shoji_0.0.2_arm64.deb\nsudo apt install ./shoji_0.0.2_arm64.deb\n`);
+  expect(r.err).toContain("install: the .deb isn't installed");
+  expect(existsSync(m.opt)).toBe(false);
+  expect(existsSync(appDir(m.home))).toBe(false);
+  expect(existsSync(markerOf(m.home))).toBe(false);
 });
 
 test("laptop mode on Linux, user namespaces not restricted: no AppArmor advice", async () => {
