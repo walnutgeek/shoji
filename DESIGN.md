@@ -147,6 +147,7 @@ Rejected:
 - One gateway per box, **run as an hc terminal** so hc supervises it.
 - It is reached through a port-forward on the **same SSH connection** as hc.
 - Only the client talks to it.
+- It proxies **box servers**: `http://p<port>.localhost:<gateway port>/…` reaches the box's own loopback `<port>`, websockets included (ADR 0007).
 - Agents use a single CLI: `show <path|url> [--review] [--await <id>]`, taught via the kit skill.
 
 ### Security

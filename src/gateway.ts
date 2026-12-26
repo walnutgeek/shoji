@@ -1,4 +1,6 @@
-// The per-box gateway: stores artifacts, renders kit templates, queues reviews, serves the viewer shell.
+// The per-box gateway: stores artifacts, renders kit templates, queues reviews, serves the viewer shell,
+// and proxies box servers: a request whose Host is p<port>.localhost goes to the box's loopback <port>
+// (box-server.ts, ADR 0007). Every other host gets the routes below.
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { Store, copyInto, slugify, type ArtifactMeta, type Kind, type Review } from "./store";
 import { renderCard, validateCard } from "./templates/card";
@@ -6,6 +8,7 @@ import { renderDiff, validateDiff } from "./templates/diff";
 import { isMarkdown, markdownTitle, renderMarkdown } from "./templates/markdown";
 import { shellHtml } from "./viewer/shell";
 import { BUILD_ID } from "./build";
+import { boxServerPort, boxSocketHandlers, proxyBoxServer, type BoxSocket } from "./box-server";
 import { hcBin, hcRunner, herdrBin, herdrRunner, nudge, nudgeHc, validHcTarget, validTarget, type HcApi, type HerdrRun } from "./nudge";
 
 export interface Gateway {
@@ -200,11 +203,16 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     return json(result ? publicReview(result) : { rid, state: "pending" });
   }
 
-  const server = Bun.serve({
+  const server = Bun.serve<BoxSocket>({
     port: opts.port,
     hostname: opts.hostname ?? "127.0.0.1",
     idleTimeout: 0, // long polls and the SSE feed stay open
-    async fetch(req) {
+    websocket: boxSocketHandlers,
+    async fetch(req, srv) {
+      // A box server's host name is the proxy's, whatever the path (see box-server.ts).
+      const box = boxServerPort(req.headers.get("host"));
+      if (box === "bad") return new Response("a box server's port is 1-65535\n", { status: 400 });
+      if (box !== null) return proxyBoxServer(req, box, srv);
       const url = new URL(req.url);
       const p = url.pathname;
       if (p === "/") return new Response(shellPage, { headers: { "content-type": "text/html; charset=utf-8" } });
