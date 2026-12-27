@@ -45,9 +45,9 @@ export function openFragment(path: string): string {
   return `open=${encodeURIComponent(path)}`;
 }
 
-/** A viewer's page URL with its fragment set to open the artifact at `path`. */
-export function withOpen(url: string, path: string): string {
-  return `${withoutFragment(url)}#${openFragment(path)}`;
+/** A viewer's page URL with its fragment set to `fragment` (one of the checked ones above). */
+export function withFragment(url: string, fragment: string): string {
+  return `${withoutFragment(url)}#${fragment}`;
 }
 
 /** `url` without its fragment: a viewer's page is the same page whatever its fragment says. */

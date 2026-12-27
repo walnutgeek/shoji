@@ -210,9 +210,9 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
     websocket: boxSocketHandlers,
     async fetch(req, srv) {
       // A box server's host name is the proxy's, whatever the path (see box-server.ts).
-      const box = boxServerPort(req.headers.get("host"));
-      if (box === "bad") return new Response("a box server's port is 1-65535\n", { status: 400 });
-      if (box !== null) return proxyBoxServer(req, box, srv);
+      const boxPort = boxServerPort(req.headers.get("host"));
+      if (boxPort === "bad") return new Response("a box server's port is 1-65535\n", { status: 400 });
+      if (boxPort !== null) return proxyBoxServer(req, boxPort, srv);
       const url = new URL(req.url);
       const p = url.pathname;
       if (p === "/") return new Response(shellPage, { headers: { "content-type": "text/html; charset=utf-8" } });

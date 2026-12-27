@@ -1,7 +1,7 @@
 // Terminal links to artifacts (ticket 45): which links are the box's artifacts, reduced to their
 // gateway path, and which paths the main process puts in a viewer's #open=.
 import { describe, expect, test } from "vitest";
-import { artifactPath, isArtifactPath, withOpen, withoutFragment } from "../src/links/artifact";
+import { artifactPath, isArtifactPath, openFragment, withFragment, withoutFragment } from "../src/links/artifact";
 
 // The port this machine reaches the box's gateway on, and the one `show` on the box prints.
 const PORTS = [43117, 7717];
@@ -56,10 +56,10 @@ describe("isArtifactPath", () => {
   });
 });
 
-describe("withOpen", () => {
+describe("withFragment", () => {
   test("sets the fragment to #open=<path>, encoded, replacing any fragment there was", () => {
-    expect(withOpen("http://127.0.0.1:43117/?project=demo", "/a/demo/card/v1/")).toBe("http://127.0.0.1:43117/?project=demo#open=%2Fa%2Fdemo%2Fcard%2Fv1%2F");
-    expect(withOpen("http://127.0.0.1:43117/?project=demo#open=x", "/a/b/c/v1/")).toBe("http://127.0.0.1:43117/?project=demo#open=%2Fa%2Fb%2Fc%2Fv1%2F");
+    expect(withFragment("http://127.0.0.1:43117/?project=demo", openFragment("/a/demo/card/v1/"))).toBe("http://127.0.0.1:43117/?project=demo#open=%2Fa%2Fdemo%2Fcard%2Fv1%2F");
+    expect(withFragment("http://127.0.0.1:43117/?project=demo#open=x", openFragment("/a/b/c/v1/"))).toBe("http://127.0.0.1:43117/?project=demo#open=%2Fa%2Fb%2Fc%2Fv1%2F");
   });
 
   test("withoutFragment: the same page whatever its fragment", () => {

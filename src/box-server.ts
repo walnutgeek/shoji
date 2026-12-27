@@ -14,6 +14,7 @@ export function boxServerPort(host: string | null): number | "bad" | null {
 
 // Some dev servers listen only on IPv6, so a refused 127.0.0.1 gets a second try on [::1].
 const LOOPBACKS = ["127.0.0.1", "[::1]"];
+const LOCAL_HOSTS = ["localhost", ...LOOPBACKS];
 const refused = (e: unknown) => (e as { code?: string })?.code === "ECONNREFUSED";
 
 export interface BoxSocket {
@@ -50,7 +51,7 @@ export async function proxyBoxServer(req: Request, port: number, server: Server<
 function ownLocation(location: string, port: number, gatewayPort: string): string {
   let to: URL;
   try { to = new URL(location); } catch { return location; } // relative: already on this origin
-  if (to.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(to.hostname)) return location;
+  if (to.protocol !== "http:" || !LOCAL_HOSTS.includes(to.hostname)) return location;
   if ((to.port || "80") !== String(port)) return location;
   return `http://p${port}.localhost${gatewayPort ? ":" + gatewayPort : ""}${to.pathname}${to.search}${to.hash}`;
 }

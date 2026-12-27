@@ -52,7 +52,7 @@ export function openTarget(value: string, here: string): { project: string; id: 
 /**
  * The box server a `#server=<value>` asks for, from what follows `#server=`:
  * `<port>&path=<path+query>&label=<box>&url=<original link>`, each part but the port URI-encoded.
- * Only the port (1-65535) is required; the path defaults to "/" and must start with "/", the label
+ * Only the port (1-65535) is required; the path defaults to "/" and must start with one "/", the label
  * (64 characters) and url (2048) are cut to length. Null for anything else.
  */
 export function serverTarget(value: string): { port: number; path: string; label: string; url: string } | null {
@@ -68,6 +68,6 @@ export function serverTarget(value: string): { port: number; path: string; label
     try { parts[k] = decodeURIComponent(i < 0 ? "" : p.slice(i + 1)); } catch { return null; }
   }
   const path = parts.path ?? "/";
-  if (!path.startsWith("/")) return null;
+  if (!path.startsWith("/") || path.startsWith("//")) return null;
   return { port, path, label: (parts.label || "localhost").slice(0, 64), url: (parts.url || "http://localhost:" + port + path).slice(0, 2048) };
 }

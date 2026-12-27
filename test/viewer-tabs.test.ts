@@ -82,9 +82,9 @@ test("#server= caps the label and the url", () => {
   expect(t.url).toBe(("http://localhost:3000/" + "q".repeat(5000)).slice(0, 2048));
 });
 
-test("#server= ignores a port out of range, a path not starting with /, and junk", () => {
+test("#server= ignores a port out of range, a path not starting with one /, and junk", () => {
   for (const port of ["0", "65536", "99999", "-1", "3000x", "3.5", "", " 3000", "123456", "0x50"]) expect(serverTarget(serverHash(port, "/", "b", "u"))).toBeNull();
-  for (const path of ["app", "", "http://evil.example/", " /x"]) expect(serverTarget(serverHash("3000", path, "b", "u"))).toBeNull();
+  for (const path of ["app", "", "http://evil.example/", " /x", "//evil.example/x"]) expect(serverTarget(serverHash("3000", path, "b", "u"))).toBeNull();
   expect(serverTarget("3000&path=%E0%A4%A")).toBeNull();
   expect(serverTarget("3000&label=%E0%A4%A")).toBeNull();
   expect(serverTarget("3000&url=%E0%A4%A")).toBeNull();

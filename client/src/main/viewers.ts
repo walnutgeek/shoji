@@ -14,7 +14,7 @@
 import { BrowserWindow, WebContentsView, type WebContents } from "electron";
 import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
 import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
-import { withoutFragment } from "../links/artifact";
+import { withFragment } from "../links/artifact";
 import { denyWindows, openLink } from "./links";
 
 /** What the renderer is told about its viewer tiles. */
@@ -263,6 +263,6 @@ export class Viewers {
   }
 
   private load(v: Viewer): void {
-    v.view.webContents.loadURL(v.open ? `${withoutFragment(v.url)}#${v.open}` : v.url).catch(() => {}); // a failure comes through did-fail-load
+    v.view.webContents.loadURL(v.open ? withFragment(v.url, v.open) : v.url).catch(() => {}); // a failure comes through did-fail-load
   }
 }
