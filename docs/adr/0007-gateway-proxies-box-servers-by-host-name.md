@@ -18,5 +18,6 @@ Decided in the grill of 2026-12-26 on #46.
 ## Consequences
 
 - A box server tab is sandboxed with `allow-same-origin`, which artifact frames never get. Its origin differs from the shell page's, so it still can't reach the answer API, and the shell only accepts an answer from a frame showing that review.
+- The answer API itself refuses a browser POST whose `Origin` isn't the gateway's own, and any body that isn't `application/json` (#51), so a box server page can't answer by `fetch` either.
 - A local box goes through the same proxy, so a link behaves the same wherever the space's agent runs.
 - A gateway older than this change doesn't know the host names. A box server tab against it shows the gateway's ordinary 404.

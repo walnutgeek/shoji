@@ -475,6 +475,34 @@ test.skipIf(!enabled)("a box server keeps its cookies and localStorage, and a sh
   }
 }, 20_000);
 
+test.skipIf(!enabled)("a box server page that fetches the answer URL leaves the review pending (#51)", async () => {
+  const { rid } = await post({ kind: "card", project: "srvfetch", slug: "q", review: true, payload: card });
+  const box = boxServer((u) => {
+    if (u.pathname !== "/fetch") return undefined;
+    // Both ways a page can try: a no-cors simple POST (no preflight, the answer unread), and a JSON
+    // one (preflighted, which the gateway doesn't answer).
+    return new Response(`<!doctype html><script>
+      const q = new URLSearchParams(location.search), url = q.get("gw") + "/api/reviews/" + q.get("rid") + "/answer";
+      const body = JSON.stringify({ pick: "A" });
+      Promise.allSettled([
+        fetch(url, { method: "POST", mode: "no-cors", headers: { "content-type": "text/plain" }, body }),
+        fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body }),
+      ]).then((rs) => { document.body.textContent = "tried " + rs.map((r) => r.status).join(","); });
+      </script><body>trying</body>`, { headers: { "content-type": "text/html" } });
+  });
+  const v = await viewerFor("srvfetch");
+  try {
+    await waitTabs(v, ["srvfetch/q"]);
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, `/fetch?rid=${rid}&gw=${encodeURIComponent(base)}`, "b"));
+    await boxFrame(v, box.port!, "tried fulfilled,rejected");
+    await Bun.sleep(200);
+    expect(((await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any).state).toBe("pending");
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 20_000);
+
 /** What the history drawer lists, pending reviews and recent artifacts, by id. */
 const historyIds = (p: Page) => p.$$eval("#drawer .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id));
 

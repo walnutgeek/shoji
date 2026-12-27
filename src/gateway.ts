@@ -229,7 +229,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
         return json(store.reviews(state ?? undefined).filter(ofProject).map(({ options, ...r }) => r));
       }
       let m = /^\/api\/reviews\/(r\d+)\/answer$/.exec(p);
-      if (m && req.method === "POST") return answer(m[1]!, await req.json().catch(() => null));
+      if (m && req.method === "POST") return answerGuard(req) ?? answer(m[1]!, await req.json().catch(() => null));
       m = /^\/api\/reviews\/(r\d+)\/wait$/.exec(p);
       if (m) return wait(m[1]!, Number(url.searchParams.get("timeout") ?? 100), req.signal);
       m = /^\/api\/reviews\/(r\d+)$/.exec(p);
@@ -254,6 +254,30 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
   });
 
   return { port: server.port!, stop: () => { stopping.abort(); server.stop(true); } };
+}
+
+/**
+ * Only the viewer page may answer a review, not another page in the same browser (#51): a box
+ * server tab (ADR 0007), an artifact frame (Origin `null`), or any site. A browser always sends
+ * `Origin` on a POST from a page, so one that isn't the gateway's own origin, as the request came
+ * in (any host: 127.0.0.1, localhost, a port forwarded from the box), gets 403. A request with no
+ * `Origin` comes from a client that isn't a browser, such as a script or a test, and may answer.
+ * Requiring JSON makes a cross-origin browser POST need a CORS preflight, which the gateway never
+ * grants, so a page can't send a "simple" text/plain one either.
+ */
+function answerGuard(req: Request): Response | null {
+  const origin = req.headers.get("origin");
+  if (origin !== null && origin !== ownOrigin(req.headers.get("host"))) {
+    return json({ error: "only the viewer page can answer a review" }, 403);
+  }
+  const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json") return json({ error: "an answer is application/json" }, 415);
+  return null;
+}
+
+function ownOrigin(host: string | null): string | null {
+  if (!host) return null;
+  try { return new URL(`http://${host}`).origin; } catch { return null; }
 }
 
 function urlOf(m: ArtifactMeta) {
