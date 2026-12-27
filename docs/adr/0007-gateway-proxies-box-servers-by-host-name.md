@@ -13,10 +13,11 @@ Decided in the grill of 2026-12-26 on #46.
 - **Proxy only ports that were clicked this session.** Rejected: any local process could add to the list through the same API. It also breaks reloads after a restart and gives no real protection.
 - **Ports listed in `box.json`.** Rejected: every new dev server would need an edit first.
 - **Make clicked servers live artifacts.** Rejected: the gateway didn't start them, so it shouldn't stop or snapshot them, and they would crowd history with things nobody showed. Live artifacts stay their own, later feature.
-- **Rewrite absolute `localhost` URLs in response bodies.** Rejected as fragile. Only a redirect's `Location` header that points at the box's own `localhost:<port>` is adjusted.
+- **Rewrite absolute `localhost` URLs in response bodies.** Rejected as fragile. Only a redirect's `Location` header that points at the box's own `localhost:<port>` is adjusted (and a `Set-Cookie` with no `SameSite`, see Consequences).
 
 ## Consequences
 
 - A box server tab is sandboxed with `allow-same-origin`, which artifact frames never get. Its origin differs from the shell page's, so it still can't reach the answer API, and the shell only accepts an answer from a frame showing that review.
+- The proxy changes one more header: a `Set-Cookie` with no `SameSite` attribute gets `SameSite=None; Secure` added (`Secure` only if missing). The box server tab is a cross-site frame (`p<port>.localhost` inside a `127.0.0.1` page), and Chromium treats a cookie with no `SameSite` as Lax there and drops it, so most dev servers' login sessions would fail. Chromium counts `*.localhost` as a secure context, so `Secure` cookies are accepted over http. A cookie that names its own `SameSite` is left alone; one set Lax or Strict still doesn't work in the tab. Every other header and the body are untouched. Added 2026-12-26 (#50).
 - A local box goes through the same proxy, so a link behaves the same wherever the space's agent runs.
 - A gateway older than this change doesn't know the host names. A box server tab against it shows the gateway's ordinary 404.

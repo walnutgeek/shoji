@@ -1,6 +1,7 @@
 // Box servers through the gateway (ADR 0007): a request whose Host is p<port>.localhost goes to the
 // box's own loopback <port>, websockets included. The response is passed through as it came, except a
-// redirect back to the box's localhost:<port>, which would leave the proxy.
+// redirect back to the box's localhost:<port>, which would leave the proxy, and a Set-Cookie with no
+// SameSite, which the viewer's cross-site frame would drop (crossSiteCookie).
 import type { Server, ServerWebSocket } from "bun";
 
 // Which box server a Host names: its port, "bad" for p<anything else>.localhost, or null for a host
@@ -42,6 +43,9 @@ export async function proxyBoxServer(req: Request, port: number, server: Server<
     const headers = new Headers(res.headers);
     const location = headers.get("location");
     if (location) headers.set("location", ownLocation(location, port, url.port));
+    const cookies = res.headers.getSetCookie();
+    headers.delete("set-cookie");
+    for (const c of cookies) headers.append("set-cookie", crossSiteCookie(c));
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
   }
   return nothingListening(port);
@@ -54,6 +58,16 @@ function ownLocation(location: string, port: number, gatewayPort: string): strin
   if (to.protocol !== "http:" || !LOCAL_HOSTS.includes(to.hostname)) return location;
   if ((to.port || "80") !== String(port)) return location;
   return `http://p${port}.localhost${gatewayPort ? ":" + gatewayPort : ""}${to.pathname}${to.search}${to.hash}`;
+}
+
+// The viewer frames a box server from another site (p<port>.localhost in a 127.0.0.1 page), where
+// Chromium drops a cookie with no SameSite as Lax. So such a cookie is marked SameSite=None, and
+// Secure, which *.localhost may set over http. One that names its own SameSite is left as it is.
+export function crossSiteCookie(setCookie: string): string {
+  const attrs = setCookie.split(";").slice(1).map((a) => a.split("=")[0]!.trim().toLowerCase());
+  if (attrs.includes("samesite")) return setCookie;
+  const base = setCookie.replace(/[;\s]+$/, "");
+  return base + "; SameSite=None" + (attrs.includes("secure") ? "" : "; Secure");
 }
 
 // The handshake's own headers are made anew for the box server; the rest (cookies, origin) go along.

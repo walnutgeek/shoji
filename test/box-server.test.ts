@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { crossSiteCookie } from "../src/box-server";
 import { startGateway, type Gateway } from "../src/gateway";
 
 let home: string;
@@ -112,6 +113,38 @@ test("a redirect to the box's own localhost:<port> stays under p<port>.localhost
   expect((await viaGateway(port, "/v6")).headers.get("location")).toBe(`http://p${port}.localhost:${gw.port}/x`);
   expect((await viaGateway(port, "/away")).headers.get("location")).toBe("http://localhost:1/elsewhere");
   expect((await viaGateway(port, "/rel")).headers.get("location")).toBe("/relative");
+});
+
+// The viewer frames a box server from another site, where Chromium drops a cookie with no SameSite.
+test("a cookie with no SameSite is made SameSite=None; Secure, and one that has SameSite is left alone", () => {
+  expect(crossSiteCookie("sid=abc; Path=/")).toBe("sid=abc; Path=/; SameSite=None; Secure");
+  expect(crossSiteCookie("sid=abc")).toBe("sid=abc; SameSite=None; Secure");
+  expect(crossSiteCookie("sid=abc; Path=/; HttpOnly; Secure")).toBe("sid=abc; Path=/; HttpOnly; Secure; SameSite=None");
+  expect(crossSiteCookie("sid=abc; secure")).toBe("sid=abc; secure; SameSite=None");
+  expect(crossSiteCookie("sid=abc; Path=/;")).toBe("sid=abc; Path=/; SameSite=None; Secure");
+  expect(crossSiteCookie("sid=abc; Path=/; samesite=lax")).toBe("sid=abc; Path=/; samesite=lax");
+  expect(crossSiteCookie("sid=abc;SameSite = Strict; HttpOnly")).toBe("sid=abc;SameSite = Strict; HttpOnly");
+  // "SameSite" or "Secure" inside the value, or inside another attribute's, is not that attribute.
+  expect(crossSiteCookie("pref=SameSite=Lax; Path=/")).toBe("pref=SameSite=Lax; Path=/; SameSite=None; Secure");
+  expect(crossSiteCookie("note=a; Path=/samesite=strict/secure")).toBe("note=a; Path=/samesite=strict/secure; SameSite=None; Secure");
+});
+
+test("each of several Set-Cookie headers is passed on, each made cross-site as it needs", async () => {
+  const port = boxServer(() => {
+    const headers = new Headers({ "x-box": "yes" });
+    headers.append("set-cookie", "sid=abc; Path=/");
+    headers.append("set-cookie", "theme=dark; Path=/; SameSite=Lax");
+    headers.append("set-cookie", "csrf=x; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Secure");
+    return new Response("ok", { headers });
+  });
+  const res = await viaGateway(port, "/");
+  expect(res.headers.getSetCookie()).toEqual([
+    "sid=abc; Path=/; SameSite=None; Secure",
+    "theme=dark; Path=/; SameSite=Lax",
+    "csrf=x; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Secure; SameSite=None",
+  ]);
+  expect(res.headers.get("x-box")).toBe("yes");
+  expect(await res.text()).toBe("ok");
 });
 
 test("a box server listening only on IPv6 is reached on [::1]", async () => {

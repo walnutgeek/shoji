@@ -441,10 +441,9 @@ test.skipIf(!enabled)("a box server keeps its cookies and localStorage, and a sh
   const { rid } = await post({ kind: "card", project: "srvans", slug: "q", review: true, payload: card });
   const box = boxServer((u, req) => {
     const html = (body: string, headers: Record<string, string> = {}) => new Response(body, { headers: { "content-type": "text/html", ...headers } });
-    // The frame is another site than the shell's (p<port>.localhost vs 127.0.0.1), so Chromium only
-    // keeps a cookie marked SameSite=None (and Secure, which *.localhost may set over http). One
-    // with no SameSite counts as Lax and is dropped.
-    if (u.pathname === "/set") return html(`<!doctype html><script>localStorage.setItem("k", "kept")</script><body>set</body>`, { "set-cookie": "sid=abc; Path=/; SameSite=None; Secure" });
+    // The frame is another site than the shell's (p<port>.localhost vs 127.0.0.1), where Chromium
+    // drops a cookie with no SameSite as Lax. A plain one like this still works: the gateway marks it.
+    if (u.pathname === "/set") return html(`<!doctype html><script>localStorage.setItem("k", "kept")</script><body>set</body>`, { "set-cookie": "sid=abc; Path=/" });
     if (u.pathname === "/read") return html(`<!doctype html><body>cookie ${req.headers.get("cookie")}</body>`);
     if (u.pathname === "/answer") return html(`<!doctype html><script>
       parent.postMessage({ type: "shoji-answer", rid: new URLSearchParams(location.search).get("rid"), answer: { pick: "A" } }, "*");</script><body>asked</body>`);

@@ -10,8 +10,9 @@
 // tab (ADR 0007): a frame on `http://p<port>.localhost:<gateway port><path>`, which the gateway
 // proxies to the box's own loopback port. Its label is `<label>:<port>` with a ⚙ mark, and its
 // tooltip the link clicked. The same port again navigates its tab. It is sandboxed like an artifact
-// plus `allow-same-origin`, so a dev server's storage works, and its cookies if marked
-// `SameSite=None; Secure` (it is another site than the shell, so a Lax one is dropped). Its origin
+// plus `allow-same-origin`, so a dev server's storage and cookies work. It is another site than the
+// shell, where a cookie with no SameSite would be dropped as Lax, so the gateway marks such a one
+// `SameSite=None; Secure` (src/box-server.ts); one the server sets Lax or Strict is still dropped. Its origin
 // still isn't the shell's, and the shell takes no messages from it, an answer least of all. It leaves to make room
 // as a plain artifact would, but it is no artifact: never in history, so a closed one is forgotten.
 // It is kept across a reload like the other tabs.
