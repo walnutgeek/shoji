@@ -166,7 +166,8 @@ test("with no viewer in the space, a viewer tile is added next to the shell, sho
 });
 
 test("any other link still goes to the everyday browser", async () => {
-  await typeInto(page, shell(), `clear; echo http://127.0.0.1:${port}/api/artifacts\n`);
+  // Printed as `$((n))`, so the link is only on the screen once echo has run, never in the command line.
+  await typeInto(page, shell(), `clear; echo http://127.0.0.1:$((${port}))/api/artifacts\n`);
   await expect.poll(() => cellOf(`http://127.0.0.1:${port}/api/artifacts`)).not.toBeNull();
   await ctrlClick(`http://127.0.0.1:${port}/api/artifacts`);
   await expect.poll(opened).toEqual([`http://127.0.0.1:${port}/api/artifacts`]);
