@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,6 +83,52 @@ test("a card review is pending until answered, then the waiter gets the answer",
   });
   const after = await (await fetch(base + "/api/reviews?state=pending")).json() as any[];
   expect(after).toEqual([]);
+});
+
+describe("only the viewer page can answer a review (#51)", () => {
+  let rid: string;
+  beforeEach(async () => {
+    rid = (await post("/api/artifacts", { kind: "card", project: "api", slug: "guard", review: true, payload: card })).json.rid;
+  });
+  const answer = (headers: Record<string, string>, body = JSON.stringify({ pick: "A" })) =>
+    fetch(`${base}/api/reviews/${rid}/answer`, { method: "POST", headers, body });
+  const state = async () => ((await (await fetch(`${base}/api/reviews/${rid}`)).json()) as any).state;
+
+  test("an answer from the gateway's own origin, in JSON, is accepted", async () => {
+    const res = await answer({ origin: base, "content-type": "application/json; charset=utf-8" });
+    expect(res.status).toBe(200);
+    expect(await state()).toBe("answered");
+  });
+
+  test("the own origin is the host the request came in on, as through a forwarded port", async () => {
+    const res = await answer({ host: "localhost:7777", origin: "http://localhost:7777", "content-type": "application/json" });
+    expect(res.status).toBe(200);
+  });
+
+  test("a foreign origin gets 403 and the review stays pending", async () => {
+    for (const origin of [`http://p5173.localhost:${gw.port}`, "http://localhost:5173", "https://evil.example", "null",
+      `https://127.0.0.1:${gw.port}`, `http://localhost:${gw.port}`]) {
+      const res = await answer({ origin, "content-type": "application/json" });
+      expect([origin, res.status]).toEqual([origin, 403]);
+    }
+    expect(await state()).toBe("pending");
+  });
+
+  test("a body that isn't JSON by its content type gets 4xx, even from the own origin", async () => {
+    for (const headers of <Record<string, string>[]>[{ "content-type": "text/plain" }, { origin: base, "content-type": "text/plain;charset=UTF-8" },
+      { origin: base, "content-type": "application/x-www-form-urlencoded" }, { origin: base }]) {
+      const res = await answer(headers);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(res.status).toBeLessThan(500);
+    }
+    expect(await state()).toBe("pending");
+  });
+
+  test("a client that isn't a browser (no Origin), in JSON, still answers", async () => {
+    const res = await answer({ "content-type": "application/json" });
+    expect(res.status).toBe(200);
+    expect(await state()).toBe("answered");
+  });
 });
 
 test("waiting on an unanswered review times out as pending", async () => {
