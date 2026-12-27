@@ -85,7 +85,7 @@ test("a card review is pending until answered, then the waiter gets the answer",
   expect(after).toEqual([]);
 });
 
-describe("only the viewer page can answer a review (#51)", () => {
+describe("only the shell page can answer a review (#51)", () => {
   let rid: string;
   beforeEach(async () => {
     rid = (await post("/api/artifacts", { kind: "card", project: "api", slug: "guard", review: true, payload: card })).json.rid;
@@ -103,6 +103,21 @@ describe("only the viewer page can answer a review (#51)", () => {
   test("the own origin is the host the request came in on, as through a forwarded port", async () => {
     const res = await answer({ host: "localhost:7777", origin: "http://localhost:7777", "content-type": "application/json" });
     expect(res.status).toBe(200);
+  });
+
+  test("a page rebound by DNS to the gateway's port (its own Host, its own Origin) gets 403", async () => {
+    for (const host of [`evil.example:${gw.port}`, `192.168.1.5:${gw.port}`, `p5173.example:${gw.port}`]) {
+      const res = await answer({ host, origin: `http://${host}`, "content-type": "application/json" });
+      expect([host, res.status]).toEqual([host, 403]);
+    }
+    expect(await state()).toBe("pending");
+  });
+
+  test("a loopback Host of any spelling answers: 127.0.0.1, localhost, [::1]", async () => {
+    for (const host of [`127.0.0.1:${gw.port}`, "LOCALHOST:7777", "[::1]:7777"]) {
+      const res = await answer({ host, origin: new URL(`http://${host}`).origin, "content-type": "application/json", "x-try": host });
+      expect([host, res.status === 200 || res.status === 409]).toEqual([host, true]); // 409: answered by an earlier spelling
+    }
   });
 
   test("a foreign origin gets 403 and the review stays pending", async () => {

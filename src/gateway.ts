@@ -257,27 +257,33 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
 }
 
 /**
- * Only the viewer page may answer a review, not another page in the same browser (#51): a box
+ * Only the shell page may answer a review, not another page in the same browser (#51): a box
  * server tab (ADR 0007), an artifact frame (Origin `null`), or any site. A browser always sends
  * `Origin` on a POST from a page, so one that isn't the gateway's own origin, as the request came
  * in (any host: 127.0.0.1, localhost, a port forwarded from the box), gets 403. A request with no
  * `Origin` comes from a client that isn't a browser, such as a script or a test, and may answer.
  * Requiring JSON makes a cross-origin browser POST need a CORS preflight, which the gateway never
- * grants, so a page can't send a "simple" text/plain one either.
+ * grants, so a page can't send a "simple" text/plain one either. The gateway listens on 127.0.0.1
+ * only, so a Host that isn't loopback is a page that DNS rebinding pointed at the port: its Origin
+ * matches its Host, and it gets 403 too.
  */
 function answerGuard(req: Request): Response | null {
+  const own = ownOrigin(req.headers.get("host"));
   const origin = req.headers.get("origin");
-  if (origin !== null && origin !== ownOrigin(req.headers.get("host"))) {
-    return json({ error: "only the viewer page can answer a review" }, 403);
+  if (own === null || (origin !== null && origin !== own)) {
+    return json({ error: "only the shell page can answer a review" }, 403);
   }
   const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== "application/json") return json({ error: "an answer is application/json" }, 415);
   return null;
 }
 
+// The gateway's origin as the request reached it, or null for a Host that isn't loopback.
 function ownOrigin(host: string | null): string | null {
   if (!host) return null;
-  try { return new URL(`http://${host}`).origin; } catch { return null; }
+  let url: URL;
+  try { url = new URL(`http://${host}`); } catch { return null; }
+  return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ? url.origin : null;
 }
 
 function urlOf(m: ArtifactMeta) {
