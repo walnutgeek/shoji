@@ -571,3 +571,96 @@ test.skipIf(!enabled)("a box server tab comes back after the rebuild reload; clo
     box.stop(true);
   }
 }, 45_000);
+
+// Back, forward and refresh in a box server tab (#53): the buttons need the client's viewer preload
+// (`window.shojiViewer`), which Electron main backs with each tab's own back/forward list.
+
+/** The strip's ← → ↻: whether each is shown, and dimmed. */
+const navButtons = (p: Page) => p.evaluate(() => ["back", "forward", "reload"].map((id) => {
+  const b = document.getElementById("nav-" + id) as HTMLButtonElement | null;
+  return { shown: !!b && b.offsetParent !== null, dimmed: !!b && b.disabled };
+}));
+
+test.skipIf(!enabled)("with no preload (a plain browser), neither a box server tab nor an artifact tab has ← → ↻", async () => {
+  const box = boxServer();
+  await post({ kind: "card", project: "srvnav0", slug: "a", payload: card });
+  const v = await viewerFor("srvnav0");
+  try {
+    await waitTabs(v, ["srvnav0/a"]);
+    expect((await navButtons(v)).map((b) => b.shown)).toEqual([false, false, false]);
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/", "b"));
+    await boxFrame(v, box.port!, "at /");
+    expect(await selectedTab(v)).toBe(`server:${box.port}`);
+    expect((await navButtons(v)).map((b) => b.shown)).toEqual([false, false, false]);
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("with the client's preload, ← → ↻ show on a box server tab only, and follow what main says about it", async () => {
+  const box = boxServer();
+  const other = boxServer();
+  const srv = `server:${box.port}`;
+  await post({ kind: "card", project: "srvnav", slug: "a", payload: card });
+  const v = await browser.newPage();
+  // A stand-in for client/src/preload/viewer.ts: it records the calls; main's messages are sent by hand.
+  await v.evaluateOnNewDocument(() => {
+    const w = window as any;
+    w.navCalls = [];
+    w.shojiViewer = { nav: (d: string) => w.navCalls.push(["nav", d]), select: (p: number | null) => w.navCalls.push(["select", p]), onState: (cb: unknown) => { w.navState = cb; } };
+  });
+  try {
+    await v.goto(`${base}/?project=srvnav`);
+    await v.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+    await waitTabs(v, ["srvnav/a"]);
+    // An artifact tab: no buttons, and main is told no box server is selected.
+    expect((await navButtons(v)).map((b) => b.shown)).toEqual([false, false, false]);
+    expect(await v.evaluate(() => (window as any).navCalls)).toEqual([["select", null]]);
+
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/", "devbox"));
+    await boxFrame(v, box.port!, "at /");
+    // Selected: the buttons show, ← and → dimmed until main says there is somewhere to go; ↻ always on.
+    expect(await navButtons(v)).toEqual([{ shown: true, dimmed: true }, { shown: true, dimmed: true }, { shown: true, dimmed: false }]);
+    expect(await v.evaluate(() => (window as any).navCalls.at(-1))).toEqual(["select", box.port]);
+
+    const gwHost = `p${box.port}.localhost:${gw.port}`;
+    await v.evaluate((s) => (window as any).navState(s), { port: box.port, canBack: true, canForward: false, url: `http://${gwHost}/b?x=1` });
+    expect((await navButtons(v)).map((b) => b.dimmed)).toEqual([false, true, false]);
+    // The tooltip follows the page the tab is on, as the box would name it.
+    expect((await tabOf(v, srv)).title).toBe(`http://localhost:${box.port}/b?x=1`);
+    // A click on a button asks main; a dimmed one doesn't.
+    for (const id of ["back", "forward", "reload"]) await v.$eval("#nav-" + id, (b) => (b as HTMLElement).click());
+    expect((await v.evaluate(() => (window as any).navCalls)).slice(-2)).toEqual([["nav", "back"], ["nav", "reload"]]);
+    await v.evaluate((s) => (window as any).navState(s), { port: box.port, canBack: false, canForward: true, url: `http://${gwHost}/` });
+    expect((await navButtons(v)).map((b) => b.dimmed)).toEqual([true, false, false]);
+    await v.$eval("#nav-forward", (b) => (b as HTMLElement).click());
+    expect(await v.evaluate(() => (window as any).navCalls.at(-1))).toEqual(["nav", "forward"]);
+
+    // What main says about another tab's port leaves the buttons alone.
+    await v.evaluate((h) => { location.hash = h; }, serverHash(other.port!, "/", "devbox"));
+    await boxFrame(v, other.port!, "at /");
+    expect((await navButtons(v)).map((b) => b.dimmed)).toEqual([true, true, false]);
+    await v.evaluate((s) => (window as any).navState(s), { port: box.port, canBack: true, canForward: true, url: `http://${gwHost}/c` });
+    expect((await navButtons(v)).map((b) => b.dimmed)).toEqual([true, true, false]);
+    await v.$eval(`.tab[data-id="${srv}"]`, (t) => (t as HTMLElement).click());
+    expect((await navButtons(v)).map((b) => b.dimmed)).toEqual([false, false, false]);
+
+    // Back on the artifact: hidden again, and main told.
+    await v.$eval('.tab[data-id="srvnav/a"]', (t) => (t as HTMLElement).click());
+    expect((await navButtons(v)).map((b) => b.shown)).toEqual([false, false, false]);
+    expect(await v.evaluate(() => (window as any).navCalls.at(-1))).toEqual(["select", null]);
+
+    // A reload (as after a new gateway build) reopens the tab at the page it was on, not the link's path.
+    await v.$eval(`.tab[data-id="${srv}"]`, (t) => (t as HTMLElement).click());
+    await v.reload();
+    await v.waitForFunction(() => document.getElementById("status")?.textContent === "live");
+    await boxFrame(v, box.port!, "at /c");
+    expect((await tabOf(v, srv)).title).toBe(`http://localhost:${box.port}/c`);
+    expect(await v.evaluate(() => (window as any).navCalls)).toContainEqual(["select", box.port]);
+  } finally {
+    await v.close();
+    box.stop(true);
+    other.stop(true);
+  }
+}, 30_000);

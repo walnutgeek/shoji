@@ -1,7 +1,7 @@
 // The Ctrl+B prefix and its one-key commands: a pure state machine from key presses to
 // commands, deciding for every key whether it may reach the terminal. No DOM.
 import { describe, expect, test } from "vitest";
-import { BINDINGS, idle, isSettingsKey, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
+import { BINDINGS, boxServerNavKey, idle, isSettingsKey, press, spaceTarget, type Command, type KeyPress, type KeyState } from "../src/keys/keymap";
 
 const key = (k: string, mods: Partial<Omit<KeyPress, "key">> = {}): KeyPress => ({ key: k, code: mods.code ?? "", ctrl: false, alt: false, shift: false, meta: false, ...mods });
 const PREFIX = key("b", { code: "KeyB", ctrl: true });
@@ -223,5 +223,44 @@ describe("the settings key (ticket 18)", () => {
     expect(isSettingsKey(key(",", { code: "Comma", ctrl: true, alt: true }), false)).toBe(false);
     expect(isSettingsKey(key(",", { code: "Comma" }), false)).toBe(false);
     expect(isSettingsKey(key(",", { code: "Comma", ctrl: true, composing: true }), false)).toBe(false);
+  });
+});
+
+describe("back, forward and refresh in a box server tab (#53)", () => {
+  const nav = (k: KeyPress, mac: boolean) => boxServerNavKey(k, mac);
+
+  test("macOS: Cmd+[ and Cmd+] go back and forward, Cmd+R refreshes", () => {
+    expect(nav(key("[", { code: "BracketLeft", meta: true }), true)).toBe("back");
+    expect(nav(key("]", { code: "BracketRight", meta: true }), true)).toBe("forward");
+    expect(nav(key("r", { code: "KeyR", meta: true }), true)).toBe("reload");
+  });
+
+  test("Linux: Alt+← and Alt+→ go back and forward, Ctrl+R and F5 refresh", () => {
+    expect(nav(key("ArrowLeft", { code: "ArrowLeft", alt: true }), false)).toBe("back");
+    expect(nav(key("ArrowRight", { code: "ArrowRight", alt: true }), false)).toBe("forward");
+    expect(nav(key("r", { code: "KeyR", ctrl: true }), false)).toBe("reload");
+    expect(nav(key("F5", { code: "F5" }), false)).toBe("reload");
+  });
+
+  test("the other platform's keys, other modifiers with them, or the bare keys, don't", () => {
+    expect(nav(key("ArrowLeft", { code: "ArrowLeft", alt: true }), true)).toBeNull();
+    expect(nav(key("r", { code: "KeyR", ctrl: true }), true)).toBeNull();
+    expect(nav(key("[", { code: "BracketLeft", meta: true }), false)).toBeNull();
+    expect(nav(key("r", { code: "KeyR", meta: true }), false)).toBeNull();
+    expect(nav(key("ArrowLeft", { code: "ArrowLeft", alt: true, shift: true }), false)).toBeNull();
+    expect(nav(key("ArrowLeft", { code: "ArrowLeft", alt: true, ctrl: true }), false)).toBeNull();
+    expect(nav(key("R", { code: "KeyR", ctrl: true, shift: true }), false)).toBeNull();
+    expect(nav(key("r", { code: "KeyR", ctrl: true, alt: true }), false)).toBeNull();
+    expect(nav(key("F5", { code: "F5", ctrl: true }), false)).toBeNull();
+    expect(nav(key("r", { code: "KeyR", meta: true, shift: true }), true)).toBeNull();
+    expect(nav(key("ArrowLeft", { code: "ArrowLeft" }), false)).toBeNull();
+    expect(nav(key("r", { code: "KeyR" }), false)).toBeNull();
+    expect(nav(key("[", { code: "BracketLeft" }), true)).toBeNull();
+    expect(nav(key("r", { code: "KeyR", ctrl: true, composing: true }), false)).toBeNull();
+  });
+
+  test("the prefix's own keys are untouched: Ctrl+B ←, → and r are still its commands", () => {
+    expect(run(PREFIX, key("ArrowLeft", { code: "ArrowLeft" })).out[1]).toMatchObject({ type: "command", command: { type: "focus", dir: "left" } });
+    expect(run(PREFIX, key("r", { code: "KeyR" })).out[1]).toMatchObject({ type: "command", command: { type: "restart", key: "r" } });
   });
 });

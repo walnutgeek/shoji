@@ -113,6 +113,26 @@ export function isSettingsKey(k: KeyPress, mac: boolean): boolean {
   return k.key === "," && !k.composing && !k.alt && !k.shift && (mac ? k.meta && !k.ctrl : k.ctrl && !k.meta);
 }
 
+/**
+ * What this key press does in a viewer whose selected tab is a box server (#53), as a browser's
+ * keys would: back, forward, refresh; null for anything else. macOS (`mac`): Cmd+[, Cmd+], Cmd+R.
+ * Linux: Alt+←, Alt+→, Ctrl+R and F5. No other modifier with them. Not a Ctrl+B command: the viewer
+ * checks it only when the prefix isn't armed, so Ctrl+B ←, → and r stay the prefix's.
+ */
+export function boxServerNavKey(k: KeyPress, mac: boolean): "back" | "forward" | "reload" | null {
+  if (k.composing || k.shift) return null;
+  const only = (mod: "ctrl" | "alt" | "meta" | null) => (["ctrl", "alt", "meta"] as const).every((m) => k[m] === (m === mod));
+  const r = k.key === "r" || k.key === "R";
+  if (mac) {
+    if (!only("meta")) return null;
+    return k.key === "[" ? "back" : k.key === "]" ? "forward" : r ? "reload" : null;
+  }
+  if (only("alt")) return k.key === "ArrowLeft" ? "back" : k.key === "ArrowRight" ? "forward" : null;
+  if (only("ctrl") && r) return "reload";
+  if (only(null) && k.key === "F5") return "reload";
+  return null;
+}
+
 /** Feeds one keydown to the state machine: the next state, and what to do with the key. */
 export function press(state: KeyState, k: KeyPress): { state: KeyState; outcome: Outcome } {
   if (k.composing) return { state, outcome: { type: "pass", consume: false } };
