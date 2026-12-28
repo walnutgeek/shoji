@@ -9,13 +9,18 @@
 // `#server=<port>&path=…&label=…&url=…` (see serverTarget; read like `#open=`) opens a box server
 // tab (ADR 0007): a frame on `http://p<port>.localhost:<gateway port><path>`, which the gateway
 // proxies to the box's own loopback port. Its label is `<label>:<port>` with a ⚙ mark, and its
-// tooltip the link clicked. The same port again navigates its tab. It is sandboxed like an artifact
+// tooltip the page it is on (the link clicked, until it goes elsewhere). The same port again navigates its tab. It is sandboxed like an artifact
 // plus `allow-same-origin`, so a dev server's storage and cookies work. It is another site than the
 // shell, where a cookie with no SameSite would be dropped as Lax, so the gateway marks such a one
 // `SameSite=None; Secure` (src/box-server.ts); one the server sets Lax or Strict is still dropped. Its origin
 // still isn't the shell's, and the shell takes no messages from it, an answer least of all. It leaves to make room
 // as a plain artifact would, but it is no artifact: never in history, so a closed one is forgotten.
-// It is kept across a reload like the other tabs.
+// It is kept across a reload like the other tabs, and reopens at the page it was on.
+// In a Shoji viewer tile, the page has the client's preload (`window.shojiViewer`, #53): while a box
+// server tab is selected, ← → ↻ at the strip's right end go back, forward and refresh in it. Electron
+// main keeps each box server tab's pages (its frame is another origin's), and tells the page where
+// one is now and whether back and forward go anywhere. Without the preload (a plain browser) there
+// are no buttons; artifact tabs never have them.
 import { artifactUrl, mostRecentlyUsed, openTarget, serverTarget, tabToClose } from "./tabs";
 
 // `build` is the gateway build serving the page (null: don't check), written into the page's
@@ -55,6 +60,10 @@ header > button.on { border-color: var(--accent); }
 #hist:hover, #hist.on { color: var(--fg); }
 #hist svg { display: block; }
 #buried { color: var(--accent); font-weight: 600; margin-left: 4px; }
+/* Back, forward and refresh for a box server tab, at the strip's right end (#53). */
+#nav-back { margin-left: auto; }
+header > button.nav { font-size: 14px; padding: 0 7px; }
+header > button.nav:disabled { opacity: .35; cursor: default; }
 #status { align-self: center; font-size: 11px; padding: 2px 8px; border-radius: 4px; color: #fff; background: #b3261e; font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 main { position: relative; min-height: 0; }
 /* Every tab's frame stays laid out (only the selected one visible), so a hidden tab keeps its
@@ -85,6 +94,9 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
   <button id="hist" title="History: pending reviews and recent artifacts" aria-label="History"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg><span id="buried" hidden></span></button>
   <div id="tabs"></div>
   <span id="status" hidden>connecting…</span>
+  <button id="nav-back" class="nav" title="Back" aria-label="Back" hidden>←</button>
+  <button id="nav-forward" class="nav" title="Forward" aria-label="Forward" hidden>→</button>
+  <button id="nav-reload" class="nav" title="Refresh" aria-label="Refresh" hidden>↻</button>
 </header>
 <main><div id="hint"><div>Nothing shown yet. Agents push here with <code>show</code>.</div></div>
   <div id="drawer" tabindex="-1" hidden>
@@ -104,7 +116,8 @@ let artifacts = [], pending = []; // this page's project's (all of them without 
 const reviews = {};            // rid -> review (state, answer), of any project a tab shows
 // The open tabs in strip order: { artifact, frame, used: last selected or used, unseen,
 // loadedAt: when its frame last finished loading anything, an error page included }. A box
-// server's tab has a stand-in for its artifact (see serverTab), with \`server\` set.
+// server's tab has a stand-in for its artifact (see serverTab), with \`server\` set, and \`nav\`:
+// what the client last said about its back and forward (see NAV).
 let tabs = [], selected = null;
 let lastActivity = 0;
 const scrolls = {};            // artifact id -> y
@@ -204,7 +217,40 @@ function badge(rid) {
 }
 const copyBtn = '<button class="copy" title="Copy the link to this artifact">copy link</button>';
 
+// The client's viewer preload (client/src/preload/viewer.ts), in a Shoji viewer tile only: Electron
+// main keeps each box server tab's back and forward, since its frame is another origin's. The page
+// tells it which box server tab is selected, asks it to go back, forward or refresh, and hears
+// where a box server tab is now. In a plain browser there is none, and no buttons.
+const NAV = window.shojiViewer || null;
+let navPort; // the selected box server's port main was last told (null: none)
+if (NAV) NAV.onState((st) => {
+  const tab = tabOf("server:" + st.port);
+  if (!tab) return;
+  tab.nav = st;
+  // On another page than its link's, the tab keeps that one, for its tooltip and to reopen there
+  // after a reload or an outage: as the box names it, at the link's host.
+  let path = null;
+  try { const u = new URL(st.url); path = u.pathname + u.search + u.hash; } catch {}
+  const s = tab.artifact.server;
+  if (path && path !== s.path) {
+    let origin = "http://localhost:" + s.port;
+    try { origin = new URL(s.url).origin; } catch {}
+    tab.artifact = serverTab({ ...s, path, url: (origin + path).slice(0, 2048) });
+    save();
+  }
+  render();
+});
+function renderNav() {
+  const s = selected && selected.artifact.server ? selected : null;
+  const port = s ? s.artifact.server.port : null;
+  if (NAV && port !== navPort) { navPort = port; NAV.select(port); }
+  for (const id of ["nav-back", "nav-forward", "nav-reload"]) $(id).hidden = !NAV || !s;
+  $("nav-back").disabled = !(s && s.nav && s.nav.canBack);
+  $("nav-forward").disabled = !(s && s.nav && s.nav.canForward);
+}
+
 function render() {
+  renderNav();
   const selId = selected ? selected.artifact.id : null;
   $("tabs").innerHTML = tabs.map((tab) => { const a = tab.artifact;
     return '<div class="tab' + (tab === selected ? " sel" : "") + (isPending(a.rid) ? " pending" : "") + (a.server ? " server" : "") +
@@ -252,6 +298,8 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("#hist")) { drawer($("drawer").hidden); return; }
+  const nav = e.target.closest("header > button.nav");
+  if (nav) { if (NAV) NAV.nav(nav.id.slice(4)); return; }
   const it = e.target.closest(".item");
   if (it) {
     const a = byId(it.dataset.id); if (!a) return;

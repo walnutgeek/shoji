@@ -106,6 +106,10 @@ _Avoid_: Dynamic artifact, server
 A server an agent started on a box and that only the box can reach, such as a dev server on its `localhost`. Clicking a link to one opens it in a viewer tab through the box's gateway. It is not an artifact: nothing showed it, it is not in history, and the gateway neither starts nor stops it.
 _Avoid_: Live artifact (the gateway runs those), dev server, forwarded port
 
+**Back and forward**:
+A box server tab's own list of the pages it went to, which its ← → and the browser keys walk; no other tab's. Artifact tabs have none.
+_Avoid_: History (that is the pull-out), session history
+
 **Show**:
 An agent pushing an artifact, or a new version of one, into a viewer.
 _Avoid_: Publish, display, open

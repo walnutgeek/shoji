@@ -11,9 +11,22 @@
 // its page's fragment, `#open=<path>` or `#server=<port>&…`, which the page reads on load and on
 // every change: setting only the fragment doesn't reload it. The page's URL as `place` compares it
 // never has one.
-import { BrowserWindow, WebContentsView, type WebContents } from "electron";
-import { cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
+//
+// Back, forward and refresh in a box server tab (#53, ADR 0006): the tab is a cross-origin frame
+// in the page, and `history.back()` in it would walk the page's whole session history, so this
+// keeps each box server tab's own pages (`BackForward`, by port), from its frame's navigations
+// (`did-frame-navigate`, `did-navigate-in-page`), for as long as the view lives: a reload of the
+// page keeps them. The page's preload (`src/preload/viewer.ts`, main frame only) says which tab is
+// selected and asks to go back, forward or refresh; only calls from the page's own frame are taken.
+// Back and forward run `location.replace` in the tab's frame; refresh reloads the frame. The
+// browser keys for them (`boxServerNavKey`) are caught here only while a box server tab is
+// selected and the prefix isn't armed; otherwise they reach the page.
+import { join } from "node:path";
+import { BrowserWindow, WebContentsView, webFrameMain, type WebContents, type WebFrameMain } from "electron";
+import { boxServerNavKey, cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
+import { BackForward, serverPortOf } from "../viewer/back-forward";
 import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
+import type { NavAction, ViewerNavState } from "../shared/viewer-nav";
 import { withFragment } from "../links/artifact";
 import { denyWindows, openLink } from "./links";
 
@@ -35,6 +48,10 @@ interface Viewer {
   retry: ReturnType<typeof setTimeout> | null;
   /** A fragment to open (`open=…`, `server=…`), until the page has taken it: a load tried again still carries it. */
   open: string | null;
+  /** Each box server tab's back and forward, by port: kept across reloads of the page, not app restarts. */
+  lists: Map<number, BackForward>;
+  /** The page's selected tab, as its preload says: a box server's port, or null. */
+  selected: number | null;
 }
 
 /** A page that couldn't load (the gateway not up yet, the line down) is tried again this often. */
@@ -88,6 +105,7 @@ export class Viewers {
     }
     if (!v) v = this.make(tileId, target);
     else if (v.url !== target.url) {
+      if (v.port !== target.port) v.lists.clear(); // their hosts were on the old gateway port
       v.url = target.url;
       v.port = target.port;
       this.load(v);
@@ -183,17 +201,34 @@ export class Viewers {
 
   private make(tileId: string, target: { url: string; port: number }): Viewer {
     const view = new WebContentsView({
-      webPreferences: { partition: partitionOf(tileId), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      // The preload runs in the page's main frame only: never in an artifact's or a box server's.
+      webPreferences: { partition: partitionOf(tileId), sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, preload: join(import.meta.dirname, "../preload/viewer.cjs") },
     });
     view.setBackgroundColor("#1e1e1e");
     view.setVisible(false);
-    const v: Viewer = { view, url: target.url, port: target.port, retry: null, open: this.early.get(tileId) ?? null };
+    const v: Viewer = { view, url: target.url, port: target.port, retry: null, open: this.early.get(tileId) ?? null, lists: new Map(), selected: null };
     this.early.delete(tileId);
     const wc = view.webContents;
     // The page has its fragment: it opens the artifact itself (and clears the fragment).
     wc.on("did-finish-load", () => (v.open = null));
-    wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => {
+    wc.on("did-navigate-in-page", (_e, url, isMainFrame, processId, routingId) => {
       if (isMainFrame) v.open = null;
+      else this.visited(v, url, processId, routingId);
+    });
+    wc.on("did-frame-navigate", (_e, url, _code, _status, isMainFrame, processId, routingId) => {
+      // A new page: no tab is selected until it says so.
+      if (isMainFrame) v.selected = null;
+      else this.visited(v, url, processId, routingId);
+    });
+    // The page's preload, and only from the page's own frame.
+    const fromPage = (e: { senderFrame: WebFrameMain | null }) => !wc.isDestroyed() && e.senderFrame?.frameTreeNodeId === wc.mainFrame.frameTreeNodeId;
+    wc.ipc.on("viewer-nav:select", (e, port: unknown) => {
+      if (!fromPage(e)) return;
+      v.selected = typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+      if (v.selected !== null) this.tell(v, v.selected);
+    });
+    wc.ipc.on("viewer-nav:go", (e, to: unknown) => {
+      if (fromPage(e) && (to === "back" || to === "forward" || to === "reload")) this.go(v, to);
     });
     // The page stays on the gateway; links elsewhere open in the everyday browser, never in here.
     wc.on("will-navigate", (e, url) => {
@@ -219,7 +254,15 @@ export class Viewers {
       if (r.outcome.consume) {
         e.preventDefault();
         this.events.key(tileId, r.outcome);
-      } else this.events.used(tileId);
+        return;
+      }
+      // A browser's back, forward and refresh keys, in a box server tab only: anywhere else they reach the page.
+      const to = v.selected === null ? null : boxServerNavKey(k, process.platform === "darwin");
+      if (to) {
+        e.preventDefault();
+        this.go(v, to);
+      }
+      this.events.used(tileId);
     });
     wc.on("before-mouse-event", (_e, mouse) => {
       // Scrolling counts as use (layout rule 4), so a viewer being read isn't the LRU pick.
@@ -260,6 +303,46 @@ export class Viewers {
   private cancelGiveBack(): void {
     if (this.giveBack) clearTimeout(this.giveBack);
     this.giveBack = null;
+  }
+
+  /** A frame of the page went to `url`: a box server tab's frame (a child of the page's) adds it to its list. */
+  private visited(v: Viewer, url: string, processId: number, routingId: number): void {
+    const wc = v.view.webContents;
+    const port = serverPortOf(url, v.port);
+    if (port === null || wc.isDestroyed()) return;
+    const frame = webFrameMain.fromId(processId, routingId);
+    if (!frame || frame.parent?.frameTreeNodeId !== wc.mainFrame.frameTreeNodeId) return;
+    let list = v.lists.get(port);
+    if (!list) v.lists.set(port, (list = new BackForward(`p${port}.localhost:${v.port}`)));
+    list.visit(url);
+    this.tell(v, port);
+  }
+
+  /** Tells the page where a box server tab is, and whether back and forward go anywhere. */
+  private tell(v: Viewer, port: number): void {
+    const wc = v.view.webContents;
+    const list = v.lists.get(port);
+    const state: ViewerNavState = { port, ...(list ? list.state() : { canBack: false, canForward: false, url: null }) };
+    if (!wc.isDestroyed()) wc.send("viewer-nav:state", state);
+  }
+
+  /**
+   * Back, forward or refresh in the selected box server tab, run in its frame: back and forward
+   * load the page they step to with `location.replace`, so the page's own session history (shared
+   * by all its tabs) never grows from them.
+   */
+  private go(v: Viewer, to: NavAction): void {
+    const wc = v.view.webContents;
+    const port = v.selected;
+    if (port === null || wc.isDestroyed()) return;
+    const frame = wc.mainFrame.frames.find((f) => serverPortOf(f.url, v.port) === port);
+    if (!frame) return;
+    if (to === "reload") return void frame.reload();
+    const list = v.lists.get(port);
+    const url = list ? (to === "back" ? list.back() : list.forward()) : null;
+    if (!url) return;
+    this.tell(v, port);
+    frame.executeJavaScript(`location.replace(${JSON.stringify(url)})`).catch(() => {});
   }
 
   private load(v: Viewer): void {
