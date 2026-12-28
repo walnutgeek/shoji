@@ -502,6 +502,105 @@ test.skipIf(!enabled)("a box server page that fetches the answer URL leaves the 
   }
 }, 20_000);
 
+/** A loopback port that was free a moment ago. */
+function freePort(): number {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const port = s.port!;
+  s.stop(true);
+  return port;
+}
+/** The box server tab's frame once its status line (the gateway's nothing-listening page) says `status`. */
+async function nothingListeningFrame(p: Page, port: number, status: string): Promise<Frame> {
+  const read = (f: Frame) => f.evaluate(() => [document.querySelector("main p")?.textContent, document.getElementById("status")?.textContent]).catch(() => []);
+  for (let i = 0; i < 100; i++) {
+    const f = p.frames().find((f) => f.url().startsWith(`http://p${port}.localhost:`));
+    const [what, now] = f ? await read(f) : [];
+    if (what === `Nothing is listening on port ${port} on this box yet.` && now === status) return f!;
+    await Bun.sleep(50);
+  }
+  const f = p.frames().find((f) => f.url().startsWith(`http://p${port}.localhost:`));
+  throw new Error(`box server ${port} never said "${status}" (it says ${JSON.stringify(f ? await read(f) : null)})`);
+}
+
+test.skipIf(!enabled)("a box server tab opened with nothing listening shows the gateway's page, and comes back by itself once it's up", async () => {
+  const port = freePort();
+  const v = await viewerFor("srvwait", serverHash(port, "/app?x=1", "late"));
+  let box: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    await nothingListeningFrame(v, port, "Trying again every 2s.");
+    box = Bun.serve({ port, hostname: "127.0.0.1", fetch: (req) => new Response(`<!doctype html><body>up at ${new URL(req.url).pathname}${new URL(req.url).search}</body>`, { headers: { "content-type": "text/html" } }) });
+    await boxFrame(v, port, "up at /app?x=1"); // within a 2s check, with no Retry
+  } finally {
+    await v.close();
+    box?.stop(true);
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("the nothing-listening page goes on checking after its first minute, less often", async () => {
+  const port = freePort();
+  const v = await viewerFor("srvslow", serverHash(port, "/", "later"));
+  let box: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    const frame = await nothingListeningFrame(v, port, "Trying again every 2s.");
+    // The test hook: the phases are read from the page's <html> data- attributes at each check.
+    await frame.evaluate(() => Object.assign(document.documentElement.dataset, { fastMs: "100", fastForMs: "300", slowMs: "400" }));
+    await nothingListeningFrame(v, port, "Trying again every 0.4s.");
+    await Bun.sleep(1500); // several slow checks go by with nothing there, and it doesn't stop
+    expect(await frame.evaluate(() => document.getElementById("status")!.textContent)).toBe("Trying again every 0.4s.");
+    box = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("<!doctype html><body>up late</body>", { headers: { "content-type": "text/html" } }) });
+    await boxFrame(v, port, "up late");
+  } finally {
+    await v.close();
+    box?.stop(true);
+  }
+}, 20_000);
+
+const upPage = (text: string) => () => new Response(`<!doctype html><body>${text}</body>`, { headers: { "content-type": "text/html" } });
+
+test.skipIf(!enabled)("the nothing-listening page doesn't check while hidden, and checks at once when shown again", async () => {
+  const port = freePort();
+  const v = await viewerFor("srvhidden", serverHash(port, "/", "h"));
+  let box: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    const frame = await nothingListeningFrame(v, port, "Trying again every 2s.");
+    const setHidden = (hidden: boolean) => frame.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+    await frame.evaluate(() => Object.assign(document.documentElement.dataset, { fastMs: "100", fastForMs: "60000", slowMs: "100" }));
+    await nothingListeningFrame(v, port, "Trying again every 0.1s."); // short checks are running
+    await setHidden(true);
+    box = Bun.serve({ port, hostname: "127.0.0.1", fetch: upPage("shown") });
+    await Bun.sleep(800); // many short phases go by, unchecked
+    expect(await frame.evaluate(() => document.querySelector("main p")?.textContent)).toBe(`Nothing is listening on port ${port} on this box yet.`);
+    // Only a check at once can bring it back now.
+    await frame.evaluate(() => Object.assign(document.documentElement.dataset, { fastMs: "60000", slowMs: "60000" }));
+    await setHidden(false);
+    await boxFrame(v, port, "shown");
+  } finally {
+    await v.close();
+    box?.stop(true);
+  }
+}, 20_000);
+
+test.skipIf(!enabled)("Retry on the nothing-listening page checks at once", async () => {
+  const port = freePort();
+  const v = await viewerFor("srvretry", serverHash(port, "/", "r"));
+  let box: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    const frame = await nothingListeningFrame(v, port, "Trying again every 2s.");
+    await frame.evaluate(() => Object.assign(document.documentElement.dataset, { fastMs: "60000", slowMs: "60000" }));
+    await frame.$eval("#retry", (b) => (b as HTMLElement).click()); // nothing yet: it stays, and waits a minute now
+    await nothingListeningFrame(v, port, "Trying again every 60s.");
+    box = Bun.serve({ port, hostname: "127.0.0.1", fetch: upPage("retried") });
+    await frame.$eval("#retry", (b) => (b as HTMLElement).click());
+    await boxFrame(v, port, "retried");
+  } finally {
+    await v.close();
+    box?.stop(true);
+  }
+}, 20_000);
+
 /** What the history drawer lists, pending reviews and recent artifacts, by id. */
 const historyIds = (p: Page) => p.$$eval("#drawer .item", (xs) => xs.map((x) => (x as HTMLElement).dataset.id));
 

@@ -154,7 +154,7 @@ test("a box server listening only on IPv6 is reached on [::1]", async () => {
   expect(await res.text()).toBe("from v6");
 });
 
-test("with nothing listening, the gateway's own page says so with 502 and tries again for about a minute", async () => {
+test("with nothing listening, the gateway's own page says so with 502 and keeps trying while it's open", async () => {
   const port = boxServer(() => new Response("x"));
   upstreams.pop()!.stop(true); // a port that was free a moment ago
   const res = await viaGateway(port, "/app");
@@ -164,7 +164,13 @@ test("with nothing listening, the gateway's own page says so with 502 and tries 
   expect(html).toContain(`Nothing is listening on port ${port} on this box yet.`);
   expect(html).toMatch(/<button[^>]*id="retry"[^>]*>Retry<\/button>/);
   expect(html).toContain("location.reload()");
-  expect(html).toContain("EVERY_MS = 2000, TRIES = 30");
+  // Every 2s for the first minute, then every 10s; never stops on its own.
+  expect(html).toMatch(/<html [^>]*data-fast-ms="2000"/);
+  expect(html).toMatch(/<html [^>]*data-fast-for-ms="60000"/);
+  expect(html).toMatch(/<html [^>]*data-slow-ms="10000"/);
+  expect(html).toContain('<p id="status">Trying again every 2s.</p>');
+  expect(html).not.toMatch(/clearInterval|TRIES|Stopped trying/);
+  expect(html).toContain("document.hidden");
   expect(html).toContain("--bg:#f4f2ec"); // the viewer page's palette
 });
 

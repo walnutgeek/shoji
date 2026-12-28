@@ -118,8 +118,9 @@ function closeWith(to: { close(code?: number, reason?: string): void }, code: nu
   try { sendable ? to.close(code, reason) : to.close(); } catch { /* already closed */ }
 }
 
-// The page tries again by itself for about a minute, then waits for Retry. It polls rather than
-// reloads, so it stays put until something answers; the header tells this page from a box server's 502.
+// The page tries again by itself every 2s for the first minute, then every 10s for as long as it's
+// open, but not while it's hidden; Retry checks at once. It polls rather than reloads, so it stays
+// put until something answers; the header tells this page from a box server's 502.
 export const NOTHING_LISTENING_HEADER = "x-shoji-nothing-listening";
 
 function nothingListening(port: number): Response {
@@ -131,7 +132,7 @@ function nothingListening(port: number): Response {
 
 export function nothingListeningHtml(port: number): string {
   return /* html */ `<!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html data-fast-ms="2000" data-fast-for-ms="60000" data-slow-ms="10000"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Port ${port}: nothing listening</title>
 <style>
 :root { --bg:#f4f2ec; --fg:#1d1d1b; --muted:#6b6a65; --line:#dcd9cf; --accent:#b4532a; }
@@ -145,17 +146,30 @@ button { font: inherit; font-size: 13px; padding: 4px 14px; border: 1px solid va
 </style></head><body><main>
 <p>Nothing is listening on port ${port} on this box yet.</p>
 <p id="status">Trying again every 2s.</p>
-<button id="retry" onclick="location.reload()">Retry</button>
+<button id="retry">Retry</button>
 </main><script>
-const EVERY_MS = 2000, TRIES = 30;
-let tries = 0;
-const timer = setInterval(async () => {
-  tries++;
+// The phases are read at every check from <html>'s data- attributes, which a test may shorten.
+const phases = document.documentElement.dataset, started = Date.now(), statusLine = document.getElementById("status");
+let timer = 0, checking = false;
+function next() {
+  clearTimeout(timer);
+  const ms = Date.now() - started < Number(phases.fastForMs) ? Number(phases.fastMs) : Number(phases.slowMs);
+  statusLine.textContent = "Trying again every " + ms / 1000 + "s.";
+  if (!document.hidden) timer = setTimeout(check, ms);
+}
+async function check() {
+  if (checking) return;
+  checking = true;
+  clearTimeout(timer);
   try {
     const res = await fetch(location.href, { cache: "no-store" });
-    if (!res.headers.has("${NOTHING_LISTENING_HEADER}")) { clearInterval(timer); location.reload(); return; }
+    if (!res.headers.has("${NOTHING_LISTENING_HEADER}")) { location.reload(); return; }
   } catch {}
-  if (tries >= TRIES) { clearInterval(timer); document.getElementById("status").textContent = "Stopped trying. Retry when it's up."; }
-}, EVERY_MS);
+  checking = false;
+  next();
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(timer); else check(); });
+document.getElementById("retry").onclick = check;
+next();
 </script></body></html>`;
 }
