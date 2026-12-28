@@ -72,6 +72,12 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(process.argv[2]), fetch(req) {
     viewer: true,
     env: { SHOJI_HOME: gatewayHome, SHOJI_PORT: String(port), SHOJI_HERDR: "/bin/false" },
   }));
+  // The everyday browser, stubbed to record what it was asked to open.
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as { shojiOpened?: string[] }).shojiOpened = opened;
+    shell.openExternal = async (url: string) => void opened.push(url);
+  });
   const est = await minimums(page);
   await zoomToFit(app, page, Math.ceil((2 * est.agent + 3 * GAP_PX + 2 * VIEWER_MIN) * 1.05), Math.ceil(est.height * 2.5));
   await createSpace(page, projectDir);
@@ -305,6 +311,20 @@ test("with two box server tabs, back in one never moves the other", async () => 
   expect(await at(1)).toBe("at /");
 });
 
+test("a box server tab's frame stays on its own host: the gateway's origin or another port's host go to the browser", async () => {
+  await clickInViewer(`.tab[data-id="${serverId(1)}"]`);
+  await expect.poll(selected).toBe(serverId(1));
+  const opened = () => app.evaluate(() => (globalThis as { shojiOpened?: string[] }).shojiOpened!.slice());
+  const before = (await opened()).length;
+  const away = [`http://127.0.0.1:${port}/`, `http://p${ups[0]!.port}.localhost:${port}/`];
+  for (const url of away) await inServer(1, `location.href = ${JSON.stringify(url)}; ""`);
+  await expect.poll(async () => (await opened()).slice(before)).toEqual(away);
+  await page.waitForTimeout(300);
+  expect([await at(1), await at(0)]).toEqual(["at /", "at /a"]);
+  // A link on its own host still navigates in the tab.
+  await next(1, "at /a");
+});
+
 test("with an artifact tab selected, the keys do nothing in Shoji: they reach the page", async () => {
   const card = { title: "Pick", options: [{ key: "A", label: "a" }, { key: "B", label: "b" }], recommend: "A" };
   const res = await fetch(`http://127.0.0.1:${port}/api/artifacts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "card", project: "bsn", slug: "card", payload: card }) });
@@ -323,5 +343,5 @@ test("with an artifact tab selected, the keys do nothing in Shoji: they reach th
   await page.waitForTimeout(500);
   expect(await inViewer(`window.__mark`)).toBe(1); // the viewer page wasn't reloaded
   expect([await counts(0), await counts(1)]).toEqual(before); // nor a box server's page
-  expect([await at(0), await at(1)]).toEqual(["at /a", "at /"]);
+  expect([await at(0), await at(1)]).toEqual(["at /a", "at /a"]);
 });

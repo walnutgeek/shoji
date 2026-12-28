@@ -13,6 +13,8 @@
 //   terminal, so a mistyped command can't type into an agent.
 // - Modifier keys alone keep it armed (Shift is how you type `?`). Keys an IME is composing pass.
 
+import type { NavAction } from "../shared/viewer-nav";
+
 /** One keydown, as the DOM reports it: `key` is the character or key name, `code` the physical key. */
 export interface KeyPress {
   key: string;
@@ -119,7 +121,7 @@ export function isSettingsKey(k: KeyPress, mac: boolean): boolean {
  * Linux: Alt+←, Alt+→, Ctrl+R and F5. No other modifier with them. Not a Ctrl+B command: the viewer
  * checks it only when the prefix isn't armed, so Ctrl+B ←, → and r stay the prefix's.
  */
-export function boxServerNavKey(k: KeyPress, mac: boolean): "back" | "forward" | "reload" | null {
+export function boxServerNavKey(k: KeyPress, mac: boolean): NavAction | null {
   if (k.composing || k.shift) return null;
   const only = (mod: "ctrl" | "alt" | "meta" | null) => (["ctrl", "alt", "meta"] as const).every((m) => k[m] === (m === mod));
   const r = k.key === "r" || k.key === "R";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startGateway, type Gateway } from "../src/gateway";
+import { ARTIFACT_SANDBOX, startGateway, type Gateway } from "../src/gateway";
 import type { HcApi } from "../src/nudge";
 import { BUILD_ID } from "../src/build";
 import { shellHtml } from "../src/viewer/shell";
@@ -143,6 +143,31 @@ describe("only the shell page can answer a review (#51)", () => {
     const res = await answer({ "content-type": "application/json" });
     expect(res.status).toBe(200);
     expect(await state()).toBe("answered");
+  });
+});
+
+describe("an artifact never runs with the gateway's origin, and only the shell or a client makes one", () => {
+  test("every artifact response is a CSP sandbox without allow-same-origin", async () => {
+    const { json } = await post("/api/artifacts", { kind: "card", project: "api", slug: "csp", payload: card });
+    const res = await fetch(base + json.url);
+    expect(res.status).toBe(200);
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp).toMatch(/^sandbox( |$)/);
+    expect(csp).toContain("allow-scripts");
+    expect(csp).not.toContain("allow-same-origin");
+    // The same flags as an artifact tab's frame in the shell page.
+    expect(shellHtml("v")).toContain(`"${ARTIFACT_SANDBOX}"`);
+  });
+
+  test("making an artifact has the answer's guard: a foreign Origin, a Host that isn't loopback, or a body that isn't JSON is refused", async () => {
+    const body = JSON.stringify({ kind: "card", project: "api", slug: "guarded", payload: card });
+    const make = (headers: Record<string, string>) => fetch(base + "/api/artifacts", { method: "POST", headers, body });
+    expect((await make({ origin: `http://p5173.localhost:${gw.port}`, "content-type": "application/json" })).status).toBe(403);
+    expect((await make({ host: `evil.example:${gw.port}`, origin: `http://evil.example:${gw.port}`, "content-type": "application/json" })).status).toBe(403);
+    expect((await make({ "content-type": "text/plain" })).status).toBe(415);
+    expect((await (await fetch(base + "/api/artifacts")).json() as any[]).some((a) => a.slug === "guarded")).toBe(false);
+    expect((await make({ "content-type": "application/json" })).status).toBe(201);
+    expect((await make({ origin: base, "content-type": "application/json" })).status).toBe(201);
   });
 });
 

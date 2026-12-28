@@ -24,9 +24,9 @@
 import { join } from "node:path";
 import { BrowserWindow, WebContentsView, webFrameMain, type WebContents, type WebFrameMain } from "electron";
 import { boxServerNavKey, cancel, idle, press, type KeyState, type Outcome } from "../keys/keymap";
-import { BackForward, serverPortOf } from "../viewer/back-forward";
+import { BackForward, leavesBoxServer, serverHost, serverPortOf } from "../viewer/back-forward";
 import { keyPressOf, onGateway, partitionOf, viewBounds, type Rect } from "../viewer/view";
-import type { NavAction, ViewerNavState } from "../shared/viewer-nav";
+import { NAV_ACTIONS, NAV_CHANNELS, type NavAction, type ViewerNavState } from "../shared/viewer-nav";
 import { withFragment } from "../links/artifact";
 import { denyWindows, openLink } from "./links";
 
@@ -222,19 +222,26 @@ export class Viewers {
     });
     // The page's preload, and only from the page's own frame.
     const fromPage = (e: { senderFrame: WebFrameMain | null }) => !wc.isDestroyed() && e.senderFrame?.frameTreeNodeId === wc.mainFrame.frameTreeNodeId;
-    wc.ipc.on("viewer-nav:select", (e, port: unknown) => {
+    wc.ipc.on(NAV_CHANNELS.select, (e, port: unknown) => {
       if (!fromPage(e)) return;
       v.selected = typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
       if (v.selected !== null) this.tell(v, v.selected);
     });
-    wc.ipc.on("viewer-nav:go", (e, to: unknown) => {
-      if (fromPage(e) && (to === "back" || to === "forward" || to === "reload")) this.go(v, to);
+    wc.ipc.on(NAV_CHANNELS.go, (e, to: unknown) => {
+      if (fromPage(e) && NAV_ACTIONS.includes(to as NavAction)) this.go(v, to as NavAction);
     });
     // The page stays on the gateway; links elsewhere open in the everyday browser, never in here.
     wc.on("will-navigate", (e, url) => {
       if (onGateway(url, v.port)) return;
       e.preventDefault();
       openLink(url);
+    });
+    // A box server tab's frame stays on its own host (`leavesBoxServer`); a link off it goes to the
+    // everyday browser too.
+    wc.on("will-frame-navigate", (e) => {
+      if (e.isMainFrame || !e.frame || !leavesBoxServer(e.frame.url, e.url, v.port)) return;
+      e.preventDefault();
+      openLink(e.url);
     });
     denyWindows(wc);
     wc.on("did-fail-load", (_e, code, _desc, _url, isMainFrame) => {
@@ -313,7 +320,7 @@ export class Viewers {
     const frame = webFrameMain.fromId(processId, routingId);
     if (!frame || frame.parent?.frameTreeNodeId !== wc.mainFrame.frameTreeNodeId) return;
     let list = v.lists.get(port);
-    if (!list) v.lists.set(port, (list = new BackForward(`p${port}.localhost:${v.port}`)));
+    if (!list) v.lists.set(port, (list = new BackForward(serverHost(port, v.port))));
     list.visit(url);
     this.tell(v, port);
   }
@@ -323,7 +330,7 @@ export class Viewers {
     const wc = v.view.webContents;
     const list = v.lists.get(port);
     const state: ViewerNavState = { port, ...(list ? list.state() : { canBack: false, canForward: false, url: null }) };
-    if (!wc.isDestroyed()) wc.send("viewer-nav:state", state);
+    if (!wc.isDestroyed()) wc.send(NAV_CHANNELS.state, state);
   }
 
   /**

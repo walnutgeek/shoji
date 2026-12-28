@@ -74,3 +74,18 @@ export function serverPortOf(url: string, gatewayPort: number): number | null {
   const port = Number(m[1]);
   return port >= 1 && port <= 65535 ? port : null;
 }
+
+/** The host a box server tab's frame is on: `p<port>.localhost:<gatewayPort>`. */
+export function serverHost(port: number, gatewayPort: number): string {
+  return `p${port}.localhost:${gatewayPort}`;
+}
+
+/**
+ * Whether a frame on `from`, a box server tab's, is leaving its own host for `to`. It may not: on
+ * the gateway's own origin it would be a page of the shell's origin in a frame with
+ * `allow-same-origin`, and on another port's host it would be another tab's pages in this one.
+ */
+export function leavesBoxServer(from: string, to: string, gatewayPort: number): boolean {
+  const port = serverPortOf(from, gatewayPort);
+  return port !== null && serverPortOf(to, gatewayPort) !== port;
+}

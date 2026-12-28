@@ -219,7 +219,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       // `home` tells a gateway starting up whether the one already on its port shares its store;
       // `build` whether it runs the same code (see build.ts), and `pid` which process to stop if not.
       if (p === "/api/health") return json({ ok: true, home: opts.home, build, pid: process.pid });
-      if (p === "/api/artifacts" && req.method === "POST") return create(await req.json().catch(() => null) as CreateBody);
+      if (p === "/api/artifacts" && req.method === "POST") return writeGuard(req) ?? create(await req.json().catch(() => null) as CreateBody);
       // `?project=` lists one project's only: a space's viewer tile shows its own project.
       const project = url.searchParams.get("project");
       const ofProject = (x: { project: string }) => project === null || x.project === project;
@@ -229,7 +229,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
         return json(store.reviews(state ?? undefined).filter(ofProject).map(({ options, ...r }) => r));
       }
       let m = /^\/api\/reviews\/(r\d+)\/answer$/.exec(p);
-      if (m && req.method === "POST") return answerGuard(req) ?? answer(m[1]!, await req.json().catch(() => null));
+      if (m && req.method === "POST") return writeGuard(req) ?? answer(m[1]!, await req.json().catch(() => null));
       m = /^\/api\/reviews\/(r\d+)\/wait$/.exec(p);
       if (m) return wait(m[1]!, Number(url.searchParams.get("timeout") ?? 100), req.signal);
       m = /^\/api\/reviews\/(r\d+)$/.exec(p);
@@ -247,7 +247,7 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
       if (m) {
         const f = store.resolve(decodeURIComponent(m[1]!), decodeURIComponent(m[2]!), Number(m[3]), decodeURIComponent(m[4] ?? ""));
         if (!f) return new Response("not found", { status: 404 });
-        return new Response(Bun.file(f));
+        return new Response(Bun.file(f), { headers: { "content-security-policy": `sandbox ${ARTIFACT_SANDBOX}` } });
       }
       return new Response("not found", { status: 404 });
     },
@@ -257,7 +257,8 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
 }
 
 /**
- * Only the shell page may answer a review, not another page in the same browser (#51): a box
+ * Only the shell page, or a client that isn't a browser (the `show` CLI), may answer a review or
+ * make an artifact, not another page in the same browser (#51): a box
  * server tab (ADR 0007), an artifact frame (Origin `null`), or any site. A browser always sends
  * `Origin` on a POST from a page, so one that isn't the gateway's own origin, as the request came
  * in (any host: 127.0.0.1, localhost, a port forwarded from the box), gets 403. A request with no
@@ -267,16 +268,23 @@ export function startGateway(opts: { home: string; port: number; hostname?: stri
  * only, so a Host that isn't loopback is a page that DNS rebinding pointed at the port: its Origin
  * matches its Host, and it gets 403 too.
  */
-function answerGuard(req: Request): Response | null {
+function writeGuard(req: Request): Response | null {
   const own = ownOrigin(req.headers.get("host"));
   const origin = req.headers.get("origin");
   if (own === null || (origin !== null && origin !== own)) {
-    return json({ error: "only the shell page can answer a review" }, 403);
+    return json({ error: "only the shell page or a client may do this" }, 403);
   }
   const type = (req.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-  if (type !== "application/json") return json({ error: "an answer is application/json" }, 415);
+  if (type !== "application/json") return json({ error: "the body must be application/json" }, 415);
   return null;
 }
+
+/**
+ * Artifacts are agent-authored, so wherever one loads it runs sandboxed like an artifact tab's frame,
+ * with an origin of its own, never the gateway's. Even in a frame that has `allow-same-origin` (a box
+ * server tab whose page navigated it here), it can't reach the shell. Same flags as shell.ts's frames.
+ */
+export const ARTIFACT_SANDBOX = "allow-scripts allow-popups allow-forms allow-modals";
 
 // The gateway's origin as the request reached it, or null for a Host that isn't loopback.
 function ownOrigin(host: string | null): string | null {

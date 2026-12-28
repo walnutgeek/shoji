@@ -437,6 +437,32 @@ test.skipIf(!enabled)("#server= opens a box server as the selected tab, without 
   }
 }, 20_000);
 
+test.skipIf(!enabled)("a box server frame that goes to an artifact on the gateway's origin can't reach the shell: artifacts are a CSP sandbox", async () => {
+  const peek = join(home, "peek.html");
+  writeFileSync(peek, `<!doctype html><body><script>
+    let r; try { r = "reached " + parent.document.title + " " + typeof parent.shojiViewer; } catch { r = "blocked"; }
+    document.body.textContent = r;</script></body>`);
+  const made = await post({ kind: "page", project: "srvesc", slug: "peek", source: peek });
+  const box = boxServer((u) => u.pathname === "/go" ? new Response(`<!doctype html><body>going</body>`, { headers: { "content-type": "text/html" } }) : undefined);
+  const v = await viewerFor("srvesc-other");
+  try {
+    await v.evaluate((h) => { location.hash = h; }, serverHash(box.port!, "/go", "b"));
+    const frame = await boxFrame(v, box.port!, "going");
+    // The box server's page sends its own frame to the artifact, on the shell's own origin.
+    await frame.evaluate((u) => { location.href = u; }, `${base}${made.url}`);
+    let text = "";
+    for (let i = 0; i < 100 && !text; i++) {
+      await Bun.sleep(50);
+      const f = v.frames().find((f) => f.url().includes("/srvesc/peek/"));
+      text = (await f?.evaluate(() => document.body?.textContent ?? "").catch(() => "")) ?? "";
+    }
+    expect(text).toBe("blocked");
+  } finally {
+    await v.close();
+    box.stop(true);
+  }
+}, 15_000);
+
 test.skipIf(!enabled)("a box server keeps its cookies and localStorage, and a shoji-answer it posts is ignored", async () => {
   const { rid } = await post({ kind: "card", project: "srvans", slug: "q", review: true, payload: card });
   const box = boxServer((u, req) => {

@@ -1,7 +1,7 @@
 // A box server tab's back and forward list (#53): kept by Electron main per tab, since the tab's
 // frame is cross-origin and its own history.back() would walk the whole page's session history.
 import { describe, expect, test } from "vitest";
-import { BackForward, serverPortOf } from "../src/viewer/back-forward";
+import { BackForward, leavesBoxServer, serverHost, serverPortOf } from "../src/viewer/back-forward";
 
 const HOST = "p3000.localhost:40123";
 const at = (path: string) => `http://${HOST}${path}`;
@@ -104,5 +104,27 @@ describe("which box server tab a frame's URL is", () => {
     expect(serverPortOf("https://p3000.localhost:40123/", 40123)).toBeNull();
     expect(serverPortOf("about:blank", 40123)).toBeNull();
     expect(serverPortOf("nonsense", 40123)).toBeNull();
+  });
+});
+
+describe("a box server tab's frame stays on its own host", () => {
+  test("serverHost is the host serverPortOf reads", () => {
+    expect(serverHost(3000, 40123)).toBe("p3000.localhost:40123");
+    expect(serverPortOf(`http://${serverHost(3000, 40123)}/x`, 40123)).toBe(3000);
+  });
+
+  test("leaving: to the gateway's own origin, another port's host, or anywhere else", () => {
+    const from = "http://p3000.localhost:40123/a";
+    expect(leavesBoxServer(from, "http://127.0.0.1:40123/a/p/s/v1/", 40123)).toBe(true);
+    expect(leavesBoxServer(from, "http://p4000.localhost:40123/", 40123)).toBe(true);
+    expect(leavesBoxServer(from, "https://example.com/", 40123)).toBe(true);
+    expect(leavesBoxServer(from, "about:blank", 40123)).toBe(true);
+  });
+
+  test("not leaving: the same host (any path, a reload), or a frame that wasn't a box server's", () => {
+    expect(leavesBoxServer("http://p3000.localhost:40123/a", "http://p3000.localhost:40123/b?q#h", 40123)).toBe(false);
+    expect(leavesBoxServer("http://p3000.localhost:40123/a", "http://p3000.localhost:40123/a", 40123)).toBe(false);
+    expect(leavesBoxServer("http://127.0.0.1:40123/a/p/s/v1/", "https://example.com/", 40123)).toBe(false);
+    expect(leavesBoxServer("", "http://127.0.0.1:40123/", 40123)).toBe(false);
   });
 });

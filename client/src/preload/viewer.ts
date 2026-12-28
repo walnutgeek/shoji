@@ -4,12 +4,12 @@
 // selected box server tab, which Electron main keeps (`client/src/main/viewers.ts`), and nothing
 // else. The page works without it, as in a plain browser, with no buttons.
 import { contextBridge, ipcRenderer } from "electron";
-import type { ViewerNav } from "../shared/viewer-nav";
+import { NAV_CHANNELS, type ViewerNav } from "../shared/viewer-nav";
 
 const nav: ViewerNav = {
-  nav: (to) => ipcRenderer.send("viewer-nav:go", to),
-  select: (port) => ipcRenderer.send("viewer-nav:select", port),
-  onState: (cb) => void ipcRenderer.on("viewer-nav:state", (_e, state) => cb(state)),
+  nav: (to) => ipcRenderer.send(NAV_CHANNELS.go, to),
+  select: (port) => ipcRenderer.send(NAV_CHANNELS.select, port),
+  onState: (cb) => void ipcRenderer.on(NAV_CHANNELS.state, (_e, state) => cb(state)),
 };
 
 contextBridge.exposeInMainWorld("shojiViewer", nav);

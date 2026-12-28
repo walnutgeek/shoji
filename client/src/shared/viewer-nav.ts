@@ -2,7 +2,11 @@
 // `window.shojiViewer` (#53): back, forward and refresh for its selected box server tab.
 import type { BackForwardState } from "../viewer/back-forward";
 
-export type NavAction = "back" | "forward" | "reload";
+export const NAV_ACTIONS = ["back", "forward", "reload"] as const;
+export type NavAction = (typeof NAV_ACTIONS)[number];
+
+/** The IPC channels between the preload and main. */
+export const NAV_CHANNELS = { go: "viewer-nav:go", select: "viewer-nav:select", state: "viewer-nav:state" } as const;
 
 /** Main's word on one box server tab (by its port): where it is, and whether back and forward go anywhere. */
 export interface ViewerNavState extends BackForwardState {

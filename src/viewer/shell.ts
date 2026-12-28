@@ -94,9 +94,9 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
   <button id="hist" title="History: pending reviews and recent artifacts" aria-label="History"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg><span id="buried" hidden></span></button>
   <div id="tabs"></div>
   <span id="status" hidden>connecting…</span>
-  <button id="nav-back" class="nav" title="Back" aria-label="Back" hidden>←</button>
-  <button id="nav-forward" class="nav" title="Forward" aria-label="Forward" hidden>→</button>
-  <button id="nav-reload" class="nav" title="Refresh" aria-label="Refresh" hidden>↻</button>
+  <button id="nav-back" class="nav" data-nav="back" title="Back" aria-label="Back" hidden>←</button>
+  <button id="nav-forward" class="nav" data-nav="forward" title="Forward" aria-label="Forward" hidden>→</button>
+  <button id="nav-reload" class="nav" data-nav="reload" title="Refresh" aria-label="Refresh" hidden>↻</button>
 </header>
 <main><div id="hint"><div>Nothing shown yet. Agents push here with <code>show</code>.</div></div>
   <div id="drawer" tabindex="-1" hidden>
@@ -299,7 +299,7 @@ document.addEventListener("click", (e) => {
   }
   if (e.target.closest("#hist")) { drawer($("drawer").hidden); return; }
   const nav = e.target.closest("header > button.nav");
-  if (nav) { if (NAV) NAV.nav(nav.id.slice(4)); return; }
+  if (nav) { if (NAV) NAV.nav(nav.dataset.nav); return; }
   const it = e.target.closest(".item");
   if (it) {
     const a = byId(it.dataset.id); if (!a) return;
