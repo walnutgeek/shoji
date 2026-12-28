@@ -20,7 +20,7 @@ in
       home.homeDirectory = if darwin then "/Users/ci" else "/home/ci";
       home.stateVersion = "25.05";
       programs.shoji.enable = true;
-      # On macOS the app too, copied as the README suggests (this stateVersion would link it).
+      # On macOS the app too, copied as docs/nix.md suggests (this stateVersion would link it).
       programs.shoji.app.enable = darwin;
       targets.darwin.copyApps.enable = darwin;
       targets.darwin.linkApps.enable = false;

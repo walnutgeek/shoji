@@ -10,7 +10,7 @@ Use a local checkout of shoji as the input, so a new revision is one empty commi
 git clone https://github.com/walnutgeek/shoji ~/src/shoji   # at a revision with nix/home-manager.nix
 ```
 
-Enable the module as in the README (home-manager section), then switch with the checkout as the input:
+Enable the module as in [docs/nix.md](nix.md#home-manager), then switch with the checkout as the input:
 
 ```sh
 home-manager switch --flake .#me --override-input shoji git+file://$HOME/src/shoji
@@ -82,7 +82,7 @@ Then start a long-running terminal in the client (say `top`, or a shell with his
 
 ## 5. Shoji.app (macOS)
 
-With `programs.shoji.app.enable = true` too (and `targets.darwin.copyApps` on, as the README says for state versions before 25.11). CI builds the app, verifies its signature and runs its Electron, but never opens the window. Issue #9 has the background.
+With `programs.shoji.app.enable = true` too (and `targets.darwin.copyApps` on, as docs/nix.md says for state versions before 25.11). CI builds the app, verifies its signature and runs its Electron, but never opens the window. Issue #9 has the background.
 
 - [ ] `~/Applications/Home Manager Apps/Shoji.app` is a real directory (a copy), not a link into the store.
 - [ ] Spotlight (Cmd+Space, "Shoji") finds it, and it opens from there without a Gatekeeper prompt.

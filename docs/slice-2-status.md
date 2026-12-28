@@ -25,7 +25,7 @@ Read this file first when you pick up step 2 or start step 3.
 | Gateway in hc | `client/src/space/gateway.ts`, `shoji gateway --supervise` in `src/cli.ts` | Terminal `shoji-gateway`, port 7717 forwarded on the same ssh |
 | Nudge over hc | `src/nudge.ts`, `src/gateway.ts` | Waits for idle or done via `herdr-core events`, then `herdr-core send` |
 
-Run it: see the README's "Client (step 2)" section. One window reaches several boxes (ticket 18): the list is the one remembered (+ box, × in the sidebar), else `local`; `SHOJI_BOX=local,oma` sets it for one run.
+Run it: see [docs/install.md](install.md#from-a-checkout). One window reaches several boxes (ticket 18): the list is the one remembered (+ box, × in the sidebar), else `local`; `SHOJI_BOX=local,oma` sets it for one run.
 
 ### Client environment variables
 
@@ -42,7 +42,7 @@ Run it: see the README's "Client (step 2)" section. One window reaches several b
 
 ### Per-box config: `~/.config/shoji/box.json` (ticket 27)
 
-This file lives on the box, not the client. Its one key so far, `agents`, lists the box's **agent entries**. The README has the full table. Example:
+This file lives on the box, not the client. Its one key so far, `agents`, lists the box's **agent entries**. [docs/client.md](client.md) has the full table. Example:
 
 ```json
 { "agents": [
@@ -98,7 +98,7 @@ From the final review (`102d78b`) and the build. None blocks the trial.
 
 - A plain artifact (no review) shown while a box's gateway feed is down is missed (it would only badge). A review still pending at client start reopens a closed viewer once per run (the seen list isn't saved).
 - Two agent entries with the same command can't be told apart by argv, so a re-placed tile's usage badge follows its space's entry.
-- A wrapper entry whose inner program is on PATH only through `.bashrc` isn't found; a wrapper needs `check` for account checks (README).
+- A wrapper entry whose inner program is on PATH only through `.bashrc` isn't found; a wrapper needs `check` for account checks ([docs/client.md](client.md)).
 - × forgets a box without asking, and leaves its layout file behind.
 - An OSC 52 copy from a tile in a space you aren't looking at still writes and shows the banner.
 - A plain-text question from claude or pi shows **done**, not blocked (grill 2, r12 revisited). If done gets missed in practice, make done more visible.

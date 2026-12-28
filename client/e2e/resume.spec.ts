@@ -68,7 +68,7 @@ test.beforeAll(async () => {
   mkdirSync(at, { recursive: true });
   const env = { SHOJI_HC: hcPath };
   const agents = [
-    // A wrapper that passes its arguments on, as README says it must.
+    // A wrapper that passes its arguments on, as docs/client.md says it must.
     { name: "claude", kind: "claude", command: ["sh", "-c", `'${process.execPath}' '${agent}' claude "$@"`, "claude"], env },
     { name: "pi", kind: "pi", command: [process.execPath, agent, "pi"], env },
     { name: "aider", kind: "other", command: [process.execPath, agent, "other"], env },
